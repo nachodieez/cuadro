@@ -7,6 +7,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 | Key | Does |
 |---|---|
 | <kbd>j</kbd> <kbd>k</kbd> <kbd>h</kbd> <kbd>l</kbd> / arrows | Move |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous column |
 | <kbd>g</kbd> / <kbd>G</kbd> | First / last row |
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows down / up |
 | <kbd>/</kbd> | Search the current column |
@@ -44,7 +45,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 
 | Key | Does |
 |---|---|
-| <kbd>h</kbd> / <kbd>l</kbd> | Move between columns |
+| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Move between columns |
 | <kbd>Space</kbd> | Add or remove a Y column |
 | <kbd>2</kbd> | Add or remove a Y column in a second chart |
 | <kbd>Enter</kbd> | Done with Y, then pick X / Done with X, show the chart |
@@ -80,7 +81,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 ```text
 datasight [FILE]                 open a file, or read from a pipe
 datasight -d ';' FILE            use another separator
-datasight --theme nord FILE      pick a theme
+datasight --theme nord FILE      pick a theme, by name or as a path to your own .toml
 datasight browse [PATH]          file browser: a folder, az://… or s3://…
 datasight ctl METHOD [JSON]      drive a running datasight (see Agents and scripts)
 datasight --skill                print the Claude Code skill

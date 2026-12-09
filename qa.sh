@@ -282,6 +282,13 @@ assert_contains "B/first-row" "1001"  # back to top
 
 pgdn
 pgup
+# Tab / Shift-Tab move between columns like l / h.
+key Tab
+key Tab
+assert_contains "B/tab-next-col" "Col 3/12"
+key BTab
+assert_contains "B/shift-tab-prev-col" "Col 2/12"
+send "h"
 send "llll"
 assert_contains "B/col-right" "region"
 send "hh"
@@ -1168,6 +1175,73 @@ send "T" 0.60
 assert_contains "Y5/browse-picker-open" "Theme"
 esc
 send "q" 0.20
+
+# Y6: a theme file given by path is loaded, selected and listed in the picker
+cat > "$QA_TMP/qa-paper.toml" <<'TOML'
+name = "QA Paper"
+base00 = "#fffcf0"
+base01 = "#f2f0e5"
+base02 = "#e6e4d9"
+base03 = "#b7b5ac"
+base04 = "#6f6e69"
+base05 = "#100f0f"
+base06 = "#1c1b1a"
+base07 = "#282726"
+base08 = "#af3029"
+base09 = "#bc5215"
+base0A = "#ad8301"
+base0B = "#66800b"
+base0C = "#24837b"
+base0D = "#205ea6"
+base0E = "#5e409d"
+base0F = "#a02f6f"
+TOML
+start_app "--theme $QA_TMP/qa-paper.toml tests/fixtures/orders.csv"
+send "T" 0.60
+assert_contains "Y6/path-theme-listed"  "QA Paper"
+assert_contains "Y6/path-theme-current" "Theme: qa-paper"
+esc
+quit
+
+# Y7: a theme file in the themes directory is known by name, and Enter keeps it
+THEMES_DIR="${HOME}/.config/datasight/themes"
+mkdir -p "$THEMES_DIR"
+cp "$QA_TMP/qa-paper.toml" "$THEMES_DIR/qa-paper.toml"
+start_app "--theme qa-paper tests/fixtures/orders.csv"
+send "T" 0.60
+assert_contains "Y7/dir-theme-current" "Theme: qa-paper"
+enter 0.30
+quit
+if grep -q '^theme *= *"qa-paper"' "$STATE_FILE" 2>/dev/null; then
+  echo "  PASS [Y7/dir-theme-kept]"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL [Y7/dir-theme-kept] — expected theme = \"qa-paper\" in $STATE_FILE"
+  FAIL=$((FAIL + 1))
+  FAILURES+=("[Y7/dir-theme-kept] custom theme not persisted")
+fi
+
+# Y8: the kept custom theme is used on the next start with no --theme
+start_app "tests/fixtures/orders.csv"
+send "T" 0.60
+assert_contains "Y8/kept-theme-restored" "Theme: qa-paper"
+esc
+quit
+rm -f "$THEMES_DIR/qa-paper.toml"
+rmdir "$THEMES_DIR" 2>/dev/null || true
+
+# Y9: a theme file with a colour missing is refused by name, before the TUI starts
+grep -v '^base0C' "$QA_TMP/qa-paper.toml" > "$QA_TMP/qa-broken.toml"
+Y9_OUT="$("$BINARY" --theme "$QA_TMP/qa-broken.toml" tests/fixtures/orders.csv 2>&1)"
+Y9_RC=$?
+if [ "$Y9_RC" = 2 ] && printf '%s' "$Y9_OUT" | grep -qF "base0C is missing"; then
+  echo "  PASS [Y9/broken-theme-file]"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL [Y9/broken-theme-file] — expected exit 2 naming base0C, got (exit $Y9_RC): $Y9_OUT"
+  FAIL=$((FAIL + 1))
+  FAILURES+=("[Y9/broken-theme-file] broken theme file not refused")
+fi
 
 # Reset theme state so the next QA run (and the dev's normal use) starts fresh.
 rm -f "$STATE_FILE"

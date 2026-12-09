@@ -29,7 +29,8 @@ struct Cli {
     /// Defaults to '\t' for .tsv files and ',' for everything else.
     #[arg(short = 'd', long, value_name = "CHAR")]
     delimiter: Option<String>,
-    /// Color theme: mocha (default), latte, frappe, macchiato, gruvbox-dark, nord, dracula, solarized-dark, tokyo-night
+    /// Color theme: mocha (default), latte, frappe, macchiato, gruvbox-dark, nord, dracula, solarized-dark, tokyo-night,
+    /// one of your own from the themes directory, or the path of a theme file (.toml)
     #[arg(long, global = true)]
     theme: Option<String>,
     /// Print a Claude Code skill that teaches an agent `datasight ctl`, then exit.
@@ -307,10 +308,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let theme: &'static theme::Theme = {
-        let cli_theme = cli.theme.as_deref();
         let env_theme = std::env::var("DATASIGHT_THEME").ok();
         let state_theme = theme::state_path().and_then(|p| theme::read_state_theme_at(&p));
-        match theme::resolve_theme(cli_theme, env_theme, state_theme) {
+        // Custom themes join the list before anything is looked up in it.
+        let resolved = theme::collect_custom_themes(
+            theme::themes_dir().as_deref(),
+            cli.theme.as_deref(),
+            env_theme,
+        )
+        .and_then(|custom| {
+            for warning in &custom.warnings {
+                eprintln!("warning: {}", warning);
+            }
+            theme::install_custom_themes(custom.themes);
+            theme::resolve_theme(custom.cli.as_deref(), custom.env, state_theme)
+        });
+        match resolved {
             Ok(t) => t,
             Err(msg) => {
                 eprintln!("{}", msg);

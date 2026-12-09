@@ -8,9 +8,13 @@
 | <kbd>k</kbd> / <kbd>↑</kbd> | Up a row |
 | <kbd>h</kbd> / <kbd>←</kbd> | Left a column |
 | <kbd>l</kbd> / <kbd>→</kbd> | Right a column |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Right / left a column, as in a spreadsheet |
 | <kbd>g</kbd> / <kbd>Home</kbd> | First row |
 | <kbd>G</kbd> / <kbd>End</kbd> | Last row |
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows at a time |
+
+In the [file browser](browse.md), <kbd>Tab</kbd> switches between the file list and
+the table instead.
 
 Most keys act on the **current column**, the one under the cursor. Searching,
 filtering, sorting and the popups below all use it.

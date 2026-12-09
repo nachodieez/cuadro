@@ -268,7 +268,7 @@ pub static TOKYO_NIGHT: Base16Scheme = Base16Scheme {
     ],
 };
 
-fn all_themes_init() -> Vec<Theme> {
+fn builtin_themes() -> Vec<Theme> {
     [
         &MOCHA,
         &LATTE,
@@ -285,9 +285,31 @@ fn all_themes_init() -> Vec<Theme> {
     .collect()
 }
 
+static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
+
+/// Every theme the picker and `--theme` know: the built-ins, then the user's own
+/// once `install_custom_themes` has run.
 pub fn list_themes() -> &'static [Theme] {
-    static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
-    THEMES.get_or_init(all_themes_init)
+    THEMES.get_or_init(builtin_themes)
+}
+
+/// Add the user's themes to the list. `main` calls it once, before the first
+/// `list_themes`; a later call changes nothing, because every `&'static Theme`
+/// handed out so far points into the list.
+pub fn install_custom_themes(custom: Vec<Theme>) {
+    let _ = THEMES.set(merge_themes(builtin_themes(), custom));
+}
+
+/// A custom theme with the name of an earlier one replaces it in place, so a user
+/// can restyle a built-in and the picker keeps its order.
+fn merge_themes(mut themes: Vec<Theme>, custom: Vec<Theme>) -> Vec<Theme> {
+    for theme in custom {
+        match themes.iter_mut().find(|t| t.name == theme.name) {
+            Some(slot) => *slot = theme,
+            None => themes.push(theme),
+        }
+    }
+    themes
 }
 
 pub fn theme_by_name(name: &str) -> Option<&'static Theme> {
@@ -304,6 +326,135 @@ pub fn theme_names_csv() -> String {
         .map(|t| t.name)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Where custom themes live: one `<name>.toml` per theme.
+pub fn themes_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|p| p.join("datasight").join("themes"))
+}
+
+fn parse_hex(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// Build a theme from a Base16 palette written in TOML: the sixteen colours
+/// `base00` … `base0F` as `"#rrggbb"`, at the top level or under `[palette]`, and
+/// an optional `name` for the picker. `name` here is what `--theme` takes.
+pub fn parse_theme(name: &str, contents: &str) -> Result<Theme, String> {
+    let table: toml::Table = contents.parse().map_err(|e: toml::de::Error| {
+        // Only the message: the source excerpt toml adds would spread over several lines.
+        e.message().to_string()
+    })?;
+    let palette = match table.get("palette") {
+        Some(toml::Value::Table(palette)) => palette,
+        Some(_) => return Err("palette must be a table".to_string()),
+        None => &table,
+    };
+    let mut base = [[0u8; 3]; 16];
+    for (i, slot) in base.iter_mut().enumerate() {
+        let key = format!("base{:02X}", i);
+        // Base16 files in the wild write the last digit in either case.
+        let value = palette
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+            .map(|(_, v)| v)
+            .ok_or_else(|| format!("{} is missing", key))?;
+        *slot = value
+            .as_str()
+            .and_then(parse_hex)
+            .ok_or_else(|| format!("{} must be a colour like \"#1e1e2e\"", key))?;
+    }
+    let display_name = match table.get("name") {
+        Some(toml::Value::String(display_name)) => display_name.as_str(),
+        Some(_) => return Err("name must be a string".to_string()),
+        None => name,
+    };
+    // A `Theme` lives as long as the program and is loaded once, so its two
+    // names can be leaked rather than making every built-in own a `String`.
+    Ok(Theme::from_scheme(&Base16Scheme {
+        name: Box::leak(name.to_string().into_boxed_str()),
+        display_name: Box::leak(display_name.to_string().into_boxed_str()),
+        base,
+    }))
+}
+
+/// Load one theme file. The theme is named after the file: `flexoki.toml` is `flexoki`.
+pub fn load_theme_file(path: &Path) -> Result<Theme, String> {
+    let fail = |reason: String| format!("theme file {}: {}", path.display(), reason);
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| fail("the file name is not a usable theme name".to_string()))?;
+    let contents = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    parse_theme(name, &contents).map_err(fail)
+}
+
+/// What `collect_custom_themes` found.
+#[derive(Debug, Default)]
+pub struct CustomThemes {
+    pub themes: Vec<Theme>,
+    /// Files in the themes directory that could not be used. They are skipped
+    /// rather than fatal: one bad file must not stop datasight from starting.
+    pub warnings: Vec<String>,
+    /// `--theme`, with a path replaced by the name of the theme it loaded.
+    pub cli: Option<String>,
+    /// `DATASIGHT_THEME`, likewise.
+    pub env: Option<String>,
+}
+
+/// A `--theme` / `DATASIGHT_THEME` value that names a file rather than a theme.
+fn is_theme_path(value: &str) -> bool {
+    value.ends_with(".toml")
+}
+
+/// Gather the user's themes: every `*.toml` in `dir`, in file-name order, then the
+/// file `cli` or `env` points at when the one in use is a path. Such a file is
+/// asked for by name, so failing to load it is an error, not a warning.
+pub fn collect_custom_themes(
+    dir: Option<&Path>,
+    cli: Option<&str>,
+    env: Option<String>,
+) -> Result<CustomThemes, String> {
+    let mut found = CustomThemes {
+        cli: cli.map(str::to_string),
+        env,
+        ..Default::default()
+    };
+
+    let mut files: Vec<PathBuf> = dir
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "toml") && path.is_file())
+        .collect();
+    files.sort();
+    for path in files {
+        match load_theme_file(&path) {
+            Ok(theme) => found.themes.push(theme),
+            Err(e) => found.warnings.push(e),
+        }
+    }
+
+    // `resolve_theme` ignores the environment when `--theme` is given, so a
+    // stale path there must not be an error either.
+    let chosen = if found.cli.is_some() {
+        &mut found.cli
+    } else {
+        &mut found.env
+    };
+    if let Some(value) = chosen.as_mut().filter(|v| is_theme_path(v)) {
+        let theme = load_theme_file(Path::new(value.as_str()))?;
+        *value = theme.name.to_string();
+        found.themes.push(theme);
+    }
+    Ok(found)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -418,6 +569,187 @@ mod tests {
     fn theme_by_name_returns_none_for_unknown() {
         assert!(theme_by_name("does-not-exist").is_none());
         assert!(theme_by_name("").is_none());
+    }
+
+    /// A complete palette; `base00` is the background and `base05` the text.
+    const PALETTE: &str = r##"
+base00 = "#100f0f"
+base01 = "#1c1b1a"
+base02 = "#282726"
+base03 = "#575653"
+base04 = "#878580"
+base05 = "#cecdc3"
+base06 = "#e6e4d9"
+base07 = "#fffcf0"
+base08 = "#d14d41"
+base09 = "#da702c"
+base0A = "#d0a215"
+base0B = "#879a39"
+base0C = "#3aa99f"
+base0D = "#4385be"
+base0E = "#8b7ec8"
+base0F = "#ce5d97"
+"##;
+
+    #[test]
+    fn parse_theme_reads_a_flat_palette() {
+        let t = parse_theme("flexoki", &format!("name = \"Flexoki Dark\"\n{}", PALETTE)).unwrap();
+        assert_eq!(t.name, "flexoki");
+        assert_eq!(t.display_name, "Flexoki Dark");
+        assert_eq!(t.bg, Color::Rgb(0x10, 0x0f, 0x0f));
+        assert_eq!(t.fg, Color::Rgb(0xce, 0xcd, 0xc3));
+        assert_eq!(t.accent, Color::Rgb(0x43, 0x85, 0xbe));
+        assert_eq!(t.error, Color::Rgb(0xd1, 0x4d, 0x41));
+    }
+
+    #[test]
+    fn parse_theme_reads_a_palette_table() {
+        let t = parse_theme("mine", &format!("[palette]\n{}", PALETTE)).unwrap();
+        assert_eq!(t.bg, Color::Rgb(0x10, 0x0f, 0x0f));
+        assert_eq!(t.success, Color::Rgb(0x87, 0x9a, 0x39));
+    }
+
+    #[test]
+    fn parse_theme_without_a_name_shows_the_file_name() {
+        let t = parse_theme("mine", PALETTE).unwrap();
+        assert_eq!(t.display_name, "mine");
+    }
+
+    #[test]
+    fn parse_theme_accepts_bare_hex_and_either_case() {
+        let contents = PALETTE
+            .replace("base0A = \"#d0a215\"", "base0a = \"D0A215\"")
+            .replace("base0F", "base0f");
+        let t = parse_theme("mine", &contents).unwrap();
+        assert_eq!(t.warn, Color::Rgb(0xd0, 0xa2, 0x15));
+    }
+
+    #[test]
+    fn parse_theme_names_the_missing_colour() {
+        let contents = PALETTE.replace("base0C = \"#3aa99f\"\n", "");
+        let err = parse_theme("mine", &contents).unwrap_err();
+        assert_eq!(err, "base0C is missing");
+    }
+
+    #[test]
+    fn parse_theme_rejects_a_bad_colour() {
+        for bad in [
+            "\"#3aa99\"",
+            "\"#3aa99g\"",
+            "\"teal\"",
+            "12",
+            "\"#3aa99ff\"",
+        ] {
+            let contents = PALETTE.replace("\"#3aa99f\"", bad);
+            let err = parse_theme("mine", &contents).unwrap_err();
+            assert!(
+                err.starts_with("base0C must be a colour"),
+                "{}: {}",
+                bad,
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn parse_theme_rejects_malformed_toml() {
+        assert!(parse_theme("mine", "this is not valid toml ::: !!!").is_err());
+    }
+
+    #[test]
+    fn load_theme_file_names_the_theme_after_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flexoki-dark.toml");
+        std::fs::write(&path, PALETTE).unwrap();
+        assert_eq!(load_theme_file(&path).unwrap().name, "flexoki-dark");
+    }
+
+    #[test]
+    fn load_theme_file_error_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.toml");
+        std::fs::write(&path, "base00 = \"#000000\"").unwrap();
+        let err = load_theme_file(&path).unwrap_err();
+        assert!(err.contains("broken.toml"), "{}", err);
+        assert!(err.contains("base01 is missing"), "{}", err);
+        assert!(load_theme_file(&dir.path().join("absent.toml")).is_err());
+    }
+
+    #[test]
+    fn collect_reads_the_directory_in_name_order_and_skips_bad_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("zebra.toml"), PALETTE).unwrap();
+        std::fs::write(dir.path().join("apple.toml"), PALETTE).unwrap();
+        std::fs::write(dir.path().join("broken.toml"), "base00 = 1").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "not a theme").unwrap();
+        let found = collect_custom_themes(Some(dir.path()), None, None).unwrap();
+        let names: Vec<&str> = found.themes.iter().map(|t| t.name).collect();
+        assert_eq!(names, ["apple", "zebra"]);
+        assert_eq!(found.warnings.len(), 1);
+        assert!(found.warnings[0].contains("broken.toml"));
+    }
+
+    #[test]
+    fn collect_without_a_directory_finds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("themes");
+        let found = collect_custom_themes(Some(&absent), Some("nord"), None).unwrap();
+        assert!(found.themes.is_empty());
+        assert!(found.warnings.is_empty());
+        assert_eq!(found.cli.as_deref(), Some("nord"));
+        assert!(collect_custom_themes(None, None, None)
+            .unwrap()
+            .themes
+            .is_empty());
+    }
+
+    #[test]
+    fn collect_loads_a_cli_path_and_returns_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.toml");
+        std::fs::write(&path, PALETTE).unwrap();
+        let found = collect_custom_themes(None, path.to_str(), Some("nord".into())).unwrap();
+        assert_eq!(found.cli.as_deref(), Some("paper"));
+        assert_eq!(found.env.as_deref(), Some("nord"));
+        assert_eq!(found.themes.len(), 1);
+    }
+
+    #[test]
+    fn collect_loads_an_env_path_only_when_no_cli_theme_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.toml");
+        std::fs::write(&path, PALETTE).unwrap();
+        let env = path.to_str().map(str::to_string);
+
+        let found = collect_custom_themes(None, None, env.clone()).unwrap();
+        assert_eq!(found.env.as_deref(), Some("paper"));
+        assert_eq!(found.themes.len(), 1);
+
+        // `--theme` wins, so the environment is left alone — even a path that is gone.
+        let gone = dir.path().join("gone.toml").to_str().map(str::to_string);
+        let found = collect_custom_themes(None, Some("nord"), gone.clone()).unwrap();
+        assert!(found.themes.is_empty());
+        assert_eq!(found.env, gone);
+    }
+
+    #[test]
+    fn collect_fails_when_the_named_file_cannot_be_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gone.toml");
+        let err = collect_custom_themes(None, path.to_str(), None).unwrap_err();
+        assert!(err.contains("gone.toml"), "{}", err);
+    }
+
+    #[test]
+    fn merge_appends_new_themes_and_replaces_same_names_in_place() {
+        let mine = parse_theme("mine", PALETTE).unwrap();
+        let nord = parse_theme("nord", PALETTE).unwrap();
+        let merged = merge_themes(builtin_themes(), vec![mine, nord]);
+        let names: Vec<&str> = merged.iter().map(|t| t.name).collect();
+        assert_eq!(names.len(), 10);
+        assert_eq!(names.last(), Some(&"mine"));
+        assert_eq!(names[5], "nord");
+        assert_eq!(merged[5].bg, Color::Rgb(0x10, 0x0f, 0x0f));
     }
 
     #[test]

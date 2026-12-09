@@ -76,8 +76,8 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('q') => app.should_quit = true,
             event::KeyCode::Down => app.select_next_row(),
             event::KeyCode::Up => app.select_previous_row(),
-            event::KeyCode::Left => app.select_previous_column(),
-            event::KeyCode::Right => app.select_next_column(),
+            event::KeyCode::Left | event::KeyCode::BackTab => app.select_previous_column(),
+            event::KeyCode::Right | event::KeyCode::Tab => app.select_next_column(),
             event::KeyCode::Char('j') => app.select_next_row(),
             event::KeyCode::Char('k') => app.select_previous_row(),
             event::KeyCode::Char('h') => app.select_previous_column(),
@@ -173,8 +173,12 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
             _ => {}
         },
         Mode::PlotPickY => match key.code {
-            event::KeyCode::Left | event::KeyCode::Char('h') => app.select_previous_column(),
-            event::KeyCode::Right | event::KeyCode::Char('l') => app.select_next_column(),
+            event::KeyCode::Left | event::KeyCode::Char('h') | event::KeyCode::BackTab => {
+                app.select_previous_column()
+            }
+            event::KeyCode::Right | event::KeyCode::Char('l') | event::KeyCode::Tab => {
+                app.select_next_column()
+            }
             event::KeyCode::Char(' ') => {
                 if let Some(col) = app.state.selected_column() {
                     // mutual exclusion: remove from y2 if present
@@ -220,8 +224,12 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
             _ => {}
         },
         Mode::PlotPickX => match key.code {
-            event::KeyCode::Left | event::KeyCode::Char('h') => app.select_previous_column(),
-            event::KeyCode::Right | event::KeyCode::Char('l') => app.select_next_column(),
+            event::KeyCode::Left | event::KeyCode::Char('h') | event::KeyCode::BackTab => {
+                app.select_previous_column()
+            }
+            event::KeyCode::Right | event::KeyCode::Char('l') | event::KeyCode::Tab => {
+                app.select_next_column()
+            }
             event::KeyCode::Enter => {
                 app.plot.x_col = app.state.selected_column();
                 app.mode = Mode::Plot;
@@ -504,4 +512,77 @@ fn apply_unique_value_filter(app: &mut App) {
         }
     }
     app.mode = Mode::Normal;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use polars::prelude::*;
+
+    fn make_app() -> App {
+        let df = df! {
+            "a" => [1i64, 2],
+            "b" => [3i64, 4],
+            "c" => [5i64, 6],
+        }
+        .unwrap();
+        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        app
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        let modifiers = if code == KeyCode::BackTab {
+            KeyModifiers::SHIFT
+        } else {
+            KeyModifiers::NONE
+        };
+        dispatch_viewer_key(app, &KeyEvent::new(code, modifiers));
+    }
+
+    #[test]
+    fn tab_and_shift_tab_move_between_columns() {
+        let mut app = make_app();
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.state.selected_column(), Some(1));
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.state.selected_column(), Some(2));
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(app.state.selected_column(), Some(1));
+    }
+
+    #[test]
+    fn tab_stops_at_the_last_column_and_shift_tab_at_the_first() {
+        let mut app = make_app();
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(app.state.selected_column(), Some(0));
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Tab);
+        }
+        assert_eq!(app.state.selected_column(), Some(2));
+    }
+
+    #[test]
+    fn tab_moves_between_columns_while_picking_plot_axes() {
+        let mut app = make_app();
+        for mode in [Mode::PlotPickY, Mode::PlotPickX] {
+            app.mode = mode;
+            app.state.select_column(Some(0));
+            press(&mut app, KeyCode::Tab);
+            assert_eq!(app.state.selected_column(), Some(1));
+            press(&mut app, KeyCode::BackTab);
+            assert_eq!(app.state.selected_column(), Some(0));
+        }
+    }
+
+    #[test]
+    fn tab_is_not_typed_into_a_prompt() {
+        let mut app = make_app();
+        app.mode = Mode::Filter;
+        app.filter.col = Some(0);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.filter.query, "");
+        assert_eq!(app.state.selected_column(), Some(0));
+    }
 }

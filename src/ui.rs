@@ -832,6 +832,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("k / ↑", "Move up"),
         key("h / ←", "Move left"),
         key("l / →", "Move right"),
+        key("Tab / S-Tab", "Next / previous column"),
         key("g / Home", "First row"),
         key("G / End", "Last row"),
         key("PageDown", "Scroll down 20 rows"),

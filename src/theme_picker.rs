@@ -49,8 +49,16 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 use ratatui::Frame;
 
 pub fn render_picker(frame: &mut Frame, area: Rect, picker: &ThemePicker, theme: &Theme) {
-    let popup_w = 36u16.min(area.width.saturating_sub(2));
-    let popup_h = 13u16.min(area.height.saturating_sub(2));
+    // Sized for the built-ins; custom themes add rows and may have longer names.
+    let themes = list_themes();
+    let name_w = themes
+        .iter()
+        .map(|t| t.name.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(14);
+    let popup_w = (name_w as u16 + 22).min(area.width.saturating_sub(2));
+    let popup_h = (themes.len() as u16 + 4).min(area.height.saturating_sub(2));
     let x = area.x + (area.width.saturating_sub(popup_w)) / 2;
     let y = area.y + (area.height.saturating_sub(popup_h)) / 2;
     let popup = Rect {
@@ -74,11 +82,14 @@ pub fn render_picker(frame: &mut Frame, area: Rect, picker: &ThemePicker, theme:
     let [list_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
 
-    let items: Vec<ListItem> = list_themes()
+    let items: Vec<ListItem> = themes
         .iter()
         .map(|t| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!(" {:14}", t.name), Style::default().fg(theme.fg)),
+                Span::styled(
+                    format!(" {:name_w$}", t.name),
+                    Style::default().fg(theme.fg),
+                ),
                 Span::styled(
                     format!("  {}", t.display_name),
                     Style::default().fg(theme.fg_dim),
