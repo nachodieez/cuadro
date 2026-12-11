@@ -23,10 +23,17 @@ pub fn run_app(
     // or the selection trails behind the pointer.
     let mut dragging = false;
     while !tabs.should_quit {
+        // The terminal holds the screen back until the whole frame has arrived
+        // (synchronized output), so a redraw never shows half painted. A terminal
+        // that does not know the mode ignores the two sequences.
         let mut draw = |tabs: &mut Tabs| {
-            terminal
+            use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+            let _ = crossterm::execute!(std::io::stdout(), BeginSynchronizedUpdate);
+            let drawn = terminal
                 .draw(|frame| tabs.render(frame, frame.area()))
-                .map(drop)
+                .map(drop);
+            let _ = crossterm::execute!(std::io::stdout(), EndSynchronizedUpdate);
+            drawn
         };
         if redraw && !(dragging && event::poll(std::time::Duration::ZERO)?) {
             draw(&mut tabs)?;
