@@ -27,7 +27,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 | <kbd>_</kbd> | Fit this column (again: reset) |
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row |
-| <kbd>v</kbd> | Select a block of cells; then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
+| <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
 | <kbd>w</kbd> | Save the view as CSV |
 | <kbd>T</kbd> | Change theme |
 | <kbd>?</kbd> | Help |

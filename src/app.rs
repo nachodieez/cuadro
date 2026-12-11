@@ -165,6 +165,58 @@ pub enum UniqueValuesHit {
     Outside,
 }
 
+/// What [`App::selection_stats`] found in the selected block.
+#[derive(Debug, PartialEq)]
+pub struct SelectionStats {
+    /// Cells that are not empty, of any type.
+    pub filled: usize,
+    /// Cells of number columns that are not empty.
+    pub numbers: usize,
+    pub sum: f64,
+    /// Every number column holds whole numbers, so the sum is shown without decimals.
+    pub integers: bool,
+}
+
+impl SelectionStats {
+    /// ` · count 12 · sum 1,234 · avg 102.83`, or only the count when no number was selected.
+    pub fn label(&self) -> String {
+        let mut out = format!(" · count {}", group_digits(&self.filled.to_string()));
+        if self.numbers > 0 {
+            let sum = if self.integers {
+                format!("{:.0}", self.sum)
+            } else {
+                format!("{:.2}", self.sum)
+            };
+            let avg = format!("{:.2}", self.sum / self.numbers as f64);
+            out += &format!(" · sum {} · avg {}", group_digits(&sum), group_digits(&avg));
+        }
+        out
+    }
+}
+
+/// `-1234567.5` → `-1,234,567.5`: commas between groups of three digits before the point.
+fn group_digits(number: &str) -> String {
+    let (sign, rest) = match number.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", number),
+    };
+    let (whole, fraction) = match rest.find('.') {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    if !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return number.to_string(); // inf, NaN
+    }
+    let mut grouped = String::new();
+    for (i, digit) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("{sign}{grouped}{fraction}")
+}
+
 /// Where the table was drawn, recorded by [`crate::ui::ui`] for the mouse.
 #[derive(Default)]
 pub struct TableLayout {
@@ -987,12 +1039,52 @@ impl App {
             return;
         }
         if let Some((r0, r1, c0, c1)) = self.selection() {
+            let stats = self.selection_stats().map_or(String::new(), |s| s.label());
             self.status = Some(format!(
-                " {} rows × {} columns selected · y copy · Y copy whole rows · Esc clear ",
+                " {} rows × {} columns selected{} · y copy · Y whole rows · Esc clear ",
                 r1 - r0 + 1,
-                c1 - c0 + 1
+                c1 - c0 + 1,
+                stats
             ));
         }
+    }
+
+    /// Count, sum and average of the selected block, as a spreadsheet shows them: the
+    /// count is of the cells that are not empty, the sum and the average are of the
+    /// cells in number columns. Text that looks like a number in a text column is not
+    /// counted as one.
+    pub fn selection_stats(&self) -> Option<SelectionStats> {
+        let (r0, r1, c0, c1) = self.selection()?;
+        let len = r1 - r0 + 1;
+        let mut stats = SelectionStats {
+            filled: 0,
+            numbers: 0,
+            sum: 0.0,
+            integers: true,
+        };
+        for col in c0..=c1 {
+            let s = self
+                .view
+                .get_columns()
+                .get(col)?
+                .as_materialized_series()
+                .slice(r0 as i64, len);
+            stats.filled += s.len() - s.null_count();
+            let dtype = s.dtype();
+            if !(dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _))) {
+                continue;
+            }
+            stats.integers &= dtype.is_integer();
+            let Ok(floats) = s.cast(&DataType::Float64) else {
+                continue;
+            };
+            let Ok(ca) = floats.f64() else {
+                continue;
+            };
+            stats.numbers += ca.len() - ca.null_count();
+            stats.sum += ca.sum().unwrap_or(0.0);
+        }
+        Some(stats)
     }
 
     /// Copies the selected block with the column names on top, or with `whole_rows`

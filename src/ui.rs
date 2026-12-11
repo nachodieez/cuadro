@@ -1001,6 +1001,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("y", "Copy cell to clipboard"),
         key("Y", "Copy row to clipboard (tab-separated)"),
         key("v", "Select a block: move to grow it, Esc ends it"),
+        key("", "  the bottom line shows its count, sum and average"),
         key("", "  y copies the block with column names, Y whole rows"),
         key("e", "Toggle column stats popup"),
         key("?", "Toggle this help"),

@@ -15,7 +15,9 @@ To copy several rows or columns at once, select them first:
 - With the keys, press <kbd>v</kbd> and move: the block grows from where you started
   to the cursor.
 
-The block is tinted and the bottom line says how much is selected. Hold the button
+The block is tinted and the bottom line says how much is selected, with the count,
+the sum and the average of the cells, as a spreadsheet shows them: the count is of the
+cells that are not empty, the sum and the average are of the cells in number columns. Hold the button
 past an edge of the table and the block keeps growing that way. Then:
 
 | Key | Copies |

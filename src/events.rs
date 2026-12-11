@@ -1191,6 +1191,37 @@ mod tests {
     }
 
     #[test]
+    fn the_bottom_line_counts_sums_and_averages_the_selection() {
+        let mut app = make_dept_app();
+        app.state.select(Some(1));
+        // Rows 1 to 3 of dept (text) and sal (2, 3, 4).
+        type_keys(&mut app, "vjjl");
+        let status = app.status.clone().unwrap();
+        assert!(status.contains("3 rows × 2 columns"), "{status}");
+        assert!(status.contains("count 6 · sum 9 · avg 3.00"), "{status}");
+        // Text only: a count and nothing else.
+        type_keys(&mut app, "h");
+        let status = app.status.clone().unwrap();
+        assert!(status.contains("count 3 ·"), "{status}");
+        assert!(!status.contains("sum"), "{status}");
+    }
+
+    #[test]
+    fn selection_stats_skip_empty_cells_and_keep_decimals() {
+        let df = df!("x" => [Some(1.5), None, Some(1000000.25)]).unwrap();
+        let mut app = App::new(df, "f.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        type_keys(&mut app, "vjj");
+        let stats = app.selection_stats().unwrap();
+        assert_eq!((stats.filled, stats.numbers), (2, 2));
+        assert_eq!(
+            stats.label(),
+            " · count 2 · sum 1,000,001.75 · avg 500,000.88"
+        );
+    }
+
+    #[test]
     fn a_selection_too_large_is_not_copied() {
         let n = crate::config::MAX_COPY_CELLS + 1;
         let df = df!("a" => (0..n as i64).collect::<Vec<_>>()).unwrap();

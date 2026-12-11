@@ -330,7 +330,7 @@ drag() {
   sleep 0.25
 }
 drag 36 6 52 8
-assert_contains "B2/drag-selects" "3 rows × 2 columns selected"
+assert_contains "B2/drag-selects" "3 rows × 2 columns selected · count 6"
 send "y" 0.25
 assert_contains "B2/drag-copy" "Copied 3 rows × 2 columns with column names"
 esc

@@ -2016,3 +2016,17 @@ mod mouse_hit_tests {
         assert_eq!(app.unique_values_hit(5, 8), UniqueValuesHit::Value(14));
     }
 }
+
+mod group_digits_tests {
+    use super::super::group_digits;
+
+    #[test]
+    fn commas_go_between_groups_of_three() {
+        assert_eq!(group_digits("0"), "0");
+        assert_eq!(group_digits("999"), "999");
+        assert_eq!(group_digits("1000"), "1,000");
+        assert_eq!(group_digits("-1234567.50"), "-1,234,567.50");
+        assert_eq!(group_digits("inf"), "inf");
+        assert_eq!(group_digits("NaN"), "NaN");
+    }
+}
