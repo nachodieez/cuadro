@@ -1,6 +1,6 @@
 # Tabs
 
-One datasight can hold several tables, each in its own tab with its own filters,
+One cuadro can hold several tables, each in its own tab with its own filters,
 sorts and cursor. Tabs are for a program that keeps sending tables to the same
 viewer: an editor that shows each query result, a script that produces one file
 after another. You look at the newest table and keep the ones you want to compare.
@@ -49,14 +49,14 @@ usual meaning.
 Give the viewer a name when you start it, then use that name to reach it:
 
 ```bash
-datasight --socket-name work --title orders orders.csv
+cuadro --socket-name work --title orders orders.csv
 ```
 
 ```bash
-datasight ctl --socket-name work open '{"path":"/tmp/customers.csv","title":"customers"}'
-datasight ctl --socket-name work tabs
-datasight ctl --socket-name work pin
-datasight ctl --socket-name work rename '{"title":"large orders"}'
+cuadro ctl --socket-name work open '{"path":"/tmp/customers.csv","title":"customers"}'
+cuadro ctl --socket-name work tabs
+cuadro ctl --socket-name work pin
+cuadro ctl --socket-name work rename '{"title":"large orders"}'
 ```
 
 `open` needs a full path. `title` names the tab (the file's name otherwise), `at`

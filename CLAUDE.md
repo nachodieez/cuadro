@@ -2,6 +2,21 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## What cuadro is
+
+The results grid of a SQL console, as a terminal pane beside the editor: the user asks in
+the editor (Neovim), the answer lands here, and they look at it and take what they need.
+It started as a fork of datasight (SpollaL, MIT) and is now its own project. Judge a
+change against these rules:
+
+- An answer, not a file: results arrive through `cuadro ctl`, replace each other, and the
+  kept ones are pinned, named tabs.
+- Everything on screen can leave: a cell, a block with its column names, a CSV.
+- Spreadsheet habits work at first touch (click, drag, tick, sums); Vim keys too.
+- One job: it never runs queries and never changes data. No file browser, no cloud
+  storage, no editor inside the tool.
+- Instant and calm: opens at once, colours from the theme.
+
 ## Setup
 
 After cloning, activate the git hook (`pre-commit`: fmt + clippy):
@@ -43,7 +58,7 @@ When implementing a new feature that changes keybindings, adds modes, or modifie
 
 Start every app in a test with `start_app` (or `launch` for a full shell command such as a
 stdin pipe). Both respawn the pane and poll until the TUI has actually painted — never send
-keys after a bare `sleep`, because datasight ignores ctrl-c and every prompt that accepts
+keys after a bare `sleep`, because cuadro ignores ctrl-c and every prompt that accepts
 typed text (search, filter, export) takes `q` as a character rather than as a
 quit, so a previous app can still own the screen and the assertions will read the wrong
 frame.
@@ -60,10 +75,10 @@ Source files under `src/`:
 - **`tabs.rs`** — `Tabs`: several tables in one plain viewer, each `Tab` owning a whole `App` (so `app.rs` knows nothing about tabs), plus `title`, `at` and `pinned`. `open` is the whole rule: a new table replaces the newest tab that is not pinned, or becomes a new tab when there is none or the user is typing in it, and takes the screen unless the user is typing. `handle_key` owns `[` `]` `P` `R` `Q` and acts only when the active table is in `Mode::Normal` with no help open; `R` opens the rename prompt (`Tabs::rename`, drawn in the strip row), which then takes every key until `Enter` or `Esc` and counts as typing in `Tabs::is_typing`; `after_key` turns the table's `should_quit` (`q`) into closing that tab (refused on a pinned one) and copies a picked theme to every tab. `render` draws the one-row strip (only for 2+ tabs or a pin) and records where each label is for `hit`. Browse mode has no tabs.
 - **`events.rs`** — The main event loop (`run_app`), which drives a `Tabs`: tab keys first, then `dispatch_viewer_key` on the active tab's `App`. Reads crossterm key events and dispatches to `App` methods or small helper functions based on `app.mode`. `dispatch_viewer_mouse` is its mouse twin, also reused by browse mode: it resolves a position against the layouts `ui` recorded on the last frame (`App::table_layout`, `UniqueValuesState::layout`) through `App::table_hit` / `App::unique_values_hit`, and returns whether anything changed so the loops skip the redraw for pointer-motion events. Mouse capture is switched on and off in `main.rs::with_mouse` (`--no-mouse` skips it).
 - **`ui.rs`** — All ratatui rendering. Resolves colors from the active `&'static Theme` (`app.theme`) — no hardcoded palette references. `count_visible_from()` handles horizontal viewport windowing; `ViewportState` tracks `row`/`col` offsets so large files stay fast.
-- **`theme.rs`** — Base16 theme system. Owns 9 built-in `Base16Scheme` constants, the semantic `Theme` struct (slot-based: `bg`, `bg_alt`, `accent`, `error`, `series[6]`, etc.), state file I/O at `~/.config/datasight/state.toml`, and the `resolve_theme(cli, env, state)` precedence function (CLI > env > state file > `mocha`). Custom themes are Base16 palettes in TOML: `collect_custom_themes` reads every `*.toml` in `themes_dir()` (next to `state.toml`) plus a `--theme` / `DATASIGHT_THEME` value ending in `.toml`, and `main.rs` hands them to `install_custom_themes` once, before `resolve_theme`. `list_themes()` is the built-ins until then, so unit tests never see the user's themes.
+- **`theme.rs`** — Base16 theme system. Owns 9 built-in `Base16Scheme` constants, the semantic `Theme` struct (slot-based: `bg`, `bg_alt`, `accent`, `error`, `series[6]`, etc.), state file I/O at `~/.config/cuadro/state.toml`, and the `resolve_theme(cli, env, state)` precedence function (CLI > env > state file > `mocha`). Custom themes are Base16 palettes in TOML: `collect_custom_themes` reads every `*.toml` in `themes_dir()` (next to `state.toml`) plus a `--theme` / `CUADRO_THEME` value ending in `.toml`, and `main.rs` hands them to `install_custom_themes` once, before `resolve_theme`. `list_themes()` is the built-ins until then, so unit tests never see the user's themes.
 - **`theme_picker.rs`** — `ThemePicker` state (cursor + original theme name) and `render_picker()` popup helper, used by `App`.
-- **`ctl.rs`** — `datasight ctl`: the agent control API. Server side, `listen` binds `<runtime dir>/datasight/<pid>.sock` (0700 dir, 0600 socket) and relays each JSON line to the UI thread over an `mpsc` channel; both event loops poll it every `config::CTL_POLL` through `serve`, which runs requests against the `App` on the UI thread, so there is no locking. `respond` is the pure line-in/line-out core the tests drive; `respond_tabs` is its twin for the plain viewer, where `TAB_METHODS` (`open`, `tabs`, `tab`, `pin`, `rename`, `close_tab`, `quit`) act on the `Tabs` and every other method on the active tab. `open` loads the file on the UI thread. `--socket-name NAME` (global) names the socket `NAME.sock` on both sides, so a program that starts a viewer can reach it. Client side, `run_client` finds the socket (`--socket` > `$DATASIGHT_SOCKET` > the only live one) and prints the reply. `HELP` is the `ctl --help` text; `main.rs::open_socket` binds it just before `ratatui::run`, so a load error never leaves a stale socket.
-- **`ctl_skill.md`** — The Claude Code skill `datasight --skill` prints (`include_str!`). It points agents at `ctl --help` rather than repeating the methods.
+- **`ctl.rs`** — `cuadro ctl`: the agent control API. Server side, `listen` binds `<runtime dir>/cuadro/<pid>.sock` (0700 dir, 0600 socket) and relays each JSON line to the UI thread over an `mpsc` channel; both event loops poll it every `config::CTL_POLL` through `serve`, which runs requests against the `App` on the UI thread, so there is no locking. `respond` is the pure line-in/line-out core the tests drive; `respond_tabs` is its twin for the plain viewer, where `TAB_METHODS` (`open`, `tabs`, `tab`, `pin`, `rename`, `close_tab`, `quit`) act on the `Tabs` and every other method on the active tab. `open` loads the file on the UI thread. `--socket-name NAME` (global) names the socket `NAME.sock` on both sides, so a program that starts a viewer can reach it. Client side, `run_client` finds the socket (`--socket` > `$CUADRO_SOCKET` > the only live one) and prints the reply. `HELP` is the `ctl --help` text; `main.rs::open_socket` binds it just before `ratatui::run`, so a load error never leaves a stale socket.
+- **`ctl_skill.md`** — The Claude Code skill `cuadro --skill` prints (`include_str!`). It points agents at `ctl --help` rather than repeating the methods.
 
 ### State sub-structs
 

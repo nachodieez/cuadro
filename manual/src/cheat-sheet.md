@@ -1,6 +1,6 @@
 # Cheat sheet
 
-Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
+Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 
 ## Table
 
@@ -81,11 +81,11 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 ## Command line
 
 ```text
-datasight [FILE]                 open a file, or read from a pipe
-datasight -d ';' FILE            use another separator
-datasight --theme nord FILE      pick a theme, by name or as a path to your own .toml
-datasight --no-mouse FILE        leave the mouse to the terminal (text selection)
-datasight ctl METHOD [JSON]      drive a running datasight (see Agents and scripts)
-datasight --skill                print the Claude Code skill
-datasight --version
+cuadro [FILE]                 open a file, or read from a pipe
+cuadro -d ';' FILE            use another separator
+cuadro --theme nord FILE      pick a theme, by name or as a path to your own .toml
+cuadro --no-mouse FILE        leave the mouse to the terminal (text selection)
+cuadro ctl METHOD [JSON]      drive a running cuadro (see Agents and scripts)
+cuadro --skill                print the Claude Code skill
+cuadro --version
 ```

@@ -1,7 +1,7 @@
 //! Tabs: several tables in one viewer, each with its own filters, sorts and cursor.
 //!
 //! A viewer starts with one tab and looks exactly as it did without tabs. More arrive
-//! through `datasight ctl open`, which an editor uses to send each new query result to
+//! through `cuadro ctl open`, which an editor uses to send each new query result to
 //! the viewer it already has. The rule for where a new table goes:
 //!
 //! - A tab is either pinned or not. The newest tab that is not pinned is the *live* one,

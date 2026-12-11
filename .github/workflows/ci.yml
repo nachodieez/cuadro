@@ -30,7 +30,7 @@ jobs:
         run: |
           cargo build
           (sleep 5; printf q) | script -q /dev/null sh -c \
-            'stty rows 40 cols 120; cat tests/fixtures/orders.json | target/debug/datasight; echo $? > rc'
+            'stty rows 40 cols 120; cat tests/fixtures/orders.json | target/debug/cuadro; echo $? > rc'
           test "$(cat rc)" = 0
 
   clippy:

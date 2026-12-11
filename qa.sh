@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# qa.sh — TUI smoke-test suite for datasight
-# Requires: tmux, a built binary at ./target/debug/datasight
+# qa.sh — TUI smoke-test suite for cuadro
+# Requires: tmux, a built binary at ./target/debug/cuadro
 # Usage: bash qa.sh
 # Run from the repo root.
 
 set -uo pipefail
 
-BINARY="./target/debug/datasight"
+BINARY="./target/debug/cuadro"
 SESSION="qa"
 APP_PANE="$SESSION:0.0"
 PASS=0
@@ -94,7 +94,7 @@ LAUNCHES=0
 
 # launch: run CMD in the app pane and block until its TUI has painted.
 #
-# The pane is respawned rather than interrupted. datasight ignores ctrl-c, and any
+# The pane is respawned rather than interrupted. cuadro ignores ctrl-c, and any
 # prompt that accepts typed text — search, filter, export — takes `q`
 # as a character, so neither reliably dismisses the previous app: it can still be
 # running and repainting when the next one is launched.
@@ -1039,7 +1039,7 @@ echo ""
 echo "=== Suite Y: Theme picker ==="
 
 # Start clean — remove any persisted state from a prior run.
-STATE_FILE="${HOME}/.config/datasight/state.toml"
+STATE_FILE="${HOME}/.config/cuadro/state.toml"
 rm -f "$STATE_FILE"
 
 # Reset cwd to repo root in case earlier suites left it elsewhere.
@@ -1112,7 +1112,7 @@ esc
 quit
 
 # Y7: a theme file in the themes directory is known by name, and Enter keeps it
-THEMES_DIR="${HOME}/.config/datasight/themes"
+THEMES_DIR="${HOME}/.config/cuadro/themes"
 mkdir -p "$THEMES_DIR"
 cp "$QA_TMP/qa-paper.toml" "$THEMES_DIR/qa-paper.toml"
 start_app "--theme qa-paper tests/fixtures/orders.csv"
@@ -1154,27 +1154,27 @@ fi
 # Reset theme state so the next QA run (and the dev's normal use) starts fresh.
 rm -f "$STATE_FILE"
 
-# ── Suite CTL: datasight ctl ──────────────────────────────────────────────────
+# ── Suite CTL: cuadro ctl ──────────────────────────────────────────────────
 echo ""
-echo "=== Suite CTL: datasight ctl ==="
+echo "=== Suite CTL: cuadro ctl ==="
 
 ok()  { echo "  PASS [$1]"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL [$1] — $2"; FAIL=$((FAIL + 1)); FAILURES+=("[$1] $2"); }
 
-# The socket of the datasight in the qa pane, named after its pid. Every call passes it
-# with --socket, so another datasight running on this machine cannot answer instead.
+# The socket of the cuadro in the qa pane, named after its pid. Every call passes it
+# with --socket, so another cuadro running on this machine cannot answer instead.
 SOCK=""
 find_socket() {
   local pid d
   SOCK=""
-  pid="$(pgrep -P "$(tmux display -p -t "$APP_PANE" '#{pane_pid}')" -x datasight)" || return 1
+  pid="$(pgrep -P "$(tmux display -p -t "$APP_PANE" '#{pane_pid}')" -x cuadro)" || return 1
   for d in "${XDG_RUNTIME_DIR:-/nonexistent}" "${XDG_CACHE_HOME:-$HOME/.cache}" "$HOME/Library/Caches"; do
-    [ -S "$d/datasight/$pid.sock" ] && SOCK="$d/datasight/$pid.sock" && return 0
+    [ -S "$d/cuadro/$pid.sock" ] && SOCK="$d/cuadro/$pid.sock" && return 0
   done
   return 1
 }
 
-# assert_ctl LABEL EXPECTED ARGS… — run `datasight ctl ARGS…`; pass when it exits 0 and
+# assert_ctl LABEL EXPECTED ARGS… — run `cuadro ctl ARGS…`; pass when it exits 0 and
 # prints EXPECTED. With EXPECTED of the form `!code`, it must exit 1 with that error code.
 assert_ctl() {
   local label="$1" want="$2" out rc; shift 2
@@ -1186,7 +1186,7 @@ assert_ctl() {
 }
 
 start_app "tests/fixtures/orders.csv"
-find_socket && ok "CTL1/socket-exists" || bad "CTL1/socket-exists" "no socket for the qa pane's datasight"
+find_socket && ok "CTL1/socket-exists" || bad "CTL1/socket-exists" "no socket for the qa pane's cuadro"
 
 assert_ctl "CTL2/state"        '"total_rows":100' state
 assert_ctl "CTL3/filter"       '"rows":25'        filter '{"column":"region","query":"= North"}'
@@ -1301,10 +1301,10 @@ assert_tab "TAB8b/empty"      '!invalid_params'    rename '{"title":" "}'
 # TAB9: Q quits with every tab, and the named socket goes with it.
 send "Q" 0.20
 assert_exited "TAB9/Q-quits"
-ls "${XDG_RUNTIME_DIR:-/nonexistent}/datasight/$TAB_NAME.sock" "${XDG_CACHE_HOME:-$HOME/.cache}/datasight/$TAB_NAME.sock" "$HOME/Library/Caches/datasight/$TAB_NAME.sock" >/dev/null 2>&1 \
+ls "${XDG_RUNTIME_DIR:-/nonexistent}/cuadro/$TAB_NAME.sock" "${XDG_CACHE_HOME:-$HOME/.cache}/cuadro/$TAB_NAME.sock" "$HOME/Library/Caches/cuadro/$TAB_NAME.sock" >/dev/null 2>&1 \
   && bad "TAB9/socket-removed" "$TAB_NAME.sock left behind" || ok "TAB9/socket-removed"
 
-"$BINARY" --skill | grep -qx "name: datasight" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: datasight' frontmatter"
+"$BINARY" --skill | grep -qx "name: cuadro" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: cuadro' frontmatter"
 
 # ── Summary ────────────────────────────────────────────────────────────────────
 echo ""

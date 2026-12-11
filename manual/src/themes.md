@@ -1,6 +1,6 @@
 # Themes
 
-datasight comes with 9 colour themes, and you can [add your own](#your-own-theme):
+cuadro comes with 9 colour themes, and you can [add your own](#your-own-theme):
 
 | Name | Theme |
 |---|---|
@@ -23,8 +23,8 @@ one you had.
 ## Set one from the command line
 
 ```bash
-datasight --theme nord sales.csv
-DATASIGHT_THEME=dracula datasight sales.csv
+cuadro --theme nord sales.csv
+CUADRO_THEME=dracula cuadro sales.csv
 ```
 
 ## Your own theme
@@ -35,9 +35,9 @@ layout that most editor and terminal themes are published in. Save it as
 
 | System | Folder |
 |---|---|
-| Linux | `~/.config/datasight/themes/` |
-| macOS | `~/Library/Application Support/datasight/themes/` |
-| Windows | `%APPDATA%\datasight\themes\` |
+| Linux | `~/.config/cuadro/themes/` |
+| macOS | `~/Library/Application Support/cuadro/themes/` |
+| Windows | `%APPDATA%\cuadro\themes\` |
 
 The file name is the theme's name. This one, saved as `flexoki-dark.toml`, is
 [Flexoki](https://stephango.com/flexoki) Dark:
@@ -69,17 +69,17 @@ are not used yet, but all 16 must be there.
 From then on the theme is in the <kbd>T</kbd> picker and works by name:
 
 ```bash
-datasight --theme flexoki-dark sales.csv
+cuadro --theme flexoki-dark sales.csv
 ```
 
 A file with the name of a built-in theme, such as `nord.toml`, replaces it. A
-file datasight can't read is skipped, with a warning when it starts.
+file cuadro can't read is skipped, with a warning when it starts.
 
 To use a theme file that lives somewhere else, give its path instead of a name:
 
 ```bash
-datasight --theme ~/dotfiles/flexoki-dark.toml sales.csv
-DATASIGHT_THEME=~/dotfiles/flexoki-dark.toml datasight sales.csv
+cuadro --theme ~/dotfiles/flexoki-dark.toml sales.csv
+CUADRO_THEME=~/dotfiles/flexoki-dark.toml cuadro sales.csv
 ```
 
 A Base16 scheme you find online is usually YAML. Copy its `base00` … `base0F`
@@ -91,6 +91,6 @@ colours may also sit under a `[palette]` heading.
 If you set more than one, the first in this list is used:
 
 1. `--theme`
-2. `DATASIGHT_THEME`
+2. `CUADRO_THEME`
 3. The theme you last kept with <kbd>T</kbd>, saved in `state.toml` next to the themes folder
 4. `mocha`

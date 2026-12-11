@@ -1,6 +1,6 @@
 # Agents and scripts
 
-datasight can be driven from another terminal. While you look at a table, an AI agent
+cuadro can be driven from another terminal. While you look at a table, an AI agent
 or a script can read what's on your screen and change it: add a filter, sort a column,
 move the cursor, save the view. You see each change as it happens.
 
@@ -9,15 +9,15 @@ move the cursor, save the view. You see each change as it happens.
 Open a file in one terminal:
 
 ```bash
-datasight orders.csv
+cuadro orders.csv
 ```
 
 and in a second terminal, run:
 
 ```bash
-datasight ctl state
-datasight ctl filter '{"column":"region","query":"= North"}'
-datasight ctl rows '{"limit":5}'
+cuadro ctl state
+cuadro ctl filter '{"column":"region","query":"= North"}'
+cuadro ctl rows '{"limit":5}'
 ```
 
 The first command prints the columns and what's currently applied. The second
@@ -27,14 +27,14 @@ as JSON.
 
 ## Use it with Claude Code
 
-datasight comes with a skill that teaches Claude Code how to use `ctl`. Install it once:
+cuadro comes with a skill that teaches Claude Code how to use `ctl`. Install it once:
 
 ```bash
-mkdir -p ~/.claude/skills/datasight
-datasight --skill > ~/.claude/skills/datasight/SKILL.md
+mkdir -p ~/.claude/skills/cuadro
+cuadro --skill > ~/.claude/skills/cuadro/SKILL.md
 ```
 
-Now keep datasight open in one pane and Claude Code in another, and ask about what
+Now keep cuadro open in one pane and Claude Code in another, and ask about what
 you're looking at:
 
 > *Which region has the most orders over 500? Filter the table so I can see them.*
@@ -43,7 +43,7 @@ Claude reads the columns, filters your table, and answers from the rows it finds
 The skill tells it to change your view only when you ask. Reading the table is
 always allowed.
 
-Re-run the `--skill` command after upgrading datasight to pick up any changes.
+Re-run the `--skill` command after upgrading cuadro to pick up any changes.
 
 ## What it can do
 
@@ -74,7 +74,7 @@ the list of tabs; the commands above act on the tab that is showing.
 
 Filters use the same conditions as the <kbd>f</kbd> key: see
 [Finding rows](finding-rows.md#filter-keep-only-matching-rows). For the full
-reference, run `datasight ctl --help`.
+reference, run `cuadro ctl --help`.
 
 ## Answers and errors
 
@@ -83,31 +83,31 @@ print the new `state`.
 
 A failed command prints `{"code": …, "message": …}` to stderr and exits with 1, so
 scripts can check it. The code you're most likely to see is **`busy`**: you were in
-the middle of typing (a filter, a search, a file name), and datasight won't change
+the middle of typing (a filter, a search, a file name), and cuadro won't change
 the table under you. Wait a second and try again.
 
-## More than one datasight open
+## More than one cuadro open
 
-With one datasight running, `ctl` finds it by itself. With several, say which one:
+With one cuadro running, `ctl` finds it by itself. With several, say which one:
 
 ```bash
-datasight ctl --socket /run/user/1000/datasight/48213.sock state
+cuadro ctl --socket /run/user/1000/cuadro/48213.sock state
 # or
-export DATASIGHT_SOCKET=/run/user/1000/datasight/48213.sock
+export CUADRO_SOCKET=/run/user/1000/cuadro/48213.sock
 ```
 
 Or start the viewer with a name and use the name, which is what a program that
-starts datasight itself does:
+starts cuadro itself does:
 
 ```bash
-datasight --socket-name work orders.csv
-datasight ctl --socket-name work state
+cuadro --socket-name work orders.csv
+cuadro ctl --socket-name work state
 ```
 
-Each running datasight has a socket named after its process ID, `<pid>.sock`, or
+Each running cuadro has a socket named after its process ID, `<pid>.sock`, or
 `<name>.sock` when it was started with `--socket-name`. It
-lives in `$XDG_RUNTIME_DIR/datasight/` on Linux and `~/Library/Caches/datasight/` on
+lives in `$XDG_RUNTIME_DIR/cuadro/` on Linux and `~/Library/Caches/cuadro/` on
 macOS. Only your user can open it.
 
-Driving datasight works on Linux and macOS. On Windows, datasight runs normally but
+Driving cuadro works on Linux and macOS. On Windows, cuadro runs normally but
 can't be driven this way.

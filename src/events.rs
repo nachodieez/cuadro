@@ -33,7 +33,7 @@ pub fn run_app(
             redraw = false;
         }
         dragging = false;
-        // Answer `datasight ctl` while waiting for a key. A request can close the
+        // Answer `cuadro ctl` while waiting for a key. A request can close the
         // viewer (`quit`, or `close_tab` on the last tab): then there is no key to wait for.
         while !tabs.should_quit && !event::poll(config::CTL_POLL)? {
             if crate::ctl::serve_tabs(&rx, &mut tabs) && !tabs.should_quit {

@@ -1,17 +1,16 @@
 # Welcome
 
-datasight lets you look at a data file without leaving the terminal. Point it at a
-CSV, TSV, Parquet, JSON or NDJSON file and you get a fast, scrollable table: search it,
-filter it, sort it, group it, chart it, and save what you end up with.
+cuadro is the results grid of a SQL console, as a terminal pane beside your editor. You
+ask in the editor, the answer lands here, and you look at it and take what you need:
+search it, filter it, sort it, group it, chart it, copy a block of it, save it.
 
-
-It's for the moment when you want to *see* the data. Opening a spreadsheet or
-starting a notebook is overkill for that.
+It also opens a CSV, TSV, Parquet, JSON or NDJSON file by itself, for the moment when
+you want to *see* the data and a spreadsheet or a notebook is overkill.
 
 ## Try it in 30 seconds
 
 ```bash
-datasight orders.csv
+cuadro orders.csv
 ```
 
 Then:

@@ -28,13 +28,13 @@ filtering, sorting and the popups below all use it.
 
 The wheel also scrolls the help, the unique values list and the column inspector.
 
-While datasight uses the mouse, dragging selects cells, not text the way it does in a
+While cuadro uses the mouse, dragging selects cells, not text the way it does in a
 shell. Most terminals still select when you hold <kbd>Shift</kbd> (<kbd>Option</kbd>
 in some macOS terminals) while dragging. To give the mouse back to the terminal
 altogether, start with `--no-mouse`:
 
 ```bash
-datasight --no-mouse sales.csv
+cuadro --no-mouse sales.csv
 ```
 
 ## Column widths

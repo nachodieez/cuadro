@@ -1,12 +1,12 @@
-//! `datasight ctl`: a control socket so an agent in another pane can read and drive the
+//! `cuadro ctl`: a control socket so an agent in another pane can read and drive the
 //! table the user is looking at.
 //!
-//! One JSON object per line over a Unix socket at `<runtime or cache dir>/datasight/<pid>.sock`.
+//! One JSON object per line over a Unix socket at `<runtime or cache dir>/cuadro/<pid>.sock`.
 //! Request `{"id","method","params"}`, reply `{"id","result"}` or `{"id","error":{"code","message"}}`.
 //!
 //! [`listen`] runs on background threads and only moves lines: each request goes to the UI
 //! thread over a channel, and [`respond`] answers it there, with the `App` the UI owns, so
-//! nothing is locked. [`run_client`] is the `datasight ctl` side.
+//! nothing is locked. [`run_client`] is the `cuadro ctl` side.
 
 use crate::app::{App, SortDirection};
 use crate::tabs::Tabs;
@@ -38,12 +38,12 @@ pub const TAB_METHODS: &[&str] = &["open", "tabs", "tab", "pin", "rename", "clos
 /// `rows` refuses more than this per call: past it, `export` and read the file.
 const MAX_ROWS: usize = 1000;
 
-pub const HELP: &str = r#"Read and drive a running datasight from another terminal.
+pub const HELP: &str = r#"Read and drive a running cuadro from another terminal.
 
 Examples:
-  datasight ctl state
-  datasight ctl filter '{"column":"region","query":"= North"}'
-  datasight ctl rows '{"offset":0,"limit":20}'
+  cuadro ctl state
+  cuadro ctl filter '{"column":"region","query":"= North"}'
+  cuadro ctl rows '{"offset":0,"limit":20}'
 
 Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pass):
   state                                 file, columns and dtypes, filters, sorts, cursor
@@ -98,8 +98,8 @@ Replies: the result goes to stdout (exit 0). An error goes to stderr as
 unknown_column, out_of_range, invalid_filter, busy, failed.
 "busy" means the user is typing in a prompt: retry in a second.
 
-Sessions: --socket PATH, else --socket-name NAME, else $DATASIGHT_SOCKET, else the
-only datasight running. Sockets are named <pid>.sock, or NAME.sock for a viewer that
+Sessions: --socket PATH, else --socket-name NAME, else $CUADRO_SOCKET, else the
+only cuadro running. Sockets are named <pid>.sock, or NAME.sock for a viewer that
 was started with --socket-name NAME."#;
 
 struct Error {
@@ -479,7 +479,7 @@ fn rows(app: &App, p: RowsParams) -> Result<Value, Error> {
 fn filter(app: &mut App, p: FilterParams) -> Result<String, Error> {
     column(app, &p.column)?;
     app.add_filter(&p.column, &p.query)
-        .map_err(|e| err("invalid_filter", format!("{e}; see datasight ctl --help")))?;
+        .map_err(|e| err("invalid_filter", format!("{e}; see cuadro ctl --help")))?;
     Ok(format!("filter {} {}", p.column, p.query))
 }
 
@@ -535,7 +535,7 @@ fn goto(app: &mut App, p: GotoParams) -> Result<String, Error> {
     ))
 }
 
-/// Relative paths are refused: they would resolve against datasight's working
+/// Relative paths are refused: they would resolve against cuadro's working
 /// directory, not the agent's.
 fn export(app: &mut App, p: ExportParams) -> Result<Value, Error> {
     let path = crate::export::resolve_path(&p.path)
@@ -566,11 +566,11 @@ impl Drop for Socket {
 fn socket_dir() -> Option<PathBuf> {
     dirs::runtime_dir()
         .or_else(dirs::cache_dir)
-        .map(|d| d.join("datasight"))
+        .map(|d| d.join("cuadro"))
 }
 
 /// The socket a viewer started with `--socket-name NAME` listens on. The name is a
-/// file name in datasight's own socket folder, never a path: that folder is the one
+/// file name in cuadro's own socket folder, never a path: that folder is the one
 /// whose permissions protect the socket.
 pub fn named_socket(name: &str) -> Result<PathBuf, String> {
     let plain = !name.is_empty()
@@ -610,7 +610,7 @@ pub fn listen(_tx: Sender<Request>, _name: Option<&str>) -> io::Result<Socket> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// `datasight ctl <method> [params]`: send one request, print the reply. Returns the
+/// `cuadro ctl <method> [params]`: send one request, print the reply. Returns the
 /// process exit code.
 pub fn run_client(method: &str, params: Option<&str>, socket: Option<PathBuf>) -> i32 {
     match call(method, params, socket) {
@@ -623,7 +623,7 @@ pub fn run_client(method: &str, params: Option<&str>, socket: Option<PathBuf>) -
             0
         }
         Err(message) => {
-            eprintln!("datasight ctl: {message}");
+            eprintln!("cuadro ctl: {message}");
             1
         }
     }
@@ -638,7 +638,7 @@ fn call(method: &str, params: Option<&str>, socket: Option<PathBuf>) -> Result<V
         Some(p) => serde_json::from_str(p).map_err(|e| format!("PARAMS_JSON is not JSON: {e}"))?,
         None => json!({}),
     };
-    let stream = match socket.or_else(|| std::env::var_os("DATASIGHT_SOCKET").map(PathBuf::from)) {
+    let stream = match socket.or_else(|| std::env::var_os("CUADRO_SOCKET").map(PathBuf::from)) {
         Some(path) => UnixStream::connect(&path)
             .map_err(|e| format!("cannot connect to {}: {e}", path.display()))?,
         None => unix::discover(&socket_dir().ok_or("no runtime or cache directory")?)?,
@@ -711,7 +711,7 @@ mod unix {
     }
 
     /// The one live socket in `dir`. A socket that refuses the connection belongs to a
-    /// datasight that was killed, and is deleted on the way.
+    /// cuadro that was killed, and is deleted on the way.
     pub fn discover(dir: &Path) -> Result<UnixStream, String> {
         let mut live = Vec::new();
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -728,10 +728,10 @@ mod unix {
             }
         }
         match live.len() {
-            0 => Err("no running datasight found".into()),
+            0 => Err("no running cuadro found".into()),
             1 => Ok(live.remove(0).1),
             _ => Err(format!(
-                "{} datasight sessions are running; pick one with --socket:\n{}",
+                "{} cuadro sessions are running; pick one with --socket:\n{}",
                 live.len(),
                 live.iter()
                     .map(|(p, _)| p.display().to_string())
@@ -968,7 +968,7 @@ mod tests {
         #[cfg(unix)]
         {
             let path = named_socket("nvim-123").unwrap();
-            assert!(path.ends_with("datasight/nvim-123.sock"), "{path:?}");
+            assert!(path.ends_with("cuadro/nvim-123.sock"), "{path:?}");
         }
     }
 
@@ -1064,7 +1064,7 @@ mod tests {
         assert!(reply["error"]["message"]
             .as_str()
             .unwrap()
-            .ends_with("see datasight ctl --help"));
+            .ends_with("see cuadro ctl --help"));
         assert_eq!(code(&bad(&mut app, "dept", "> 5")), "invalid_filter");
         assert_eq!(code(&bad(&mut app, "dept", "(")), "invalid_filter");
         assert_eq!(code(&call(&mut app, "filter", json!({}))), "invalid_params");

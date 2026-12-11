@@ -1,12 +1,12 @@
 [package]
-name = "datasight"
-version = "0.11.0"
+name = "cuadro"
+version = "0.1.0"
 edition = "2021"
-description = "Terminal TUI for CSV, TSV, Parquet, JSON and NDJSON files — vim-style navigation, filtering, sorting, group-by, plotting and cloud storage (Azure, S3)"
+description = "The results grid of a SQL console, as a terminal pane beside your editor: look at a table, filter it, copy from it, plot it"
 license = "MIT"
-repository = "https://github.com/SpollaL/datasight"
+repository = "https://github.com/nachodieez/cuadro"
 rust-version = "1.75"
-keywords = ["csv", "parquet", "tui", "dataframe", "cli"]
+keywords = ["csv", "parquet", "tui", "sql", "cli"]
 categories = ["command-line-utilities", "visualization", "development-tools"]
 exclude = [".github", "manual", "tests/fixtures/*.parquet", "tests/fixtures/*.ndjson"]
 

@@ -24,6 +24,6 @@ pub const STDIN_LABEL: &str = "<stdin>";
 /// terminal as one escape sequence, and terminals drop one that is too long.
 pub const MAX_COPY_CELLS: usize = 200_000;
 
-/// How long the event loops wait for a key before answering waiting `datasight ctl`
+/// How long the event loops wait for a key before answering waiting `cuadro ctl`
 /// requests: an idle TUI wakes 20 times a second, and a request waits at most this long.
 pub const CTL_POLL: std::time::Duration = std::time::Duration::from_millis(50);

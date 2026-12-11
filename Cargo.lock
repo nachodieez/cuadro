@@ -557,6 +557,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuadro"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "dirs",
+ "polars",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "darling"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -588,21 +603,6 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 2.0.115",
-]
-
-[[package]]
-name = "datasight"
-version = "0.11.0"
-dependencies = [
- "clap",
- "crossterm",
- "dirs",
- "polars",
- "ratatui",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
 ]
 
 [[package]]

@@ -967,7 +967,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("R", "Rename this tab"),
         key("q", "Close this tab (the last one quits); not a pinned tab"),
         key("Q", "Quit, with every tab"),
-        key("", "  more tables arrive with `datasight ctl open`"),
+        key("", "  more tables arrive with `cuadro ctl open`"),
         Line::raw(""),
         section("Mouse"),
         key("Wheel", "Scroll rows (Shift: columns)"),

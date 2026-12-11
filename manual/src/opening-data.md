@@ -3,11 +3,11 @@
 ## A file
 
 ```bash
-datasight sales.csv
-datasight events.parquet
+cuadro sales.csv
+cuadro events.parquet
 ```
 
-datasight goes by the file extension:
+cuadro goes by the file extension:
 
 | Extension | Read as |
 |---|---|
@@ -25,19 +25,19 @@ Use `-d` for anything that isn't a comma. It also opens files with any other
 extension as delimited text:
 
 ```bash
-datasight -d ';' european.csv
-datasight -d '|' export.psv
-datasight -d '\t' data.txt
+cuadro -d ';' european.csv
+cuadro -d '|' export.psv
+cuadro -d '\t' data.txt
 ```
 
 ## Piping data in
 
-Leave the file name off and datasight reads whatever you pipe to it:
+Leave the file name off and cuadro reads whatever you pipe to it:
 
 ```bash
-curl -s https://api.example.com/orders | datasight
-gzip -dc sales.csv.gz | datasight
-psql -c "\copy (SELECT * FROM orders) TO STDOUT CSV HEADER" | datasight
+curl -s https://api.example.com/orders | cuadro
+gzip -dc sales.csv.gz | cuadro
+psql -c "\copy (SELECT * FROM orders) TO STDOUT CSV HEADER" | cuadro
 ```
 
 It looks at the first character to work out the format: `[` means JSON, `{` means
@@ -47,7 +47,7 @@ because there's no extension to say so.
 You can also pass a command's output as if it were a file:
 
 ```bash
-datasight <(head -n 1000 huge.csv)
+cuadro <(head -n 1000 huge.csv)
 ```
 
 ## Dates
@@ -66,7 +66,7 @@ and chart properly. Recognised formats:
 
 A column is only converted when *every* value matches. Something like `03/04/2024`
 could mean 3 April or 4 March. If every value in a column could be read either way,
-datasight leaves it as text rather than guess.
+cuadro leaves it as text rather than guess.
 
 ## How big a file?
 

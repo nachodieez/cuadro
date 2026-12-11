@@ -330,7 +330,7 @@ pub fn theme_names_csv() -> String {
 
 /// Where custom themes live: one `<name>.toml` per theme.
 pub fn themes_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|p| p.join("datasight").join("themes"))
+    dirs::config_dir().map(|p| p.join("cuadro").join("themes"))
 }
 
 fn parse_hex(value: &str) -> Option<[u8; 3]> {
@@ -400,15 +400,15 @@ pub fn load_theme_file(path: &Path) -> Result<Theme, String> {
 pub struct CustomThemes {
     pub themes: Vec<Theme>,
     /// Files in the themes directory that could not be used. They are skipped
-    /// rather than fatal: one bad file must not stop datasight from starting.
+    /// rather than fatal: one bad file must not stop cuadro from starting.
     pub warnings: Vec<String>,
     /// `--theme`, with a path replaced by the name of the theme it loaded.
     pub cli: Option<String>,
-    /// `DATASIGHT_THEME`, likewise.
+    /// `CUADRO_THEME`, likewise.
     pub env: Option<String>,
 }
 
-/// A `--theme` / `DATASIGHT_THEME` value that names a file rather than a theme.
+/// A `--theme` / `CUADRO_THEME` value that names a file rather than a theme.
 fn is_theme_path(value: &str) -> bool {
     value.ends_with(".toml")
 }
@@ -463,7 +463,7 @@ struct StateFile {
 }
 
 pub fn state_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|p| p.join("datasight").join("state.toml"))
+    dirs::config_dir().map(|p| p.join("cuadro").join("state.toml"))
 }
 
 pub fn read_state_theme_at(path: &Path) -> Option<String> {

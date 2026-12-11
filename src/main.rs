@@ -17,9 +17,9 @@ use std::path::Path;
 
 #[derive(Parser)]
 #[command(
-    name = "datasight",
+    name = "cuadro",
     version,
-    about = "A terminal viewer for CSV, TSV, Parquet, and JSON files"
+    about = "The results grid of a SQL console, as a terminal pane beside your editor"
 )]
 struct Cli {
     /// Path to a CSV, TSV, Parquet, JSON, or NDJSON file (omit to read from stdin)
@@ -36,7 +36,7 @@ struct Cli {
     #[arg(long, global = true)]
     no_mouse: bool,
     /// Name the ctl socket NAME.sock instead of <pid>.sock, so the program that starts a viewer can
-    /// reach it: `datasight --socket-name NAME file.csv`, then `datasight ctl --socket-name NAME open ...`
+    /// reach it: `cuadro --socket-name NAME file.csv`, then `cuadro ctl --socket-name NAME open ...`
     #[arg(long, global = true, value_name = "NAME")]
     socket_name: Option<String>,
     /// Name of the file's tab, instead of the file's name. A tab strip shows once there are two tabs or a pinned one
@@ -45,8 +45,8 @@ struct Cli {
     /// When the table was made (any text, such as 14:55:02): shown on its tab once the tab is pinned
     #[arg(long, value_name = "TEXT")]
     at: Option<String>,
-    /// Print a Claude Code skill that teaches an agent `datasight ctl`, then exit.
-    /// Install: datasight --skill > ~/.claude/skills/datasight/SKILL.md
+    /// Print a Claude Code skill that teaches an agent `cuadro ctl`, then exit.
+    /// Install: cuadro --skill > ~/.claude/skills/cuadro/SKILL.md
     #[arg(long)]
     skill: bool,
     #[command(subcommand)]
@@ -55,14 +55,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Read and drive a running datasight from another terminal (JSON over a Unix socket)
+    /// Read and drive a running cuadro from another terminal (JSON over a Unix socket)
     #[command(after_long_help = ctl::HELP)]
     Ctl {
         /// One of: state, rows, filter, clear_filters, sort, goto, export
         method: String,
         /// The method's parameters as a JSON object, e.g. '{"limit":20}'
         params: Option<String>,
-        /// Socket of the session to drive. Defaults to $DATASIGHT_SOCKET, else the only one running.
+        /// Socket of the session to drive. Defaults to $CUADRO_SOCKET, else the only one running.
         #[arg(long)]
         socket: Option<std::path::PathBuf>,
     },
@@ -299,7 +299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::IsTerminal;
     let cli = Cli::parse();
 
-    // Neither draws anything, so a bad DATASIGHT_THEME must not stop them.
+    // Neither draws anything, so a bad CUADRO_THEME must not stop them.
     if cli.skill {
         print!("{}", include_str!("ctl_skill.md"));
         return Ok(());
@@ -314,7 +314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let socket = match (socket, cli.socket_name.as_deref()) {
             (Some(path), _) => Some(path),
             (None, Some(name)) => Some(ctl::named_socket(name).unwrap_or_else(|message| {
-                eprintln!("datasight ctl: {message}");
+                eprintln!("cuadro ctl: {message}");
                 std::process::exit(2);
             })),
             (None, None) => None,
@@ -323,7 +323,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let theme: &'static theme::Theme = {
-        let env_theme = std::env::var("DATASIGHT_THEME").ok();
+        let env_theme = std::env::var("CUADRO_THEME").ok();
         let state_theme = theme::state_path().and_then(|p| theme::read_state_theme_at(&p));
         // Custom themes join the list before anything is looked up in it.
         let resolved = theme::collect_custom_themes(
@@ -368,10 +368,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => {
             if std::io::stdin().is_terminal() {
                 eprintln!("Error: no file path given and stdin is not a pipe.");
-                eprintln!(
-                    "Usage: datasight <file.csv|file.tsv|file.parquet|file.json|file.ndjson>"
-                );
-                eprintln!("       <command> | datasight");
+                eprintln!("Usage: cuadro <file.csv|file.tsv|file.parquet|file.json|file.ndjson>");
+                eprintln!("       <command> | cuadro");
                 std::process::exit(1);
             }
             let df = load_stdin(delimiter).unwrap_or_else(|err| {
@@ -649,7 +647,7 @@ mod tests {
 
     #[test]
     fn test_no_extension_sniffs_content() {
-        // Stands in for `datasight <(cmd)`, whose /dev/fd/N path has no extension (#30).
+        // Stands in for `cuadro <(cmd)`, whose /dev/fd/N path has no extension (#30).
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("orders");
         std::fs::copy("tests/fixtures/orders.json", &path).unwrap();

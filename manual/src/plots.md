@@ -1,6 +1,6 @@
 # Plots
 
-datasight draws charts right in the terminal. A chart takes two choices: what goes
+cuadro draws charts right in the terminal. A chart takes two choices: what goes
 **up the side** (Y) and what goes **along the bottom** (X).
 
 ## Make a chart

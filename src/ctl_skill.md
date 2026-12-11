@@ -1,17 +1,17 @@
 ---
-name: datasight
-description: "Read and drive a datasight table the user has open in another terminal pane. Use when the user mentions datasight, or asks about the table, rows or filters they are looking at in it."
+name: cuadro
+description: "Read and drive a cuadro table the user has open in another terminal pane. Use when the user mentions cuadro, or asks about the table, rows or filters they are looking at in it."
 ---
 
-# datasight
+# cuadro
 
-The user is looking at a table in datasight. `datasight ctl` reads and changes what they see.
+The user is looking at a table in cuadro. `cuadro ctl` reads and changes what they see.
 
-1. Run `datasight ctl state` first. It gives the columns and their types; use those exact
-   names. "no running datasight found" means there is nothing to drive: say so and stop.
+1. Run `cuadro ctl state` first. It gives the columns and their types; use those exact
+   names. "no running cuadro found" means there is nothing to drive: say so and stop.
    With several sessions, pick one with `--socket`: the socket is named `<pid>.sock`, and
-   `pgrep -a datasight` lists the pids.
-2. Run `datasight ctl --help` for the methods and the filter syntax before the first filter.
+   `pgrep -a cuadro` lists the pids.
+2. Run `cuadro ctl --help` for the methods and the filter syntax before the first filter.
 3. It is the user's screen: change filters, sorts or the cursor only when they asked.
    Reading (`state`, `rows`) is always fine.
 4. `busy` means the user is typing in a prompt: wait a second and retry once, then tell them.

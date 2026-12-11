@@ -8,18 +8,18 @@ set to `xterm-256color`.
 
 ## "Unsupported file format"
 
-datasight doesn't recognise the extension. Give it the separator and it reads the
-file as delimited text: `datasight -d ',' export.dat`.
+cuadro doesn't recognise the extension. Give it the separator and it reads the
+file as delimited text: `cuadro -d ',' export.dat`.
 
 ## Everything is in one column
 
-The separator is wrong. Tell datasight which one it is: `-d ';'` for semicolons,
+The separator is wrong. Tell cuadro which one it is: `-d ';'` for semicolons,
 `-d '\t'` for tabs. Piped tab-separated data always needs `-d '\t'`.
 
 ## A date column stayed as text
 
 Either some values don't match a [supported format](opening-data.md#dates), or every
-value works as both day-first and month-first (`03/04/2024`), and datasight won't
+value works as both day-first and month-first (`03/04/2024`), and cuadro won't
 guess which one you meant.
 
 ## `> 100` says it only works on numbers
@@ -47,9 +47,9 @@ wider than the screen. For very long values, widen the terminal and fit again.
 Your terminal doesn't support clipboard access, or has it switched off. See
 [Copy and export](copy-and-export.md#copy-to-the-clipboard).
 
-## `datasight ctl` says "no running datasight found"
+## `cuadro ctl` says "no running cuadro found"
 
-Nothing is open to drive, or it's running as another user. Start datasight in another
+Nothing is open to drive, or it's running as another user. Start cuadro in another
 terminal first. On Windows, `ctl` isn't available.
 
 ## A Parquet file won't open
@@ -58,6 +58,6 @@ Make sure it's a valid Parquet file. Encrypted Parquet isn't supported.
 
 ## Still stuck?
 
-[Open an issue](https://github.com/SpollaL/datasight/issues) with your datasight
-version (`datasight --version`), your OS and terminal, and a small file that shows the
+[Open an issue](https://github.com/nachodieez/cuadro/issues) with your cuadro
+version (`cuadro --version`), your OS and terminal, and a small file that shows the
 problem.
