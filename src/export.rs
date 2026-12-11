@@ -16,9 +16,7 @@ const FALLBACK_NAME: &str = "export.csv";
 
 /// Suggested export name for `source`: `orders.csv` → `orders.export.csv`.
 ///
-/// Only the basename is kept, so a remote source (`az://bucket/orders.parquet`)
-/// resolves to a writable name in the current directory rather than an unwritable
-/// remote one.
+/// Only the basename is kept, so the suggestion is a name in the current directory.
 pub fn default_filename(source: &str) -> String {
     Path::new(source)
         .file_stem()
@@ -80,18 +78,8 @@ fn expand_home(path: &str) -> PathBuf {
 /// Takes `&mut DataFrame` because that is what `CsvWriter::finish` requires; the
 /// mutation is confined to this signature and does not reach any caller's state.
 pub fn write_csv(df: &mut DataFrame, path: &Path) -> std::io::Result<()> {
-    // `File::create` on a remote URI would fail with a bare "No such file or
-    // directory" — reachable from `datasight browse az://…`, so name the cause.
-    if let Some(scheme) = path.to_str().and_then(remote_scheme) {
-        return Err(std::io::Error::other(format!(
-            "cannot write to {} paths — export writes local files only",
-            scheme
-        )));
-    }
-    // Missing parents are created, the same as `d` in browse mode: the two ways of
-    // writing a file out should not disagree about what a destination path means.
-    // Unlike the download, there is no fetch to fail first — the frame is already in
-    // memory — so a later write error can leave the new directory behind empty.
+    // Missing parents are created. The frame is already in memory, so a later write
+    // error can leave the new directory behind empty.
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -122,18 +110,6 @@ pub(crate) fn scratch_sibling(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The remote URI scheme of `path`, if it has one the export cannot write to.
-/// The remote scheme `path` starts with, if any.
-///
-/// Public so the export prompt can warn before Enter using the same list
-/// [`write_csv`] refuses on — a second copy in the UI would silently stop
-/// warning the moment a scheme is added here.
-pub fn remote_scheme(path: &str) -> Option<&'static str> {
-    ["az://", "s3://"]
-        .into_iter()
-        .find(|prefix| path.starts_with(prefix))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,15 +118,6 @@ mod tests {
     fn default_filename_derives_from_the_source_stem() {
         assert_eq!(default_filename("orders.csv"), "orders.export.csv");
         assert_eq!(default_filename("data/orders.parquet"), "orders.export.csv");
-    }
-
-    #[test]
-    fn default_filename_keeps_only_the_basename() {
-        // A remote source must not suggest an unwritable remote destination.
-        assert_eq!(
-            default_filename("az://bucket/data/orders.parquet"),
-            "orders.export.csv"
-        );
     }
 
     #[test]
@@ -273,19 +240,5 @@ mod tests {
         std::fs::write(&blocker, "x").unwrap();
         let mut df = df!("a" => [1i64]).unwrap();
         assert!(write_csv(&mut df, &blocker.join("out.csv")).is_err());
-    }
-
-    #[test]
-    fn write_csv_refuses_remote_paths() {
-        let mut df = df!("a" => [1i64]).unwrap();
-        for path in ["az://bucket/out.csv", "s3://bucket/out.csv"] {
-            let err = write_csv(&mut df, Path::new(path)).unwrap_err();
-            assert!(
-                err.to_string().contains("local files only"),
-                "unexpected error for {}: {}",
-                path,
-                err
-            );
-        }
     }
 }

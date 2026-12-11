@@ -64,5 +64,3 @@ is a time shown on the tab once it is pinned, and `"fit":true` sizes every colum
 to its content. A viewer holds up to 9 tabs; when all 9 are pinned, `open` is
 refused until you close one. The other tab commands are listed in
 [Agents and scripts](agents.md#tabs).
-
-Browse mode (`datasight browse`) has no tabs.

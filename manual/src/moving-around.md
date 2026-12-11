@@ -13,9 +13,6 @@
 | <kbd>G</kbd> / <kbd>End</kbd> | Last row |
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows at a time |
 
-In the [file browser](browse.md), <kbd>Tab</kbd> switches between the file list and
-the table instead.
-
 Most keys act on the **current column**, the one under the cursor. Searching,
 filtering, sorting and the popups below all use it.
 
@@ -39,9 +36,6 @@ altogether, start with `--no-mouse`:
 ```bash
 datasight --no-mouse sales.csv
 ```
-
-In the [file browser](browse.md) the mouse works in an open table once it has the
-focus; the file list is keyboard-only.
 
 ## Column widths
 

@@ -47,11 +47,6 @@ wider than the screen. For very long values, widen the terminal and fit again.
 Your terminal doesn't support clipboard access, or has it switched off. See
 [Copy and export](copy-and-export.md#copy-to-the-clipboard).
 
-## `az://` or `s3://` says it needs a feature
-
-Downloaded binaries don't include cloud support. Build it in:
-`cargo install datasight --features azure,aws`.
-
 ## `datasight ctl` says "no running datasight found"
 
 Nothing is open to drive, or it's running as another user. Start datasight in another

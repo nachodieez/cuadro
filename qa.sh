@@ -22,9 +22,7 @@ tmux new-session -d -s "$SESSION" -x 220 -y 50
 tmux set-option -g set-clipboard on
 sleep 0.3
 
-# Scratch fixtures generated at run time. These deliberately do NOT live in
-# tests/fixtures/ — Suite Z navigates that directory by hardcoded index, so an
-# extra file there would shift the cursor and break the browse suites.
+# Scratch fixtures generated at run time.
 QA_TMP="$(mktemp -d)"
 trap 'rm -rf "$QA_TMP"' EXIT
 
@@ -97,7 +95,7 @@ LAUNCHES=0
 # launch: run CMD in the app pane and block until its TUI has painted.
 #
 # The pane is respawned rather than interrupted. datasight ignores ctrl-c, and any
-# prompt that accepts typed text — search, filter, export, browse find — takes `q`
+# prompt that accepts typed text — search, filter, export — takes `q`
 # as a character, so neither reliably dismisses the previous app: it can still be
 # running and repainting when the next one is launched.
 #
@@ -1004,20 +1002,6 @@ send "$QA_TMP/north.csv" 0.30
 assert_contains "P/overwrite-warning" "overwrites"
 esc
 
-# P7b: a remote destination is refused, and the prompt says so before Enter rather
-# than letting the user commit to a write that cannot succeed.
-send "w" 0.25
-clear_line
-send "az://container/out.csv" 0.30
-assert_contains "P/remote-warning-az" "az:// is not writable"
-enter 0.50
-assert_contains "P/remote-refused-az" "export writes local files only"
-send "w" 0.25
-clear_line
-send "s3://bucket/out" 0.30
-assert_contains "P/remote-warning-s3" "s3:// is not writable"
-esc
-
 # P8: the key is discoverable in the help popup.
 send "?" 0.30
 assert_contains "P/help-export" "Write the current view to a CSV file"
@@ -1049,194 +1033,6 @@ assert_contains  "P/nested-write-fails"     "Export failed"
 assert_file_head "P/nested-target-survives" "$QA_TMP/precious.csv" "keep,me"
 assert_file_lines "P/nested-target-intact"  "$QA_TMP/precious.csv" 2
 quit
-
-# P11: export works from the browse viewer pane. A capital T in the path must reach
-# the prompt instead of opening the theme picker — browse mode intercepts T unless
-# the viewer reports it is taking text input.
-start_app "browse tests/fixtures/"
-enter 0.45   # opens orders.csv; focus lands on the viewer
-send "w" 0.30
-assert_contains "P/browse-prompt" "orders.export.csv"
-clear_line
-send "$QA_TMP/Totals.csv" 0.30
-assert_contains     "P/browse-typed-capital-T" "Totals.csv"
-assert_not_contains "P/browse-no-theme-picker" "nord"
-enter 0.55
-assert_contains   "P/browse-write-status" "Wrote 100 rows"
-assert_file_lines "P/browse-write-lines"  "$QA_TMP/Totals.csv" 101
-send "q" 0.20
-
-# ── Suite X: browse subcommand ────────────────────────────────────────────────
-echo ""
-echo "=== Suite X: browse subcommand ==="
-
-# X1: browse opens with fixture directory — browser pane visible
-start_app "browse tests/fixtures/"
-assert_contains "X1/browser-pane-visible" "orders.csv"
-quit
-
-# X2: open a file from the browser — viewer pane appears
-start_app "browse tests/fixtures/"
-# Press Enter to open whichever file is selected at cursor
-enter 0.4
-assert_contains "X2/viewer-loads-file" "order_id"
-send "q" 0.20
-
-# X3: ctrl-e toggles the browser pane off
-# Use "wide.csv" as the sentinel — it lives in the directory listing but is NOT
-# the file that opens (orders.csv is first alphabetically), so it only appears
-# when the browser pane is actually visible.
-start_app "browse tests/fixtures/"
-enter 0.4  # open a file first
-tmux send-keys -t "$APP_PANE" C-e; sleep 0.30
-assert_not_contains "X3/browser-hidden" "wide.csv"
-send "q" 0.20
-
-# X4: ctrl-e toggles back on
-# Use "wide.csv" — present only in the browser listing, not in viewer title.
-start_app "browse tests/fixtures/"
-enter 0.4
-tmux send-keys -t "$APP_PANE" C-e; sleep 0.30
-tmux send-keys -t "$APP_PANE" C-e; sleep 0.30
-assert_contains "X4/browser-shown-again" "wide.csv"
-send "q" 0.20
-
-# X5: tab brings focus back to the browser.
-#
-# "Find" is on the shortcut bar only while the browser pane holds focus, so it is
-# what proves the switch happened. This case used to send ctrl-h and assert on
-# "wide.csv", which passed for the wrong reason twice over: there is no ctrl-h
-# binding (tab is the toggle), and the listing is on screen under either focus.
-start_app "browse tests/fixtures/"
-enter 0.4  # open file, focus moves to the viewer
-assert_not_contains "X5/viewer-focused" "Find"
-key Tab 0.20
-assert_contains "X5/browser-focused" "Find"
-send "q" 0.20
-
-# X6: browse with no path arg opens current dir
-# The cd is part of the launched command, not bare keystrokes: `launch` only sends
-# it once the shell has proved it is reading input, and every launch respawns the
-# pane back to the repo root afterwards, so no cleanup cd is needed.
-REPO_ROOT=$(git rev-parse --show-toplevel)
-# $BINARY is relative, so it cannot survive the cd — resolve it against the root.
-launch "cd $REPO_ROOT/tests/fixtures && $REPO_ROOT/target/debug/datasight browse"
-assert_contains "X6/browse-cwd-default" "orders.csv"
-send "q" 0.20
-
-# Reset cwd to repo root — X6 leaves it wherever its last `cd` landed, and $BINARY
-# is a relative path.
-tmux send-keys -t "$APP_PANE" C-c; sleep 0.10
-tmux send-keys -t "$APP_PANE" C-u; sleep 0.05
-tmux send-keys -t "$APP_PANE" "cd $REPO_ROOT" Enter; sleep 0.20
-
-# X7: d on a local file is refused — it is already on disk, so no prompt opens.
-# (The cloud download itself needs az://|s3:// credentials and is covered by the
-# unit tests in src/browser/download.rs against a stub backend.)
-start_app "browse tests/fixtures/"
-send "d" 0.30
-assert_contains "X7/local-download-refused" "already a local file"
-assert_contains "X7/shortcut-bar-intact" "Navigate"
-send "q" 0.20
-
-# X8: the Download hint is offered only for cloud listings. Assert the bar is on
-# screen first — "no Download" is also true of a pane with no app running.
-start_app "browse tests/fixtures/"
-assert_contains "X8/shortcut-bar-present" "ctrl-e"
-assert_not_contains "X8/no-download-hint-local" "Download"
-send "q" 0.20
-
-# X9: d on a directory is refused — the repo root lists dirs first, so the cursor
-# starts on one.
-start_app "browse ."
-send "d" 0.30
-assert_contains "X9/dir-download-refused" "not directories"
-send "q" 0.20
-
-# X10: / opens the find prompt — it takes over the bottom bar, so the prompt's
-# own hints are the only exit sign on screen.
-start_app "browse tests/fixtures/"
-send "/" 0.20
-assert_contains "X10/find-prompt-open" "Esc cancel"
-esc
-send "q" 0.20
-
-# X11: typing narrows the listing to the matches. "wide" is a subsequence of no
-# other fixture name.
-start_app "browse tests/fixtures/"
-send "/" 0.20
-send "wide" 0.30
-assert_contains     "X11/match-kept"    "wide.csv"
-assert_not_contains "X11/rest-dropped"  "orders.csv"
-
-# X12: Esc closes the prompt and restores the full listing (same session — this
-# is what the user does after finding the file they wanted).
-esc
-assert_contains "X12/listing-restored" "orders.csv"
-assert_contains "X12/shortcut-bar-back" "Find"
-send "q" 0.20
-
-# X13: Enter opens the top match straight out of the prompt.
-start_app "browse tests/fixtures/"
-send "/" 0.20
-send "wide" 0.30
-enter 0.6
-# The header is clipped to the width of the viewer sub-pane, so match the stem
-# only — it is still unique to wide.csv, which is what the case is proving.
-assert_contains "X13/enter-opens-the-match" "very_long_colum"
-send "q" 0.20
-
-# X14: while the prompt is open the browse bindings are query text — q must not
-# quit, d must not act, T must not open the theme picker. None of the three is a
-# subsequence of any fixture name, so the prompt reports no matches instead.
-start_app "browse tests/fixtures/"
-send "/" 0.20
-send "qdT" 0.30
-assert_contains     "X14/prompt-survives-qdT" "no matches"
-assert_not_contains "X14/d-not-handled"       "already a local file"
-assert_not_contains "X14/T-not-handled"       "nord"
-esc
-assert_contains "X14/listing-restored" "orders.csv"
-send "q" 0.20
-
-# X15: q quits from the browser pane with a file already open — the bug this
-# case exists to pin. The binding used to be gated on "no viewer loaded", which
-# left the browser pane with no way out at all.
-start_app "browse tests/fixtures/"
-enter 0.5      # open a file; focus moves to the viewer
-key Tab 0.20   # back to the browser pane
-send "q" 0.30
-assert_exited "X15/q-quits-from-the-browser-pane"
-
-# X16: ctrl-n walks the matches — j/k are query text in the prompt. "sample"
-# scores sample.txt, sample.json and sample_binary.png equally (one consecutive
-# run from the start), so the shorter-name tie-break puts sample.txt on top and
-# one step down lands on sample.json.
-start_app "browse tests/fixtures/"
-send "/" 0.20
-send "sample" 0.30
-tmux send-keys -t "$APP_PANE" C-n; sleep 0.20
-enter 0.6
-assert_contains "X16/second-match-opened" "pretty JSON"
-send "q" 0.20
-
-# X17: a load runs in the background behind a progress bar that owns the keyboard.
-# A FIFO with no writer never finishes opening, so the bar stays up for as long as
-# the case needs it: j must not move the cursor, Esc cancels back to the listing,
-# and q quits mid-load.
-mkdir -p "$QA_TMP/slow" && mkfifo "$QA_TMP/slow/slow.csv"
-start_app "browse $QA_TMP/slow"
-enter 0.40
-assert_contains "X17/bar-shown"         "Loading"
-assert_contains "X17/bar-hint"          "Esc  Cancel"
-send "j" 0.20
-assert_contains "X17/keys-ignored"      "Loading"
-esc
-assert_contains "X17/esc-cancels"       "Navigate to a file"
-assert_contains "X17/browse-keys-back"  "Enter  Open"
-enter 0.40
-send "q" 0.30
-assert_exited "X17/q-quits-mid-load"
 
 # ── Suite Y: Theme picker ─────────────────────────────────────────────────────
 echo ""
@@ -1287,13 +1083,6 @@ else
   FAIL=$((FAIL + 1))
   FAILURES+=("[Y4/state-persisted] state file missing or malformed")
 fi
-
-# Y5: T also opens the picker in browse mode
-start_app "browse tests/fixtures/"
-send "T" 0.60
-assert_contains "Y5/browse-picker-open" "Theme"
-esc
-send "q" 0.20
 
 # Y6: a theme file given by path is loaded, selected and listed in the picker
 cat > "$QA_TMP/qa-paper.toml" <<'TOML'
@@ -1365,95 +1154,6 @@ fi
 # Reset theme state so the next QA run (and the dev's normal use) starts fresh.
 rm -f "$STATE_FILE"
 
-# ── Suite Z: Text viewer ──────────────────────────────────────────────────────
-echo ""
-echo "=== Suite Z: Text viewer ==="
-
-# Browser listing in tests/fixtures/ (alphabetical):
-#   0 orders.csv  1 orders.json  2 orders.ndjson  3 orders.parquet
-#   4 orders.tsv  5 orders_nulls.csv  6 sample.json  7 sample.txt
-#   8 sample_binary.png  9 wide.csv
-
-# Z1: open sample.txt — text viewer renders content with UTF-8 title marker
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30   # cursor → sample.txt
-enter 0.40
-assert_contains "Z1/text-content"   "Datasight text viewer fixture"
-assert_contains "Z1/title-utf8"     "UTF-8"
-assert_contains "Z1/title-lines"    "lines"
-quit
-
-# Z2: j scrolls down, k scrolls back up — content remains rendered
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30
-enter 0.40
-send "jjj" 0.20
-send "kkk" 0.20
-assert_contains "Z2/scroll-roundtrip" "Datasight text viewer fixture"
-quit
-
-# Z3: G then gg returns to top of file (covered by unit tests; this is a
-# smoke check that the keys don't crash the viewer)
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30
-enter 0.40
-send "G" 0.30
-send "gg" 0.30
-assert_contains "Z3/back-to-top" "Datasight text viewer fixture"
-quit
-
-# Z4: / opens search; typing a query shows match count; Enter jumps; n cycles
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30
-enter 0.40
-send "/" 0.20
-send "needle" 0.30
-# Still in Search mode — bottom status row reports match count.
-assert_contains "Z4/match-count" "match"
-key Enter 0.30
-# Confirm scrolled to first occurrence of the token.
-assert_contains "Z4/jumped-to-needle" "needle"
-send "n" 0.20
-assert_contains "Z4/cycle-still-on-match" "needle"
-quit
-
-# Z5: L toggles line numbers (rendering still succeeds, content still visible)
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30
-enter 0.40
-send "L" 0.20
-assert_contains "Z5/text-still-visible" "Datasight text viewer"
-send "L" 0.20
-assert_contains "Z5/text-after-retoggle" "Datasight text viewer"
-quit
-
-# Z6: w toggles word wrap (rendering survives the toggle)
-start_app "browse tests/fixtures/"
-send "jjjjjjj" 0.30
-enter 0.40
-send "w" 0.20
-assert_contains "Z6/wrap-off-content" "Datasight text viewer"
-send "w" 0.20
-assert_contains "Z6/wrap-on-content"  "Datasight text viewer"
-quit
-
-# Z7: non-tabular .json falls through to text viewer with pretty-print
-start_app "browse tests/fixtures/"
-send "jjjjjj" 0.30   # cursor → sample.json
-enter 0.50
-# Pretty-printed JSON spans multiple lines; the title flags it as such.
-assert_contains "Z7/json-pretty-title"   "pretty JSON"
-assert_contains "Z7/json-pretty-content" "version"
-quit
-
-# Z8: opening a binary file shows a status message and does not load a viewer
-start_app "browse tests/fixtures/"
-send "jjjjjjjj" 0.30  # cursor → sample_binary.png
-enter 0.40
-assert_contains "Z8/binary-status" "Cannot preview"
-# Browser still has focus and no viewer loaded — q quits cleanly.
-send "q" 0.20
-
 # ── Suite CTL: datasight ctl ──────────────────────────────────────────────────
 echo ""
 echo "=== Suite CTL: datasight ctl ==="
@@ -1514,14 +1214,6 @@ assert_ctl "CTL12/clear"       '"rows":100'       clear_filters
 quit
 sleep 0.2
 [ ! -e "$SOCK" ] && ok "CTL13/socket-removed" || bad "CTL13/socket-removed" "$SOCK left behind after q"
-
-# C14: browse mode answers no_table until a file is open, then drives its table.
-start_app "browse tests/fixtures/"
-find_socket && ok "CTL14/browse-socket" || bad "CTL14/browse-socket" "no socket in browse mode"
-assert_ctl "CTL14/no-table"    '!no_table'        state
-enter 0.45   # opens orders.csv
-assert_ctl "CTL14/table"       '"total_rows":100' state
-send "q" 0.20
 
 # ── Suite TAB: tabs ───────────────────────────────────────────────────────────
 echo ""
@@ -1611,11 +1303,6 @@ send "Q" 0.20
 assert_exited "TAB9/Q-quits"
 ls "${XDG_RUNTIME_DIR:-/nonexistent}/datasight/$TAB_NAME.sock" "${XDG_CACHE_HOME:-$HOME/.cache}/datasight/$TAB_NAME.sock" "$HOME/Library/Caches/datasight/$TAB_NAME.sock" >/dev/null 2>&1 \
   && bad "TAB9/socket-removed" "$TAB_NAME.sock left behind" || ok "TAB9/socket-removed"
-
-# TAB10: browse mode has no tabs and says so.
-start_app "--socket-name $TAB_NAME browse tests/fixtures/"
-assert_tab "TAB10/browse-no-tabs" '!no_tabs' tabs
-send "q" 0.20
 
 "$BINARY" --skill | grep -qx "name: datasight" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: datasight' frontmatter"
 

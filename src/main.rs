@@ -1,12 +1,10 @@
 mod app;
-mod browser;
 mod clipboard;
 mod config;
 mod ctl;
 mod events;
 mod export;
 mod tabs;
-mod text_viewer;
 mod theme;
 mod theme_picker;
 mod ui;
@@ -57,12 +55,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Browse the filesystem (local, az://, s3://) and open files interactively
-    Browse {
-        /// Root path to browse. Defaults to the current directory.
-        /// Use az://container/ for Azure or s3://bucket/ for AWS.
-        path: Option<String>,
-    },
     /// Read and drive a running datasight from another terminal (JSON over a Unix socket)
     #[command(after_long_help = ctl::HELP)]
     Ctl {
@@ -354,20 +346,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
-
-    if let Some(Commands::Browse { path }) = cli.command {
-        let root = path.unwrap_or_else(|| ".".to_string());
-        let (backend, resolved) = browser::build_backend(&root).unwrap_or_else(|err| {
-            eprintln!("Error: {}", err);
-            std::process::exit(1);
-        });
-        let mut browser_app = browser::app::BrowserApp::new(backend, resolved, theme);
-        let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
-        browser_app.status = warning;
-        return with_mouse(!cli.no_mouse, || {
-            ratatui::run(|terminal| browser::events::run_browser_app(terminal, browser_app, rx))
-        });
-    }
 
     let delimiter = cli
         .delimiter

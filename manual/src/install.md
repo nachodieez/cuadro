@@ -14,10 +14,6 @@ The quickest way. Grab the archive for your system from the
 | macOS (Intel) | `datasight-x86_64-apple-darwin.tar.xz` |
 | Windows | `datasight-x86_64-pc-windows-msvc.zip` |
 
-> [!NOTE]
-> These downloads can't browse Azure or S3. For cloud storage, build it yourself as
-> shown below.
-
 ## Build it with cargo
 
 You need Rust 1.75 or newer ([rustup](https://rustup.rs) installs it).
@@ -25,18 +21,6 @@ You need Rust 1.75 or newer ([rustup](https://rustup.rs) installs it).
 ```bash
 cargo install datasight
 ```
-
-## With cloud storage
-
-Cloud support is optional, so it's switched on when you build:
-
-```bash
-cargo install datasight --features azure        # Azure Blob Storage
-cargo install datasight --features aws          # Amazon S3
-cargo install datasight --features azure,aws    # both
-```
-
-How to log in to each is covered in [Files and the cloud](browse.md#cloud-storage).
 
 ## Check it works
 

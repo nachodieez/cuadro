@@ -717,20 +717,9 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
             // Resolving each frame is a `stat` per keystroke, which is free at typing
             // speed and puts every warning where the decision is made, not after Enter.
             let resolved = crate::export::resolve_path(&app.export_path);
-            let remote = resolved
-                .as_ref()
-                .and_then(|p| p.to_str())
-                .and_then(crate::export::remote_scheme);
-            // The three cases differ only in text and severity, so the style is built once.
-            let (text, warn) = match (remote, resolved.filter(|p| p.exists())) {
-                (Some(scheme), _) => (
-                    format!(
-                        " w {}_ — ⚠ {} is not writable; export writes local files ",
-                        app.export_path, scheme
-                    ),
-                    true,
-                ),
-                (None, Some(existing)) => (
+            // The two cases differ only in text and severity, so the style is built once.
+            let (text, warn) = match resolved.filter(|p| p.exists()) {
+                Some(existing) => (
                     format!(
                         " w {}_ — ⚠ overwrites {} ",
                         app.export_path,
@@ -738,7 +727,7 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     ),
                     true,
                 ),
-                (None, None) => (
+                None => (
                     format!(
                         " w {}_ (writes CSV; .csv added if missing) ",
                         app.export_path

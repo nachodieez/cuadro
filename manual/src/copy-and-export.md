@@ -60,6 +60,3 @@ Good to know:
 - If the file already exists you get a warning first. A failed save never damages
   the file it was going to replace.
 - Empty cells are saved as empty fields, not `∅`.
-- Saving always goes to your machine. When you're viewing a file from Azure or S3,
-  the name is suggested locally, and typing an `az://` or `s3://` destination is
-  refused.

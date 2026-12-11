@@ -9,7 +9,6 @@
 - [Plots](plots.md)
 - [Copy and export](copy-and-export.md)
 - [Tabs](tabs.md)
-- [Files and the cloud](browse.md)
 - [Themes](themes.md)
 - [Agents and scripts](agents.md)
 - [Cheat sheet](cheat-sheet.md)

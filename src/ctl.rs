@@ -32,8 +32,7 @@ pub const METHODS: &[&str] = &[
     "export",
 ];
 
-/// Methods that act on the tabs, not on one table. Only the plain viewer has tabs:
-/// [`respond_tabs`] runs them, and browse mode answers `no_tabs`.
+/// Methods that act on the tabs, not on one table: [`respond_tabs`] runs them.
 pub const TAB_METHODS: &[&str] = &["open", "tabs", "tab", "pin", "rename", "close_tab", "quit"];
 
 /// `rows` refuses more than this per call: past it, `export` and read the file.
@@ -96,7 +95,7 @@ Filter queries (each applies to one column):
 
 Replies: the result goes to stdout (exit 0). An error goes to stderr as
 {"code","message"} (exit 1). Codes: parse_error, unknown_method, invalid_params,
-unknown_column, out_of_range, invalid_filter, no_table, no_tabs, busy, failed.
+unknown_column, out_of_range, invalid_filter, busy, failed.
 "busy" means the user is typing in a prompt: retry in a second.
 
 Sessions: --socket PATH, else --socket-name NAME, else $DATASIGHT_SOCKET, else the
@@ -195,17 +194,7 @@ struct CloseParams {
 }
 
 /// Answer every request waiting in `rx`. Returns whether any ran, so the caller knows
-/// to redraw.
-pub fn serve(rx: &Receiver<Request>, mut app: Option<&mut App>) -> bool {
-    let mut served = false;
-    for (line, reply) in rx.try_iter() {
-        let _ = reply.send(respond(app.as_deref_mut(), &line));
-        served = true;
-    }
-    served
-}
-
-/// [`serve`] for the plain viewer, where a request may also be about the tabs.
+/// to redraw. A request may be about the tabs or about the table of the active tab.
 pub fn serve_tabs(rx: &Receiver<Request>, tabs: &mut Tabs) -> bool {
     let mut served = false;
     for (line, reply) in rx.try_iter() {
@@ -215,19 +204,20 @@ pub fn serve_tabs(rx: &Receiver<Request>, tabs: &mut Tabs) -> bool {
     served
 }
 
-/// Answer one request line. `None` is browse mode with no table open.
-pub fn respond(app: Option<&mut App>, line: &str) -> String {
+/// Answer one request line about a single table, without tabs.
+#[cfg(test)]
+pub fn respond(app: &mut App, line: &str) -> String {
     reply(line, |method, params| dispatch(app, method, params))
 }
 
-/// Answer one request line in the plain viewer: a tab method acts on the tabs, any
-/// other on the table of the active tab.
+/// Answer one request line: a tab method acts on the tabs, any other on the table of
+/// the active tab.
 pub fn respond_tabs(tabs: &mut Tabs, line: &str) -> String {
     reply(line, |method, params| {
         if TAB_METHODS.contains(&method) {
             tab_dispatch(tabs, method, params)
         } else {
-            dispatch(Some(tabs.app()), method, params)
+            dispatch(tabs.app(), method, params)
         }
     })
 }
@@ -350,7 +340,7 @@ fn tab_list(tabs: &Tabs) -> Value {
     json!({ "active": tabs.active(), "tabs": list })
 }
 
-fn dispatch(app: Option<&mut App>, method: &str, params: Value) -> Result<Value, Error> {
+fn dispatch(app: &mut App, method: &str, params: Value) -> Result<Value, Error> {
     let unknown = || {
         err(
             "unknown_method",
@@ -361,16 +351,9 @@ fn dispatch(app: Option<&mut App>, method: &str, params: Value) -> Result<Value,
             ),
         )
     };
-    if TAB_METHODS.contains(&method) {
-        return Err(err(
-            "no_tabs",
-            "tabs exist in the plain viewer only, not in browse mode",
-        ));
-    }
     if !METHODS.contains(&method) {
         return Err(unknown());
     }
-    let app = app.ok_or_else(|| err("no_table", "no table is open; open a file first"))?;
     // A half-typed prompt would be applied along with our change, or wiped by it.
     if !matches!(method, "state" | "rows" | "export") && app.is_typing() {
         return Err(err("busy", "the user is typing in a prompt; retry shortly"));
@@ -660,7 +643,7 @@ fn call(method: &str, params: Option<&str>, socket: Option<PathBuf>) -> Result<V
             .map_err(|e| format!("cannot connect to {}: {e}", path.display()))?,
         None => unix::discover(&socket_dir().ok_or("no runtime or cache directory")?)?,
     };
-    // Browse mode loads remote files on the UI thread, so a reply can take a while.
+    // Opening a large file happens on the UI thread, so a reply can take a while.
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
@@ -780,7 +763,7 @@ mod tests {
 
     fn call(app: &mut App, method: &str, params: Value) -> Value {
         let line = json!({ "id": 7, "method": method, "params": params }).to_string();
-        serde_json::from_str(&respond(Some(app), &line)).unwrap()
+        serde_json::from_str(&respond(app, &line)).unwrap()
     }
 
     fn code(reply: &Value) -> &str {
@@ -789,7 +772,7 @@ mod tests {
 
     #[test]
     fn malformed_json_is_a_parse_error_with_a_null_id() {
-        let reply: Value = serde_json::from_str(&respond(None, "{nope")).unwrap();
+        let reply: Value = serde_json::from_str(&respond(&mut make_app(), "{nope")).unwrap();
         assert_eq!(code(&reply), "parse_error");
         assert!(reply["id"].is_null());
     }
@@ -835,9 +818,6 @@ mod tests {
             assert!(HELP.contains(method), "{method} missing from HELP");
             let reply = tab_call(&mut make_tabs(), method, json!({}));
             assert_ne!(code(&reply), "unknown_method", "{method}");
-            // Browse mode has no tabs, and says so rather than "unknown".
-            let reply = call(&mut make_app(), method, json!({}));
-            assert_eq!(code(&reply), "no_tabs", "{method}");
         }
     }
 
@@ -1000,15 +980,9 @@ mod tests {
             r#"{"id":1,"method":"state","params":null}"#,
             r#"{"id":1,"method":"state","params":{}}"#,
         ] {
-            let reply: Value = serde_json::from_str(&respond(Some(&mut app), line)).unwrap();
+            let reply: Value = serde_json::from_str(&respond(&mut app, line)).unwrap();
             assert_eq!(reply["result"]["rows"], 3, "{line}");
         }
-    }
-
-    #[test]
-    fn no_table_without_an_app() {
-        let reply: Value = serde_json::from_str(&respond(None, r#"{"method":"state"}"#)).unwrap();
-        assert_eq!(code(&reply), "no_table");
     }
 
     #[test]
@@ -1221,7 +1195,7 @@ mod tests {
         let ui = std::thread::spawn(move || {
             let mut app = make_app();
             let (line, reply) = rx.recv().unwrap();
-            reply.send(respond(Some(&mut app), &line)).unwrap();
+            reply.send(respond(&mut app, &line)).unwrap();
         });
         writeln!(&stream, r#"{{"id":3,"method":"state"}}"#).unwrap();
         let mut line = String::new();

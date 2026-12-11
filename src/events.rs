@@ -185,8 +185,7 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
 }
 
 /// Dispatch a single key event to the viewer App based on its current mode.
-/// All existing mode-specific key handling lives here so both run_app and
-/// the browser event loop can reuse it.
+/// All mode-specific key handling lives here.
 pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
     // Transient messages live for exactly one keystroke.
     app.status = None;

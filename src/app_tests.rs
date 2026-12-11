@@ -1580,40 +1580,6 @@ mod export_tests {
         let status = app.status.as_deref().unwrap_or("");
         assert!(status.contains('✗'), "expected a failure, got: {}", status);
     }
-
-    #[test]
-    fn export_of_a_remote_source_suggests_and_writes_a_local_file() {
-        // `browse az://…` hands the viewer the full URI as its file_path. The export
-        // must stay local: the DataFrame is already in memory, and the object-store
-        // backends are read-only.
-        let dir = TempDir::new().unwrap();
-        let df = df!["name" => ["Alice"], "age" => [30i64]].unwrap();
-        let mut app = App::new(
-            df,
-            "az://container/data/orders.parquet".to_string(),
-            crate::theme::default_theme(),
-        );
-
-        let suggested = crate::export::default_filename(&app.file_path);
-        assert_eq!(suggested, "orders.export.csv");
-        assert!(!suggested.contains("://"), "must not suggest a remote path");
-
-        let out = reload(&export_to(&mut app, &dir));
-        assert_eq!(out.height(), 1);
-    }
-
-    #[test]
-    fn export_to_a_remote_destination_is_refused() {
-        let mut app = make_app();
-        app.export_view("az://container/out.csv");
-        let status = app.status.as_deref().unwrap_or("");
-        assert!(status.contains('✗'), "expected a failure, got: {}", status);
-        assert!(
-            status.contains("local files only"),
-            "expected the cause to be named, got: {}",
-            status
-        );
-    }
 }
 
 mod value_list_tests {
