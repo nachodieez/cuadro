@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Setup
 
-After cloning, activate the git hooks (`pre-commit`: fmt + clippy; `commit-msg`: Conventional Commits):
+After cloning, activate the git hook (`pre-commit`: fmt + clippy):
 
 ```bash
 git config core.hooksPath .githooks
@@ -19,32 +19,15 @@ cargo test                                              # run tests
 cargo clippy -- -D warnings                             # lint (CI enforces warnings as errors)
 cargo fmt                                               # format
 cargo fmt --check                                       # check formatting (CI)
-cargo build --profile dist                              # release/distribution build (thin LTO)
-vhs demo.tape                                           # regenerate .github/assets/demo.gif (requires vhs + ttyd)
-mdbook serve manual                                     # preview the user manual (deployed to GitHub Pages by docs.yml)
+cargo install --path .                                  # install the binary into ~/.cargo/bin
+mdbook serve manual                                     # preview the user manual
 ```
 
-## Releases
+## Commits
 
-Releases are automatic — never bump the version or push a tag by hand. On every push to
-main, `ci.yml` runs the tests, clippy, fmt and the TUI QA suite. When all pass and a commit
-since the last tag is a `feat`, `fix`, `perf` or breaking change (`type!:`), its `release`
-job runs `.github/release.sh` (bumps `Cargo.toml` + `Cargo.lock`, writes the CHANGELOG
-section) and pushes a `chore(release): vX.Y.Z` commit and tag to main with the
-`RELEASE_DEPLOY_KEY` deploy key; the tag starts `release.yml` (binaries, GitHub release,
-crates.io). Pre-1.0, `feat` and breaking changes bump the minor version and `fix`/`perf`
-the patch.
-
-main is protected by `.github/ruleset-main.json`, imported by hand under Settings → Rules →
-Rulesets: no direct or force pushes, changes land as squash-merged PRs once the CI jobs are
-green, and only the release deploy key gets past it. Renaming a CI job means updating the
-ruleset's required checks, or every PR waits on a check that never reports.
-
-The changelog is generated from commit subjects — for a squash merge, the PR title — so
-write them as Conventional Commits that read well to a user: `feat` → Added, `fix` → Fixed,
-`perf` → Changed. The `commit-msg` hook and `pr-title.yml` enforce the format. Do not edit
-`CHANGELOG.md` by hand: there is no `[Unreleased]` section, and the release job fails if one
-has entries.
+There are no releases and no changelog. Commit subjects follow Conventional Commits
+(`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`) and say what changed for the user.
+Never add a co-author line to a commit.
 
 ## TUI QA
 
@@ -54,10 +37,9 @@ cargo build && bash qa.sh
 
 `qa.sh` creates a tmux session named `qa` (or reuses one if it exists) and drives the binary
 through all 7 modes, every keybinding, all file formats, edge cases (0-row views, wide.csv),
-and the null fixture (`tests/fixtures/orders_nulls.csv`). CI runs it on every PR and push,
-and a release waits for it.
+and the null fixture (`tests/fixtures/orders_nulls.csv`). CI runs it on every PR and push.
 
-When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour before opening the PR — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
+When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
 
 Start every app in a test with `start_app` (or `launch` for a full shell command such as a
 stdin pipe). Both respawn the pane and poll until the TUI has actually painted — never send

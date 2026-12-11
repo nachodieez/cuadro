@@ -8,7 +8,7 @@ repository = "https://github.com/SpollaL/datasight"
 rust-version = "1.75"
 keywords = ["csv", "parquet", "tui", "dataframe", "cli"]
 categories = ["command-line-utilities", "visualization", "development-tools"]
-exclude = [".github", "manual", "demo.tape", "tests/fixtures/*.parquet", "tests/fixtures/*.ndjson"]
+exclude = [".github", "manual", "tests/fixtures/*.parquet", "tests/fixtures/*.ndjson"]
 
 [dependencies]
 crossterm = { version = "0.29.0", features = ["osc52", "use-dev-tty"] }
@@ -22,11 +22,6 @@ toml = "0.8"
 
 [dev-dependencies]
 tempfile = "3"
-
-# The profile that 'dist' will build with
-[profile.dist]
-inherits = "release"
-lto = "thin"
 
 [patch.crates-io]
 zerocopy = { git = "https://github.com/google/zerocopy", tag = "v0.8.40" }

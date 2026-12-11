@@ -4,7 +4,6 @@ datasight lets you look at a data file without leaving the terminal. Point it at
 CSV, TSV, Parquet, JSON or NDJSON file and you get a fast, scrollable table: search it,
 filter it, sort it, group it, chart it, and save what you end up with.
 
-![datasight in action](https://raw.githubusercontent.com/SpollaL/datasight/main/.github/assets/demo.gif)
 
 It's for the moment when you want to *see* the data. Opening a spreadsheet or
 starting a notebook is overkill for that.
@@ -25,10 +24,3 @@ Then:
 
 That covers the basics. Each chapter in the sidebar covers one thing you can do, and
 the [cheat sheet](cheat-sheet.md) lists every key on one page.
-
-## More
-
-- [Changelog](https://github.com/SpollaL/datasight/blob/main/CHANGELOG.md): what's new in each release
-- [Contributing](https://github.com/SpollaL/datasight/blob/main/CONTRIBUTING.md): building from source and sending a fix
-- [Roadmap](https://github.com/SpollaL/datasight/blob/main/ROADMAP.md): what's planned
-- [Issues](https://github.com/SpollaL/datasight/issues): report a bug or ask for a feature

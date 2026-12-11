@@ -4,10 +4,6 @@ datasight can be driven from another terminal. While you look at a table, an AI 
 or a script can read what's on your screen and change it: add a filter, sort a column,
 move the cursor, save the view. You see each change as it happens.
 
-> [!NOTE]
-> This is new and ships in the release after v0.10.1. Until then, build from the
-> latest code: `cargo install --git https://github.com/SpollaL/datasight`
-
 ## Try it
 
 Open a file in one terminal:

@@ -5,7 +5,6 @@
 [![CI](https://github.com/SpollaL/datasight/actions/workflows/ci.yml/badge.svg)](https://github.com/SpollaL/datasight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-![demo](.github/assets/demo.gif)
 
 **[Read the manual →](https://spollal.github.io/datasight/)**
 
@@ -19,7 +18,7 @@
 
 ## Install
 
-Download a binary from [GitHub Releases](https://github.com/SpollaL/datasight/releases), or build it with Rust 1.75+:
+Build it with Rust 1.75+:
 
 ```bash
 cargo install datasight
