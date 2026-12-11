@@ -14,7 +14,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 | <kbd>n</kbd> / <kbd>N</kbd> | Next / previous match |
 | <kbd>f</kbd> | Filter the current column |
 | <kbd>F</kbd> | Clear all filters |
-| <kbd>u</kbd> | Unique values, then <kbd>Enter</kbd> to filter |
+| <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
 | <kbd>S</kbd> | Clear all sorts |
 | <kbd>b</kbd> | Make the column a group key |
@@ -38,8 +38,20 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move |
 | <kbd>/</kbd> | Type to narrow the list (<kbd>Esc</kbd> stops typing) |
-| <kbd>Enter</kbd> | Filter to the value / jump to the column |
+| <kbd>Space</kbd> | Unique values: tick the value (<kbd>Tab</kbd> while typing) |
+| <kbd>a</kbd> | Unique values: tick all / none |
+| <kbd>Enter</kbd> | Filter to the ticked values, or the one under the cursor / jump to the column |
 | <kbd>Esc</kbd> | Close |
+
+## Mouse
+
+| Mouse | Does |
+|---|---|
+| Wheel | Scroll rows. With <kbd>Shift</kbd>: columns |
+| Click a cell | Go to it |
+| Click a column's name | Unique values of that column |
+| Click a value, then **OK** | Tick it, then filter |
+| Right-click a column's name | Sort by it |
 
 ## Charts
 
@@ -82,6 +94,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 datasight [FILE]                 open a file, or read from a pipe
 datasight -d ';' FILE            use another separator
 datasight --theme nord FILE      pick a theme, by name or as a path to your own .toml
+datasight --no-mouse FILE        leave the mouse to the terminal (text selection)
 datasight browse [PATH]          file browser: a folder, az://… or s3://…
 datasight ctl METHOD [JSON]      drive a running datasight (see Agents and scripts)
 datasight --skill                print the Claude Code skill

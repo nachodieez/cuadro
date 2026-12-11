@@ -79,7 +79,7 @@ Source files under `src/`:
 - **`app_tests.rs`** — Unit tests for `app.rs`, loaded via `#[path]` so they share `app`'s private scope (`FilterQuery`, `parse_operator`, etc.) without requiring visibility changes.
 - **`config.rs`** — Application-wide constants (`DEFAULT_COLUMN_WIDTH`, `PAGE_SCROLL_AMOUNT`, `STDIN_LABEL`, etc.).
 - **`export.rs`** — CSV export of `App::view`. `resolve_path` is a pure function of the typed path (it appends `.csv` so the extension cannot lie about the contents); `write_csv` is the only part that touches the filesystem, and stages through a `<dest>.tmp` sibling so a dtype CSV cannot represent never truncates an existing file. `remote_scheme` is `pub` because `ui.rs` warns using the same prefix list `write_csv` refuses on — do not duplicate the prefixes.
-- **`events.rs`** — The main event loop (`run_app`). Reads crossterm key events and dispatches to `App` methods or small helper functions based on `app.mode`.
+- **`events.rs`** — The main event loop (`run_app`). Reads crossterm key events and dispatches to `App` methods or small helper functions based on `app.mode`. `dispatch_viewer_mouse` is its mouse twin, also reused by browse mode: it resolves a position against the layouts `ui` recorded on the last frame (`App::table_layout`, `UniqueValuesState::layout`) through `App::table_hit` / `App::unique_values_hit`, and returns whether anything changed so the loops skip the redraw for pointer-motion events. Mouse capture is switched on and off in `main.rs::with_mouse` (`--no-mouse` skips it).
 - **`ui.rs`** — All ratatui rendering. Resolves colors from the active `&'static Theme` (`app.theme`) — no hardcoded palette references. `count_visible_from()` handles horizontal viewport windowing; `ViewportState` tracks `row`/`col` offsets so large files stay fast.
 - **`theme.rs`** — Base16 theme system. Owns 9 built-in `Base16Scheme` constants, the semantic `Theme` struct (slot-based: `bg`, `bg_alt`, `accent`, `error`, `series[6]`, etc.), state file I/O at `~/.config/datasight/state.toml`, and the `resolve_theme(cli, env, state)` precedence function (CLI > env > state file > `mocha`). Custom themes are Base16 palettes in TOML: `collect_custom_themes` reads every `*.toml` in `themes_dir()` (next to `state.toml`) plus a `--theme` / `DATASIGHT_THEME` value ending in `.toml`, and `main.rs` hands them to `install_custom_themes` once, before `resolve_theme`. `list_themes()` is the built-ins until then, so unit tests never see the user's themes.
 - **`theme_picker.rs`** — `ThemePicker` state (cursor + original theme name) and `render_picker()` popup helper, used by both `App` (plain mode) and `BrowserApp` (browse mode).
@@ -95,7 +95,7 @@ Source files under `src/`:
 | `SortState` | `column`, `direction`, `error` |
 | `GroupByState` | `keys`, `aggs`, `active`, `saved_headers`, `saved_column_widths` |
 | `PlotState` | `y_cols`, `x_col`, `plot_type` |
-| `UniqueValuesState` | `col`, `values`, `filtered`, `query`, `state`, `truncated` |
+| `UniqueValuesState` | `col`, `values`, `filtered`, `query`, `state`, `truncated`, `checked`, `all_but`, `layout` |
 | `ColumnsViewState` | `profile`, `state` |
 | `ViewportState` | `row`, `col` |
 
@@ -137,6 +137,8 @@ Source files under `src/`:
 - `BrowserApp::cursor` indexes `matches`, **not** `entries`: resolve it through `selected_entry()` / `selected_index()`, never `entries[cursor]`. With no query active `matches` is still every entry, so the two only diverge while filtering
 - Any new viewer mode that accepts typed text must be added to `App::is_typing`, or browse mode swallows `T` from the input to open the theme picker — and ctl changes the view under the user's cursor instead of answering `busy`
 - `App::add_filter` is the only way a filter gets committed (the `f` prompt, unique values, ctl). It dry-runs the filter on a zero-row frame first, because a filter that fails inside `update_filter` falls back to the unfiltered frame and silently drops *every* filter
+- A set of values is one filter, `in ["a","b"]` / `not in [...]` (`ValueList` in `app.rs`): a JSON array after the keyword, compared as text, built with polars `is_in`. Anything that does not parse as that array stays a regex, so `inch` and `in stock` mean what they did. The `u` checklist commits its ticks through `App::unique_values_query`, which is also where "tick all, untick a few" becomes `not in`
+- A new clickable thing needs its `Rect` recorded while drawing and a variant in `TableHit` / `UniqueValuesHit`; never recompute a layout in `events.rs`
 - A new ctl method goes in `ctl::METHODS`, the `dispatch` match and `ctl::HELP`; `every_method_is_documented_and_dispatched` fails if one is missing
 - Azure: `object_store::MicrosoftAzureBuilder::from_env()` ignores `AZURE_STORAGE_CONNECTION_STRING`; `azure.rs` parses it manually. HTTP `BlobEndpoint` values (Azurite) require `with_allow_http(true)`.
 

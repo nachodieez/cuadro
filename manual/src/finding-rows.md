@@ -1,8 +1,8 @@
 # Finding rows
 
 There are three ways to find rows. **Search** jumps between matches and keeps every row.
-**Filter** hides the rows that don't match. **Unique values** lets you pick a value
-from a list.
+**Filter** hides the rows that don't match. **Unique values** lets you tick the values
+to keep in a list.
 
 ## Search: jump to a match
 
@@ -23,6 +23,8 @@ Press <kbd>f</kbd> on a column and type a condition. The table updates as you ty
 | `!= North` | is anything but `North` |
 | `= (null)` | is empty |
 | `!= (null)` | is not empty |
+| `in ["North","South"]` | is `North` or `South` |
+| `not in ["North","South"]` | is anything but those |
 | `Lap` | contains `Lap` somewhere |
 
 Some details:
@@ -32,6 +34,10 @@ Some details:
   ignore case: `(?i)lap`.
 - Plain text is actually a regular expression, so `^North` means "starts with North".
   A `.` matches any character, which is why `3.5` also finds `305`.
+- A list goes in square brackets with each value in double quotes, and works on any
+  column: `in ["500","750"]`. Write `null` without quotes for empty cells:
+  `in ["North", null]`. `not in` keeps empty cells unless `null` is in the list. You
+  rarely type one; the unique values list below writes it for you.
 
 Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 `> 500`, and you see northern orders over 500. <kbd>F</kbd> removes every filter.
@@ -42,8 +48,26 @@ Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 with a count next to each. Move with <kbd>j</kbd> / <kbd>k</kbd> and press
 <kbd>Enter</kbd> to filter the table to that value. <kbd>Esc</kbd> closes the list.
 
+To keep several values, tick them first: <kbd>Space</kbd> ticks the value under the
+cursor and moves down, and <kbd>Enter</kbd> then keeps every ticked value.
+
+| Key | Does |
+|---|---|
+| <kbd>Space</kbd> | Tick or untick the value |
+| <kbd>a</kbd> | Tick every value in the list. Again: untick them |
+| <kbd>Enter</kbd> | Keep the ticked values. Nothing ticked: keep the value under the cursor |
+| <kbd>Esc</kbd> | Close without filtering |
+
+To drop a few values instead, press <kbd>a</kbd> to tick them all, untick the ones
+you don't want, and press <kbd>Enter</kbd>.
+
 Long list? Press <kbd>/</kbd> and type to narrow it, then <kbd>↑</kbd> / <kbd>↓</kbd>
-and <kbd>Enter</kbd> as before. <kbd>Esc</kbd> stops typing.
+and <kbd>Enter</kbd> as before. While you type, <kbd>Tab</kbd> ticks, because
+<kbd>Space</kbd> is part of what you are typing. <kbd>Esc</kbd> stops typing. Ticks
+stay when you narrow the list again, so you can collect values from several searches.
+
+With a [mouse](moving-around.md#mouse), click a column's name to open its list, click
+values to tick them (the box in the list's heading ticks them all), and click **OK**.
 
 It's the easy way to filter when you don't know exactly how a value is spelled.
 Columns with more than 500 distinct values show the top 500, and the title says

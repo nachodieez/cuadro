@@ -60,6 +60,9 @@ Filter queries (each applies to one column):
   = North     exact text match                 != North   anything but North
   = 500       exact number, numeric columns    > 500      also <, >=, <= (numeric columns)
   = (null)    empty cells                      != (null)  non-empty cells
+  in ["North","South"]      one of these, compared as text; any column
+  not in ["North", null]    none of these; null is an empty cell, and is kept
+                            by "not in" unless listed
   Lap         regex match anywhere in the value, case-sensitive: lap misses Laptop,
               3.5 also matches 305, (?i)lap ignores case, ^500$ is an exact match
               that also works on numbers stored as text

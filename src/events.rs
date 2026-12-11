@@ -6,7 +6,7 @@
 //! (`enter_search_mode`, `go_to_next_search_result`, etc.) or mutates [`crate::app::App`]
 //! state directly for one-liner transitions.
 
-use crate::app::{App, Mode, PlotType};
+use crate::app::{App, Mode, PlotType, TableHit, UniqueValuesHit};
 use crate::config;
 use crate::ui::ui;
 use crossterm::event;
@@ -16,6 +16,9 @@ pub fn run_app(
     mut app: App,
     rx: std::sync::mpsc::Receiver<crate::ctl::Request>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // A mouse that only moves changes nothing, and with capture on the terminal
+    // reports every cell it crosses: those events must not each cost a frame.
+    let mut redraw = true;
     while !app.should_quit {
         let mut draw = |app: &mut App| {
             terminal
@@ -25,24 +28,120 @@ pub fn run_app(
                 })
                 .map(drop)
         };
-        draw(&mut app)?;
+        if redraw {
+            draw(&mut app)?;
+        }
+        redraw = true;
         // Answer `datasight ctl` while waiting for a key.
         while !event::poll(config::CTL_POLL)? {
             if crate::ctl::serve(&rx, Some(&mut app)) {
                 draw(&mut app)?;
             }
         }
-        if let event::Event::Key(key) = event::read()? {
-            // Windows terminals report both Press and Release for every key;
-            // Unix reports only Press. Without this guard each keystroke would
-            // be handled twice on Windows, so toggles cancel themselves out.
-            if key.kind != event::KeyEventKind::Press {
-                continue;
+        match event::read()? {
+            event::Event::Key(key) => {
+                // Windows terminals report both Press and Release for every key;
+                // Unix reports only Press. Without this guard each keystroke would
+                // be handled twice on Windows, so toggles cancel themselves out.
+                if key.kind != event::KeyEventKind::Press {
+                    continue;
+                }
+                dispatch_viewer_key(&mut app, &key);
             }
-            dispatch_viewer_key(&mut app, &key);
+            event::Event::Mouse(mouse) => redraw = dispatch_viewer_mouse(&mut app, &mouse),
+            _ => {}
         }
     }
     Ok(())
+}
+
+/// Dispatch a mouse event to the viewer App. Returns whether it did anything, so
+/// the caller can skip the redraw for the many events that do not (the pointer
+/// moving, a button coming up, a click on nothing).
+///
+/// Positions are resolved against what the last frame drew: [`App::table_hit`]
+/// and [`App::unique_values_hit`] read the layouts `ui` recorded.
+pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) -> bool {
+    use event::{MouseButton, MouseEventKind as Kind};
+
+    let (x, y) = (mouse.column, mouse.row);
+    // Shift turns the wheel sideways, for a mouse without a horizontal one.
+    let kind = match mouse.kind {
+        Kind::ScrollDown if mouse.modifiers.contains(event::KeyModifiers::SHIFT) => {
+            Kind::ScrollRight
+        }
+        Kind::ScrollUp if mouse.modifiers.contains(event::KeyModifiers::SHIFT) => Kind::ScrollLeft,
+        kind => kind,
+    };
+    if !matches!(
+        kind,
+        Kind::Down(_) | Kind::ScrollDown | Kind::ScrollUp | Kind::ScrollLeft | Kind::ScrollRight
+    ) {
+        return false;
+    }
+    let step = config::MOUSE_SCROLL_ROWS;
+    // Like a key, a mouse action ends the life of a transient message.
+    app.status = None;
+
+    match app.mode {
+        Mode::Normal if app.show_help => match kind {
+            Kind::ScrollDown => app.help_scroll = app.help_scroll.saturating_add(step),
+            Kind::ScrollUp => app.help_scroll = app.help_scroll.saturating_sub(step),
+            _ => return false,
+        },
+        Mode::Normal => match kind {
+            Kind::ScrollDown => app.scroll_down_rows(step),
+            Kind::ScrollUp => app.scroll_up_rows(step),
+            Kind::ScrollRight => app.select_next_column(),
+            Kind::ScrollLeft => app.select_previous_column(),
+            Kind::Down(MouseButton::Left) => match app.table_hit(x, y) {
+                Some(TableHit::Cell(row, col)) => {
+                    app.state.select(Some(row));
+                    app.state.select_column(Some(col));
+                }
+                // The header is where a spreadsheet keeps its filter button.
+                Some(TableHit::Header(col)) => {
+                    app.state.select_column(Some(col));
+                    open_unique_values(app);
+                }
+                None => return false,
+            },
+            Kind::Down(MouseButton::Right) => match app.table_hit(x, y) {
+                Some(TableHit::Header(col)) => {
+                    app.state.select_column(Some(col));
+                    app.sort_by_column();
+                }
+                _ => return false,
+            },
+            _ => return false,
+        },
+        Mode::UniqueValues => match kind {
+            Kind::ScrollDown => app.unique_values.state.select_next(),
+            Kind::ScrollUp => app.unique_values.state.select_previous(),
+            Kind::Down(MouseButton::Left) => match app.unique_values_hit(x, y) {
+                UniqueValuesHit::Value(idx) => {
+                    app.unique_values.state.select(Some(idx));
+                    app.toggle_unique_value(idx);
+                }
+                UniqueValuesHit::All => app.toggle_all_unique_values(),
+                UniqueValuesHit::Ok => apply_unique_value_filter(app),
+                UniqueValuesHit::Cancel | UniqueValuesHit::Outside => {
+                    app.unique_values.searching = false;
+                    app.mode = Mode::Normal;
+                }
+                UniqueValuesHit::Popup => return false,
+            },
+            _ => return false,
+        },
+        Mode::ColumnsView => match kind {
+            Kind::ScrollDown => app.columns_view.state.select_next(),
+            Kind::ScrollUp => app.columns_view.state.select_previous(),
+            _ => return false,
+        },
+        // Prompts take typed text only, and a chart has nothing to point at.
+        _ => return false,
+    }
+    true
 }
 
 /// Dispatch a single key event to the viewer App based on its current mode.
@@ -125,10 +224,7 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 app.build_columns_profile();
                 app.mode = Mode::ColumnsView;
             }
-            event::KeyCode::Char('u') if !app.df.is_empty() => {
-                app.build_unique_values();
-                app.mode = Mode::UniqueValues;
-            }
+            event::KeyCode::Char('u') => open_unique_values(app),
             event::KeyCode::Char('w') => enter_export_mode(app),
             event::KeyCode::Char('T') => {
                 app.picker = Some(crate::theme_picker::ThemePicker::open(app.theme));
@@ -263,6 +359,8 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 match key.code {
                     event::KeyCode::Esc => app.unique_values.searching = false,
                     event::KeyCode::Enter => apply_unique_value_filter(app),
+                    // Space is a character here, so Tab ticks while typing.
+                    event::KeyCode::Tab => toggle_selected_unique_value(app),
                     event::KeyCode::Down => app.unique_values.state.select_next(),
                     event::KeyCode::Up => app.unique_values.state.select_previous(),
                     event::KeyCode::Home => app.unique_values.state.select_first(),
@@ -281,6 +379,10 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 match key.code {
                     event::KeyCode::Esc => app.mode = Mode::Normal,
                     event::KeyCode::Enter => apply_unique_value_filter(app),
+                    event::KeyCode::Char(' ') | event::KeyCode::Tab => {
+                        toggle_selected_unique_value(app)
+                    }
+                    event::KeyCode::Char('a') => app.toggle_all_unique_values(),
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.unique_values.state.select_next()
                     }
@@ -499,10 +601,27 @@ fn jump_to_selected_column(app: &mut App) {
     app.mode = Mode::Normal;
 }
 
-fn apply_unique_value_filter(app: &mut App) {
+fn open_unique_values(app: &mut App) {
+    if app.df.is_empty() {
+        return;
+    }
+    app.build_unique_values();
+    app.mode = Mode::UniqueValues;
+}
+
+/// Tick the value under the cursor and step down, so a run of values is a run of presses.
+fn toggle_selected_unique_value(app: &mut App) {
     if let Some(idx) = app.unique_values.state.selected() {
-        if let Some((value, _)) = app.unique_values.filtered.get(idx) {
-            let filter = format!("= {}", value);
+        app.toggle_unique_value(idx);
+        if idx + 1 < app.unique_values.filtered.len() {
+            app.unique_values.state.select(Some(idx + 1));
+        }
+    }
+}
+
+fn apply_unique_value_filter(app: &mut App) {
+    match app.unique_values_query() {
+        Some(filter) => {
             if let Some(col_name) = app.headers.get(app.unique_values.col).cloned() {
                 // `filter.error` only renders in Filter mode, so report on the status bar.
                 if let Err(e) = app.add_filter(&col_name, &filter) {
@@ -510,7 +629,12 @@ fn apply_unique_value_filter(app: &mut App) {
                 }
             }
         }
+        None if !app.unique_values.checked.is_empty() => {
+            app.status = Some(" Every value is ticked: nothing to filter ".to_string());
+        }
+        None => {}
     }
+    app.unique_values.searching = false;
     app.mode = Mode::Normal;
 }
 
@@ -584,5 +708,241 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.filter.query, "");
         assert_eq!(app.state.selected_column(), Some(0));
+    }
+    fn make_dept_app() -> App {
+        let df = df! {
+            "dept" => ["eng", "eng", "eng", "hr", "hr", "ops"],
+            "sal" => [1i64, 2, 3, 4, 5, 6],
+        }
+        .unwrap();
+        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        app
+    }
+
+    fn type_keys(app: &mut App, keys: &str) {
+        for c in keys.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+
+    #[test]
+    fn space_ticks_values_and_enter_keeps_them() {
+        let mut app = make_dept_app();
+        // eng, hr, ops: tick eng, skip hr, tick ops.
+        type_keys(&mut app, "u j ");
+        assert_eq!(app.unique_values.checked.len(), 2);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"in ["eng","ops"]"#.to_string())]
+        );
+        assert_eq!(app.view.height(), 4);
+    }
+
+    #[test]
+    fn enter_with_nothing_ticked_still_keeps_the_value_under_the_cursor() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "uj");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "= hr".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_ticks_everything_and_enter_then_filters_nothing() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "ua");
+        assert!(app.all_unique_values_checked());
+        press(&mut app, KeyCode::Enter);
+        assert!(app.filter.filters.is_empty());
+        assert!(app.status.as_deref().unwrap().contains("nothing to filter"));
+        // All but one: the filter names the one left out.
+        type_keys(&mut app, "ua ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "!= eng".to_string())]
+        );
+    }
+
+    #[test]
+    fn tab_ticks_while_typing_a_search_and_space_is_typed() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u/h");
+        press(&mut app, KeyCode::Tab);
+        assert!(app.unique_values.checked.contains("hr"));
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.unique_values.query, "h ");
+        assert_eq!(app.unique_values.checked.len(), 1);
+    }
+
+    fn mouse(app: &mut App, kind: event::MouseEventKind, x: u16, y: u16) -> bool {
+        let event = event::MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        };
+        dispatch_viewer_mouse(app, &event)
+    }
+
+    fn click(app: &mut App, x: u16, y: u16) -> bool {
+        mouse(
+            app,
+            event::MouseEventKind::Down(event::MouseButton::Left),
+            x,
+            y,
+        )
+    }
+
+    /// Draw one frame so the layouts the mouse is resolved against exist.
+    fn draw(app: &mut App) {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                ui(frame, app, area);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn wheel_scrolls_rows_and_sideways_wheel_moves_columns() {
+        let mut app = make_dept_app();
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollDown, 5, 5));
+        assert_eq!(app.state.selected(), Some(3));
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollUp, 5, 5));
+        assert_eq!(app.state.selected(), Some(0));
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollRight, 5, 5));
+        assert_eq!(app.state.selected_column(), Some(1));
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollLeft, 5, 5));
+        assert_eq!(app.state.selected_column(), Some(0));
+    }
+
+    #[test]
+    fn events_that_change_nothing_ask_for_no_redraw() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        app.status = Some("kept".to_string());
+        assert!(!mouse(&mut app, event::MouseEventKind::Moved, 5, 5));
+        assert!(!mouse(
+            &mut app,
+            event::MouseEventKind::Up(event::MouseButton::Left),
+            5,
+            5
+        ));
+        assert_eq!(app.status.as_deref(), Some("kept"));
+        // The bottom border is not a cell.
+        assert!(!click(&mut app, 5, 21));
+    }
+
+    #[test]
+    fn click_goes_to_the_cell() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        // Columns are 15 wide and one apart: `sal` starts at x 17. Rows start at y 3.
+        assert!(click(&mut app, 18, 5));
+        assert_eq!(app.state.selected(), Some(2));
+        assert_eq!(app.state.selected_column(), Some(1));
+    }
+
+    #[test]
+    fn click_on_a_header_opens_that_columns_values() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        assert!(click(&mut app, 18, 1));
+        assert_eq!(app.mode, Mode::UniqueValues);
+        assert_eq!(app.unique_values.col, 1);
+        assert_eq!(app.unique_values.values.len(), 6);
+    }
+
+    #[test]
+    fn right_click_on_a_header_sorts_by_it() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        assert!(mouse(
+            &mut app,
+            event::MouseEventKind::Down(event::MouseButton::Right),
+            18,
+            1
+        ));
+        assert_eq!(app.sort.sorts.len(), 1);
+        assert_eq!(app.sort.sorts[0].0, 1);
+    }
+
+    #[test]
+    fn clicks_tick_values_and_ok_keeps_them() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u");
+        draw(&mut app);
+        let layout = app.unique_values.layout;
+        // eng, hr, ops from the top of the list.
+        assert!(click(&mut app, layout.list.x + 4, layout.list.y));
+        assert!(click(&mut app, layout.list.x + 4, layout.list.y + 2));
+        assert_eq!(app.unique_values.checked.len(), 2);
+        assert_eq!(app.unique_values.state.selected(), Some(2));
+        // A second click on a value unticks it.
+        assert!(click(&mut app, layout.list.x + 4, layout.list.y + 2));
+        assert!(click(&mut app, layout.list.x + 4, layout.list.y + 1));
+        assert!(click(&mut app, layout.ok.x, layout.ok.y));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"in ["eng","hr"]"#.to_string())]
+        );
+    }
+
+    #[test]
+    fn click_on_the_header_box_ticks_every_value() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u");
+        draw(&mut app);
+        let layout = app.unique_values.layout;
+        assert!(click(&mut app, layout.header.x, layout.header.y));
+        assert!(app.all_unique_values_checked());
+        assert!(click(&mut app, layout.header.x, layout.header.y));
+        assert!(app.unique_values.checked.is_empty());
+    }
+
+    #[test]
+    fn cancel_and_a_click_outside_close_without_filtering() {
+        for outside in [false, true] {
+            let mut app = make_dept_app();
+            type_keys(&mut app, "u ");
+            draw(&mut app);
+            let layout = app.unique_values.layout;
+            if outside {
+                assert!(click(&mut app, 0, 0));
+            } else {
+                assert!(click(&mut app, layout.cancel.x + 1, layout.cancel.y));
+            }
+            assert_eq!(app.mode, Mode::Normal);
+            assert!(app.filter.filters.is_empty());
+        }
+    }
+
+    #[test]
+    fn wheel_moves_through_the_values() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u");
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollDown, 0, 0));
+        assert_eq!(app.unique_values.state.selected(), Some(1));
+        assert!(mouse(&mut app, event::MouseEventKind::ScrollUp, 0, 0));
+        assert_eq!(app.unique_values.state.selected(), Some(0));
+    }
+
+    #[test]
+    fn the_mouse_does_nothing_while_a_prompt_is_open() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        app.mode = Mode::Filter;
+        assert!(!click(&mut app, 18, 5));
+        assert!(!mouse(&mut app, event::MouseEventKind::ScrollDown, 5, 5));
+        assert_eq!(app.state.selected(), Some(0));
     }
 }

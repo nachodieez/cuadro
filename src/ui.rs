@@ -25,6 +25,12 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 const NULL_GLYPH: &str = "∅";
+const CHECKBOX_ON: &str = "[x]";
+const CHECKBOX_OFF: &str = "[ ]";
+/// The header's box when only some of the values shown are ticked.
+const CHECKBOX_SOME: &str = "[-]";
+const BUTTON_OK: &str = "  OK  ";
+const BUTTON_CANCEL: &str = " Cancel ";
 
 // None → muted ∅ glyph so a real null is distinguishable from an empty-string cell.
 fn format_cell<'a>(value: Option<&str>, theme: &Theme) -> Cell<'a> {
@@ -96,6 +102,25 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let vis_count = count_visible_from(&app.column_widths, app.viewport.col, available_w);
     let vis_cols: Vec<usize> = (app.viewport.col..total_cols).take(vis_count).collect();
+
+    // Where each column lands, for the mouse: inside the border, one cell apart,
+    // the last one cut at the right edge — the same arithmetic as `count_visible_from`.
+    let right = chunks[0].right().saturating_sub(1);
+    let mut x = chunks[0].x + 1;
+    let mut columns = Vec::with_capacity(vis_cols.len());
+    for &i in &vis_cols {
+        if x >= right {
+            break;
+        }
+        let end = x.saturating_add(app.column_widths[i]).min(right);
+        columns.push((x, end, i));
+        x = end + 1;
+    }
+    app.table_layout = crate::app::TableLayout {
+        area: chunks[0],
+        columns,
+        rows: slice_len,
+    };
 
     let header_cells = Row::new(vis_cols.iter().map(|&i| {
         Cell::from(app.header_label(i))
@@ -448,6 +473,7 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
                     &[
                         ("type", "Search"),
                         ("↑ ↓", "Navigate"),
+                        ("Tab", "Tick"),
                         ("Enter", "Apply filter"),
                         ("Esc", "Exit search"),
                     ][..],
@@ -458,6 +484,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
                     &[
                         ("/", "Search"),
                         ("j / k", "Navigate"),
+                        ("Space", "Tick"),
+                        ("a", "All"),
                         ("Enter", "Apply filter"),
                         ("Esc", "Close"),
                     ][..],
@@ -573,12 +601,12 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .map_or("", |s| s.as_str());
                 if app.unique_values.searching {
                     format!(
-                        " Unique values: {}  |  type to search  |  ↑/↓ navigate  |  Enter filter  |  Esc exit search ",
+                        " Unique values: {}  |  type to search  |  ↑/↓ navigate  |  Tab tick  |  Enter filter  |  Esc exit search ",
                         col
                     )
                 } else {
                     format!(
-                        " Unique values: {}  |  / search  |  j/k navigate  |  Enter filter  |  Esc close ",
+                        " Unique values: {}  |  / search  |  j/k navigate  |  Space tick  |  a all  |  Enter filter  |  Esc close ",
                         col
                     )
                 }
@@ -730,7 +758,7 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .filter
                     .filters
                     .iter()
-                    .map(|(col, q)| format!("[{}: {}]", col, q))
+                    .map(|(col, q)| format!("[{}: {}]", col, crate::app::filter_label(q)))
                     .collect::<Vec<_>>()
                     .join(" ");
                 (
@@ -884,8 +912,19 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Enter", "Keep selected theme (saved to disk)"),
         key("Esc", "Cancel — restore previous theme"),
         Line::raw(""),
+        section("Mouse"),
+        key("Wheel", "Scroll rows (Shift: columns)"),
+        key("Click", "Go to the cell"),
+        key("Click header", "Unique values of that column"),
+        key("", "  click a value to tick it, then OK"),
+        key("Right-click", "On a header: sort by that column"),
+        Line::raw(""),
         section("Other"),
         key("u", "Unique values popup (searchable, Enter to filter)"),
+        key(
+            "",
+            "  Space ticks values, a ticks all: Enter keeps the ticked",
+        ),
         key("i", "Column Inspector (schema + stats)"),
         key("_", "Autofit column width (again: reset)"),
         key("=", "Autofit all columns"),
@@ -932,7 +971,11 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
 
     let zones = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
-        .constraints([Constraint::Length(2), Constraint::Min(1)])
+        .constraints([
+            Constraint::Length(2),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
         .split(inner);
 
     // Search field: show cursor when actively searching, otherwise hint
@@ -954,10 +997,24 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     };
     frame.render_widget(Paragraph::new(search_text).style(search_style), zones[0]);
 
-    // Values table
+    // Values table. The header's checkbox stands for every value shown.
+    let checked = &app.unique_values.checked;
+    let shown_checked = app
+        .unique_values
+        .filtered
+        .iter()
+        .filter(|(v, _)| checked.contains(v))
+        .count();
+    let all_box = match shown_checked {
+        0 => CHECKBOX_OFF,
+        n if n == app.unique_values.filtered.len() => CHECKBOX_ON,
+        _ => CHECKBOX_SOME,
+    };
+    let head = Style::default().fg(theme.info).add_modifier(Modifier::BOLD);
     let header = Row::new([
-        Cell::from("Value").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Count").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
+        Cell::from(all_box).style(head),
+        Cell::from("Value").style(head),
+        Cell::from("Count").style(head),
     ])
     .style(Style::default().bg(theme.bg_alt))
     .bottom_margin(1);
@@ -969,7 +1026,13 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         .enumerate()
         .map(|(i, (val, count))| {
             let bg = if i % 2 == 0 { theme.bg } else { theme.bg_alt };
+            let (mark, mark_fg) = if checked.contains(val) {
+                (CHECKBOX_ON, theme.success)
+            } else {
+                (CHECKBOX_OFF, theme.fg_dim)
+            };
             Row::new([
+                Cell::from(mark).style(Style::default().fg(mark_fg)),
                 Cell::from(val.clone()).style(Style::default().fg(theme.fg)),
                 Cell::from(count.to_string()).style(Style::default().fg(theme.fg_dim)),
             ])
@@ -977,16 +1040,68 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         })
         .collect();
 
-    let table = Table::new(rows, [Constraint::Min(10), Constraint::Length(8)])
-        .header(header)
-        .row_highlight_style(
-            Style::default()
-                .bg(theme.info)
-                .fg(theme.bg)
-                .add_modifier(Modifier::BOLD),
-        );
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(3),
+            Constraint::Min(10),
+            Constraint::Length(8),
+        ],
+    )
+    .header(header)
+    .row_highlight_style(
+        Style::default()
+            .bg(theme.info)
+            .fg(theme.bg)
+            .add_modifier(Modifier::BOLD),
+    );
 
     frame.render_stateful_widget(table, zones[1], &mut app.unique_values.state);
+
+    // Buttons for the mouse; Enter and Esc do the same.
+    let button = Style::default()
+        .bg(theme.accent)
+        .fg(theme.bg)
+        .add_modifier(Modifier::BOLD);
+    let total_checked = checked.len();
+    let note = match total_checked {
+        0 => "  nothing ticked: keeps the selected value".to_string(),
+        n => format!("  {} ticked", n),
+    };
+    let buttons = Line::from(vec![
+        Span::raw(" "),
+        Span::styled(BUTTON_OK, button),
+        Span::raw(" "),
+        Span::styled(BUTTON_CANCEL, button.bg(theme.border_idle)),
+        Span::styled(note, Style::default().fg(theme.fg_dim)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(buttons).style(Style::default().bg(theme.bg_alt)),
+        zones[2],
+    );
+
+    // What the mouse can hit, clipped to what was actually drawn.
+    let clip = |r: Rect| r.intersection(zones[2]);
+    let ok_w = BUTTON_OK.chars().count() as u16;
+    let cancel_w = BUTTON_CANCEL.chars().count() as u16;
+    app.unique_values.layout = crate::app::UniqueValuesLayout {
+        popup: area,
+        header: Rect::new(
+            zones[1].x,
+            zones[1].y,
+            zones[1].width,
+            1.min(zones[1].height),
+        ),
+        // Header row and its bottom margin sit above the values.
+        list: Rect::new(
+            zones[1].x,
+            zones[1].y.saturating_add(2),
+            zones[1].width,
+            zones[1].height.saturating_sub(2),
+        ),
+        ok: clip(Rect::new(zones[2].x + 1, zones[2].y, ok_w, 1)),
+        cancel: clip(Rect::new(zones[2].x + 2 + ok_w, zones[2].y, cancel_w, 1)),
+    };
 }
 
 fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_area: Rect) {

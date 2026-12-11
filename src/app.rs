@@ -14,6 +14,7 @@ use crate::config;
 use crate::theme::Theme;
 use crate::theme_picker::ThemePicker;
 use polars::prelude::*;
+use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 use std::collections::{HashMap, HashSet};
 
@@ -129,6 +130,57 @@ pub struct UniqueValuesState {
     pub col: usize,
     pub truncated: bool,
     pub searching: bool,
+    /// Values ticked in the checklist, by their text in `values`. Kept across
+    /// narrowing with `/`, so a value stays ticked while it is out of sight.
+    pub checked: HashSet<String>,
+    /// Set by ticking the whole list at once: what is then unticked is being
+    /// taken out, so the filter names those values instead of the ones left.
+    pub all_but: bool,
+    /// Where the popup was drawn, recorded by [`crate::ui::ui`] for the mouse.
+    pub layout: UniqueValuesLayout,
+}
+
+/// The clickable parts of the unique-values popup, in screen cells.
+#[derive(Default, Clone, Copy)]
+pub struct UniqueValuesLayout {
+    pub popup: Rect,
+    /// The header row; its checkbox ticks or clears every value shown.
+    pub header: Rect,
+    /// The value rows. The first one shows `state.offset()`.
+    pub list: Rect,
+    pub ok: Rect,
+    pub cancel: Rect,
+}
+
+/// What a click in the unique-values popup landed on.
+#[derive(Debug, PartialEq)]
+pub enum UniqueValuesHit {
+    /// Index into `filtered`.
+    Value(usize),
+    All,
+    Ok,
+    Cancel,
+    /// Inside the popup, on nothing clickable.
+    Popup,
+    Outside,
+}
+
+/// Where the table was drawn, recorded by [`crate::ui::ui`] for the mouse.
+#[derive(Default)]
+pub struct TableLayout {
+    pub area: Rect,
+    /// `(first cell, one past the last cell, column index)` of each visible column.
+    pub columns: Vec<(u16, u16, usize)>,
+    /// Data rows on screen.
+    pub rows: usize,
+}
+
+/// What a click on the table landed on.
+#[derive(Debug, PartialEq)]
+pub enum TableHit {
+    Header(usize),
+    /// Row in the view, column index.
+    Cell(usize, usize),
 }
 
 #[derive(Default)]
@@ -172,6 +224,7 @@ pub struct App {
     pub unique_values: UniqueValuesState,
     pub columns_view: ColumnsViewState,
     pub viewport: ViewportState,
+    pub table_layout: TableLayout,
     pub theme: &'static Theme,
     pub picker: Option<ThemePicker>,
     /// Transient one-line message shown in place of the shortcut bar.
@@ -209,6 +262,51 @@ fn parse_operator(query: &str) -> (&'static str, &str) {
     ("", q)
 }
 
+/// A filter on a set of values: `in ["North","South"]` or `not in ["West"]`.
+///
+/// The list is a JSON array so that any value — one with a comma, a quote or a
+/// space at either end — survives being stored and shown as text. `null` in the
+/// list is an empty cell. `not in` keeps empty cells unless `null` is listed,
+/// which is what unticking values in the checklist means.
+struct ValueList {
+    negate: bool,
+    values: Vec<Option<String>>,
+}
+
+fn parse_value_list(query: &str) -> Option<ValueList> {
+    let q = query.trim();
+    let (negate, rest) = match q.strip_prefix("not in") {
+        Some(rest) => (true, rest),
+        None => (false, q.strip_prefix("in")?),
+    };
+    let rest = rest.trim_start();
+    // Anything else that starts with "in", such as the regex `inch`, stays a regex.
+    if !rest.starts_with('[') {
+        return None;
+    }
+    let values = serde_json::from_str(rest).ok()?;
+    Some(ValueList { negate, values })
+}
+
+/// The filter text that keeps (or with `negate`, drops) the rows holding one of `values`.
+pub fn value_list_query(values: &[Option<&str>], negate: bool) -> String {
+    let list = serde_json::to_string(values).unwrap_or_else(|_| "[]".to_string());
+    format!("{} {}", if negate { "not in" } else { "in" }, list)
+}
+
+/// A committed filter as the status bar shows it: a long value list is counted
+/// rather than spelled out, so it cannot push the row and column counters off screen.
+pub fn filter_label(query: &str) -> String {
+    match parse_value_list(query) {
+        Some(list) if list.values.len() > 3 => format!(
+            "{} ({} values)",
+            if list.negate { "not in" } else { "in" },
+            list.values.len()
+        ),
+        _ => query.to_string(),
+    }
+}
+
 /// Parsed representation of a filter input string.
 ///
 /// `FilterQuery::parse` returns `None` when the user has typed only an operator
@@ -216,15 +314,24 @@ fn parse_operator(query: &str) -> (&'static str, &str) {
 /// the user is still typing. A `Some(FilterQuery)` is ready to validate and
 /// build a Polars expression.
 struct FilterQuery<'a> {
-    op: &'static str, // "", ">", "<", ">=", "<=", "!=", "="
-    rest: &'a str,    // value portion after the operator
-    raw: &'a str,     // original input (needed for substring fallback)
+    op: &'static str,        // "", ">", "<", ">=", "<=", "!=", "="
+    rest: &'a str,           // value portion after the operator
+    raw: &'a str,            // original input (needed for substring fallback)
+    list: Option<ValueList>, // `in [...]` / `not in [...]`; takes over from the rest
 }
 
 impl<'a> FilterQuery<'a> {
     /// Parse an input string. Returns `None` if the operator is present but
     /// the value is empty (user is still typing an operator like `">"`).
     fn parse(input: &'a str) -> Option<Self> {
+        if let Some(list) = parse_value_list(input) {
+            return Some(Self {
+                op: "",
+                rest: "",
+                raw: input,
+                list: Some(list),
+            });
+        }
         let (op, rest) = parse_operator(input);
         if !op.is_empty() && rest.is_empty() {
             return None; // incomplete operator — suppress errors
@@ -233,6 +340,7 @@ impl<'a> FilterQuery<'a> {
             op,
             rest,
             raw: input,
+            list: None,
         })
     }
 
@@ -266,6 +374,18 @@ impl<'a> FilterQuery<'a> {
 
     /// Build the Polars filter expression for this query against `col_name`.
     fn build_expr(&self, col_name: &str) -> Expr {
+        if let Some(list) = &self.list {
+            // Compared as text, the way the unique-values list shows every dtype.
+            let texts: Vec<&str> = list.values.iter().flatten().map(String::as_str).collect();
+            let mut member = col(col_name)
+                .cast(DataType::String)
+                .is_in(lit(Series::new("".into(), texts)))
+                .fill_null(lit(false));
+            if list.values.iter().any(Option::is_none) {
+                member = member.or(col(col_name).is_null());
+            }
+            return if list.negate { member.not() } else { member };
+        }
         if !self.op.is_empty() {
             if let Ok(value) = self.rest.parse::<f64>() {
                 return match self.op {
@@ -374,6 +494,7 @@ impl App {
             unique_values: UniqueValuesState::default(),
             columns_view: ColumnsViewState::default(),
             viewport: ViewportState::default(),
+            table_layout: TableLayout::default(),
             theme,
             picker: None,
             status: None,
@@ -957,6 +1078,8 @@ impl App {
         self.unique_values.col = col_idx;
         self.unique_values.query = String::new();
         self.unique_values.searching = false;
+        self.unique_values.checked.clear();
+        self.unique_values.all_but = false;
 
         let counts: Vec<(String, usize)> = (|| {
             let s = self
@@ -1012,6 +1135,121 @@ impl App {
             } else {
                 Some(0)
             });
+    }
+
+    /// Tick or untick the value at `idx` in the narrowed list.
+    pub fn toggle_unique_value(&mut self, idx: usize) {
+        if let Some((value, _)) = self.unique_values.filtered.get(idx) {
+            if !self.unique_values.checked.remove(value) {
+                self.unique_values.checked.insert(value.clone());
+            }
+        }
+    }
+
+    /// Whether every value in the narrowed list is ticked.
+    pub fn all_unique_values_checked(&self) -> bool {
+        let uv = &self.unique_values;
+        !uv.filtered.is_empty() && uv.filtered.iter().all(|(v, _)| uv.checked.contains(v))
+    }
+
+    /// Tick every value in the narrowed list, or untick them when all already are.
+    pub fn toggle_all_unique_values(&mut self) {
+        let all = self.all_unique_values_checked();
+        let uv = &mut self.unique_values;
+        for (value, _) in &uv.filtered {
+            if all {
+                uv.checked.remove(value);
+            } else {
+                uv.checked.insert(value.clone());
+            }
+        }
+        // Only the whole list ticked at once reads as "everything but…".
+        uv.all_but = !all && uv.filtered.len() == uv.values.len();
+    }
+
+    /// The filter the checklist stands for, or `None` when it would change nothing
+    /// (every value ticked, or an empty list).
+    ///
+    /// With nothing ticked it is the value under the cursor, as before there were
+    /// checkboxes. Ticked one by one, the ticked values are kept: `in [...]`. After
+    /// ticking the whole list and unticking a few, those few are dropped:
+    /// `not in [...]` — the same rows, said the way the user did it. A list cut at
+    /// 500 values cannot say that, because the values past the cut are not ticked.
+    pub fn unique_values_query(&self) -> Option<String> {
+        let uv = &self.unique_values;
+        // "(null)" is how an empty cell is listed; a filter spells it `null`.
+        fn cells<'a>(values: &[&'a str]) -> Vec<Option<&'a str>> {
+            values
+                .iter()
+                .map(|&v| (v != "(null)").then_some(v))
+                .collect()
+        }
+
+        if uv.checked.is_empty() {
+            let (value, _) = uv.filtered.get(uv.state.selected()?)?;
+            return Some(format!("= {}", value));
+        }
+        // In list order, so the same ticks always give the same filter text.
+        let (ticked, unticked): (Vec<&str>, Vec<&str>) = uv
+            .values
+            .iter()
+            .map(|(v, _)| v.as_str())
+            .partition(|v| uv.checked.contains(*v));
+        if unticked.is_empty() && !uv.truncated {
+            return None;
+        }
+        if uv.all_but && !uv.truncated {
+            return Some(match unticked[..] {
+                [one] => format!("!= {}", one),
+                _ => value_list_query(&cells(&unticked), true),
+            });
+        }
+        Some(match ticked[..] {
+            [one] => format!("= {}", one),
+            _ => value_list_query(&cells(&ticked), false),
+        })
+    }
+
+    /// What the cell at screen position `(x, y)` of the unique-values popup is.
+    pub fn unique_values_hit(&self, x: u16, y: u16) -> UniqueValuesHit {
+        let layout = &self.unique_values.layout;
+        let at = Position::new(x, y);
+        if !layout.popup.contains(at) {
+            return UniqueValuesHit::Outside;
+        }
+        if layout.ok.contains(at) {
+            return UniqueValuesHit::Ok;
+        }
+        if layout.cancel.contains(at) {
+            return UniqueValuesHit::Cancel;
+        }
+        if layout.header.contains(at) {
+            return UniqueValuesHit::All;
+        }
+        if layout.list.contains(at) {
+            let idx = self.unique_values.state.offset() + (y - layout.list.y) as usize;
+            if idx < self.unique_values.filtered.len() {
+                return UniqueValuesHit::Value(idx);
+            }
+        }
+        UniqueValuesHit::Popup
+    }
+
+    /// What the cell at screen position `(x, y)` of the table is, if anything.
+    pub fn table_hit(&self, x: u16, y: u16) -> Option<TableHit> {
+        let layout = &self.table_layout;
+        let (_, _, col) = *layout
+            .columns
+            .iter()
+            .find(|(from, to, _)| (*from..*to).contains(&x))?;
+        // Top border, header, the header's bottom margin, then the rows.
+        let header_y = layout.area.y + 1;
+        let first_row_y = layout.area.y + 3;
+        if y == header_y {
+            return Some(TableHit::Header(col));
+        }
+        let row = y.checked_sub(first_row_y)? as usize;
+        (row < layout.rows).then(|| TableHit::Cell(self.viewport.row + row, col))
     }
 
     pub fn build_columns_profile(&mut self) {

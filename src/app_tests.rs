@@ -1615,3 +1615,404 @@ mod export_tests {
         );
     }
 }
+
+mod value_list_tests {
+    use super::*;
+
+    fn make_app() -> App {
+        let df = df! {
+            "dept" => [Some("eng"), Some("hr"), None, Some("ops"), Some("eng")],
+            "sal"  => [100i64, 150, 200, 250, 300],
+        }
+        .unwrap();
+        App::new(df, "test.csv".to_string(), crate::theme::default_theme())
+    }
+
+    fn sal(app: &App) -> Vec<i64> {
+        app.view
+            .column("sal")
+            .unwrap()
+            .as_materialized_series()
+            .i64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect()
+    }
+
+    #[test]
+    fn parses_in_and_not_in() {
+        let list = parse_value_list(r#"in ["a","b"]"#).unwrap();
+        assert!(!list.negate);
+        assert_eq!(list.values, [Some("a".to_string()), Some("b".to_string())]);
+
+        let list = parse_value_list(r#"  not in ["a", null]  "#).unwrap();
+        assert!(list.negate);
+        assert_eq!(list.values, [Some("a".to_string()), None]);
+
+        assert!(parse_value_list(r#"in["a"]"#).is_some());
+    }
+
+    #[test]
+    fn text_that_only_starts_like_a_list_stays_a_regex() {
+        for query in [
+            "inch",
+            "in stock",
+            "not in stock",
+            "in [abc]",
+            "in [1, 2]",
+            "= [\"a\"]",
+        ] {
+            assert!(parse_value_list(query).is_none(), "{}", query);
+            assert!(
+                FilterQuery::parse(query).unwrap().list.is_none(),
+                "{}",
+                query
+            );
+        }
+    }
+
+    #[test]
+    fn value_list_query_round_trips_awkward_values() {
+        let values = [
+            Some("a, b"),
+            Some(" lead"),
+            Some("say \"hi\""),
+            None,
+            Some("[x]"),
+        ];
+        let query = value_list_query(&values, false);
+        let list = parse_value_list(&query).unwrap();
+        let back: Vec<Option<&str>> = list.values.iter().map(|v| v.as_deref()).collect();
+        assert_eq!(back, values);
+        assert!(value_list_query(&values, true).starts_with("not in ["));
+    }
+
+    #[test]
+    fn in_keeps_the_listed_values() {
+        let mut app = make_app();
+        app.add_filter("dept", r#"in ["eng","ops"]"#).unwrap();
+        assert_eq!(sal(&app), [100, 250, 300]);
+    }
+
+    #[test]
+    fn in_with_null_keeps_empty_cells_too() {
+        let mut app = make_app();
+        app.add_filter("dept", r#"in ["hr", null]"#).unwrap();
+        assert_eq!(sal(&app), [150, 200]);
+
+        let mut app = make_app();
+        app.add_filter("dept", "in [null]").unwrap();
+        assert_eq!(sal(&app), [200]);
+    }
+
+    #[test]
+    fn not_in_keeps_empty_cells_unless_null_is_listed() {
+        let mut app = make_app();
+        app.add_filter("dept", r#"not in ["eng","hr"]"#).unwrap();
+        assert_eq!(sal(&app), [200, 250]);
+
+        let mut app = make_app();
+        app.add_filter("dept", r#"not in ["eng", null]"#).unwrap();
+        assert_eq!(sal(&app), [150, 250]);
+    }
+
+    #[test]
+    fn lists_compare_numbers_as_the_text_they_show() {
+        let mut app = make_app();
+        app.add_filter("sal", r#"in ["100","300"]"#).unwrap();
+        assert_eq!(sal(&app), [100, 300]);
+    }
+
+    #[test]
+    fn an_empty_list_matches_nothing_and_its_negation_everything() {
+        let mut app = make_app();
+        app.add_filter("dept", "in []").unwrap();
+        assert_eq!(app.view.height(), 0);
+
+        let mut app = make_app();
+        app.add_filter("dept", "not in []").unwrap();
+        assert_eq!(app.view.height(), 5);
+    }
+
+    #[test]
+    fn lists_stack_with_other_filters() {
+        let mut app = make_app();
+        app.add_filter("dept", r#"in ["eng","ops"]"#).unwrap();
+        app.add_filter("sal", "> 100").unwrap();
+        assert_eq!(sal(&app), [250, 300]);
+    }
+
+    #[test]
+    fn filter_label_counts_a_long_list() {
+        assert_eq!(filter_label("= North"), "= North");
+        assert_eq!(filter_label(r#"in ["a","b","c"]"#), r#"in ["a","b","c"]"#);
+        assert_eq!(filter_label(r#"in ["a","b","c","d"]"#), "in (4 values)");
+        assert_eq!(
+            filter_label(r#"not in ["a","b","c","d",null]"#),
+            "not in (5 values)"
+        );
+    }
+}
+
+mod checklist_tests {
+    use super::*;
+
+    /// Listed most common first: eng 3, hr 2, (null) 1, ops 1, qa 1.
+    fn make_app() -> App {
+        let df = df! {
+            "dept" => [Some("eng"), Some("hr"), None, Some("ops"), Some("eng"), Some("hr"), Some("eng"), Some("qa")],
+        }
+        .unwrap();
+        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
+        app.build_unique_values();
+        app
+    }
+
+    fn names(app: &App) -> Vec<&str> {
+        app.unique_values
+            .filtered
+            .iter()
+            .map(|(v, _)| v.as_str())
+            .collect()
+    }
+
+    fn tick(app: &mut App, value: &str) {
+        let idx = app
+            .unique_values
+            .filtered
+            .iter()
+            .position(|(v, _)| v == value)
+            .unwrap();
+        app.toggle_unique_value(idx);
+    }
+
+    #[test]
+    fn list_order_is_as_the_tests_assume() {
+        assert_eq!(names(&make_app()), ["eng", "hr", "(null)", "ops", "qa"]);
+    }
+
+    #[test]
+    fn nothing_ticked_is_the_value_under_the_cursor() {
+        let mut app = make_app();
+        app.unique_values.state.select(Some(1));
+        assert_eq!(app.unique_values_query().as_deref(), Some("= hr"));
+    }
+
+    #[test]
+    fn toggle_ticks_and_unticks() {
+        let mut app = make_app();
+        tick(&mut app, "hr");
+        assert!(app.unique_values.checked.contains("hr"));
+        tick(&mut app, "hr");
+        assert!(app.unique_values.checked.is_empty());
+        app.toggle_unique_value(99);
+        assert!(app.unique_values.checked.is_empty());
+    }
+
+    #[test]
+    fn one_ticked_is_a_plain_equals_wherever_the_cursor_is() {
+        let mut app = make_app();
+        tick(&mut app, "ops");
+        app.unique_values.state.select(Some(0));
+        assert_eq!(app.unique_values_query().as_deref(), Some("= ops"));
+    }
+
+    #[test]
+    fn a_few_ticked_is_a_list_in_list_order() {
+        let mut app = make_app();
+        tick(&mut app, "ops");
+        tick(&mut app, "eng");
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"in ["eng","ops"]"#)
+        );
+    }
+
+    #[test]
+    fn a_ticked_empty_cell_is_null_in_the_list() {
+        let mut app = make_app();
+        tick(&mut app, "(null)");
+        tick(&mut app, "qa");
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"in [null,"qa"]"#)
+        );
+    }
+
+    #[test]
+    fn values_ticked_one_by_one_are_kept_by_name_however_many() {
+        let mut app = make_app();
+        for value in ["eng", "hr", "(null)", "ops"] {
+            tick(&mut app, value);
+        }
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"in ["eng","hr",null,"ops"]"#)
+        );
+    }
+
+    #[test]
+    fn ticking_all_then_unticking_names_the_unticked() {
+        let mut app = make_app();
+        app.toggle_all_unique_values();
+        tick(&mut app, "hr");
+        assert_eq!(app.unique_values_query().as_deref(), Some("!= hr"));
+        tick(&mut app, "(null)");
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"not in ["hr",null]"#)
+        );
+    }
+
+    #[test]
+    fn everything_ticked_is_no_filter() {
+        let mut app = make_app();
+        app.toggle_all_unique_values();
+        assert!(app.all_unique_values_checked());
+        assert_eq!(app.unique_values_query(), None);
+    }
+
+    #[test]
+    fn a_cut_list_never_names_the_unticked() {
+        // Values beyond the first 500 are not listed, so "all but" would keep them.
+        let mut app = make_app();
+        app.unique_values.truncated = true;
+        app.toggle_all_unique_values();
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"in ["eng","hr",null,"ops","qa"]"#)
+        );
+    }
+
+    #[test]
+    fn toggle_all_acts_on_the_narrowed_list_only() {
+        let mut app = make_app();
+        tick(&mut app, "eng");
+        app.unique_values.query = "q".to_string();
+        app.filter_unique_values();
+        assert_eq!(names(&app), ["qa"]);
+        assert!(!app.all_unique_values_checked());
+        app.toggle_all_unique_values();
+        assert!(app.all_unique_values_checked());
+        // The tick made before narrowing is still there.
+        assert_eq!(
+            app.unique_values_query().as_deref(),
+            Some(r#"in ["eng","qa"]"#)
+        );
+        // Ticking a narrowed list is not "everything but".
+        assert!(!app.unique_values.all_but);
+        app.toggle_all_unique_values();
+        assert_eq!(app.unique_values_query().as_deref(), Some("= eng"));
+    }
+
+    #[test]
+    fn opening_the_list_again_starts_with_nothing_ticked() {
+        let mut app = make_app();
+        app.toggle_all_unique_values();
+        app.build_unique_values();
+        assert!(app.unique_values.checked.is_empty());
+    }
+
+    #[test]
+    fn the_filter_the_checklist_builds_keeps_those_rows() {
+        let mut app = make_app();
+        tick(&mut app, "(null)");
+        tick(&mut app, "hr");
+        let query = app.unique_values_query().unwrap();
+        app.add_filter("dept", &query).unwrap();
+        assert_eq!(app.view.height(), 3);
+    }
+}
+
+mod mouse_hit_tests {
+    use super::*;
+
+    fn make_app() -> App {
+        let df = df! {
+            "a" => [1i64, 2, 3, 4, 5],
+            "b" => [1i64, 2, 3, 4, 5],
+            "c" => [1i64, 2, 3, 4, 5],
+        }
+        .unwrap();
+        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
+        // A table at (0, 0): border, header on row 1, margin, rows from row 3.
+        // The view is scrolled two rows down and one column right.
+        app.viewport.row = 2;
+        app.table_layout = TableLayout {
+            area: Rect::new(0, 0, 40, 10),
+            columns: vec![(1, 11, 1), (12, 22, 2)],
+            rows: 3,
+        };
+        app
+    }
+
+    #[test]
+    fn header_row_names_the_column() {
+        let app = make_app();
+        assert_eq!(app.table_hit(1, 1), Some(TableHit::Header(1)));
+        assert_eq!(app.table_hit(21, 1), Some(TableHit::Header(2)));
+    }
+
+    #[test]
+    fn body_rows_count_from_the_scroll_offset() {
+        let app = make_app();
+        assert_eq!(app.table_hit(5, 3), Some(TableHit::Cell(2, 1)));
+        assert_eq!(app.table_hit(12, 5), Some(TableHit::Cell(4, 2)));
+    }
+
+    #[test]
+    fn borders_gaps_and_empty_space_are_nothing() {
+        let app = make_app();
+        assert_eq!(app.table_hit(0, 3), None, "left border");
+        assert_eq!(app.table_hit(11, 3), None, "gap between columns");
+        assert_eq!(app.table_hit(22, 3), None, "right of the last column");
+        assert_eq!(app.table_hit(5, 0), None, "top border");
+        assert_eq!(app.table_hit(5, 2), None, "margin under the header");
+        assert_eq!(app.table_hit(5, 6), None, "below the last row");
+    }
+
+    #[test]
+    fn popup_parts_are_told_apart() {
+        let mut app = make_app();
+        app.unique_values.filtered = vec![("x".into(), 1), ("y".into(), 1), ("z".into(), 1)];
+        app.unique_values.layout = UniqueValuesLayout {
+            popup: Rect::new(10, 2, 30, 12),
+            header: Rect::new(11, 5, 28, 1),
+            list: Rect::new(11, 7, 28, 5),
+            ok: Rect::new(12, 12, 6, 1),
+            cancel: Rect::new(19, 12, 8, 1),
+        };
+        assert_eq!(app.unique_values_hit(0, 0), UniqueValuesHit::Outside);
+        assert_eq!(app.unique_values_hit(11, 5), UniqueValuesHit::All);
+        assert_eq!(app.unique_values_hit(20, 7), UniqueValuesHit::Value(0));
+        assert_eq!(app.unique_values_hit(20, 9), UniqueValuesHit::Value(2));
+        assert_eq!(
+            app.unique_values_hit(20, 10),
+            UniqueValuesHit::Popup,
+            "below the last value"
+        );
+        assert_eq!(app.unique_values_hit(12, 12), UniqueValuesHit::Ok);
+        assert_eq!(app.unique_values_hit(26, 12), UniqueValuesHit::Cancel);
+        assert_eq!(
+            app.unique_values_hit(18, 12),
+            UniqueValuesHit::Popup,
+            "between the buttons"
+        );
+        assert_eq!(
+            app.unique_values_hit(11, 3),
+            UniqueValuesHit::Popup,
+            "search line"
+        );
+    }
+
+    #[test]
+    fn popup_rows_count_from_the_list_scroll_offset() {
+        let mut app = make_app();
+        app.unique_values.filtered = (0..20).map(|i| (i.to_string(), 1)).collect();
+        app.unique_values.layout.popup = Rect::new(0, 0, 30, 10);
+        app.unique_values.layout.list = Rect::new(1, 4, 28, 5);
+        *app.unique_values.state.offset_mut() = 10;
+        assert_eq!(app.unique_values_hit(5, 4), UniqueValuesHit::Value(10));
+        assert_eq!(app.unique_values_hit(5, 8), UniqueValuesHit::Value(14));
+    }
+}

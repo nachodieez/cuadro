@@ -33,6 +33,9 @@ struct Cli {
     /// one of your own from the themes directory, or the path of a theme file (.toml)
     #[arg(long, global = true)]
     theme: Option<String>,
+    /// Leave the mouse to the terminal (text selection) instead of scrolling and clicking in the table
+    #[arg(long, global = true)]
+    no_mouse: bool,
     /// Print a Claude Code skill that teaches an agent `datasight ctl`, then exit.
     /// Install: datasight --skill > ~/.claude/skills/datasight/SKILL.md
     #[arg(long)]
@@ -341,8 +344,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut browser_app = browser::app::BrowserApp::new(backend, resolved, theme);
         let (_socket, rx, warning) = open_socket();
         browser_app.status = warning;
-        return ratatui::run(|terminal| {
-            browser::events::run_browser_app(terminal, browser_app, rx)
+        return with_mouse(!cli.no_mouse, || {
+            ratatui::run(|terminal| browser::events::run_browser_app(terminal, browser_app, rx))
         });
     }
 
@@ -384,7 +387,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(df, title, theme);
     let (_socket, rx, warning) = open_socket();
     app.status = warning;
-    ratatui::run(|terminal| run_app(terminal, app, rx))
+    with_mouse(!cli.no_mouse, || {
+        ratatui::run(|terminal| run_app(terminal, app, rx))
+    })
+}
+
+/// Run the TUI with the terminal reporting mouse events, and stop the reporting
+/// afterwards however the TUI ends. A terminal left in that state prints escape
+/// codes into the shell on every click, so a panic has to undo it too:
+/// `ratatui::run` installs its own hook in front of this one, which restores the
+/// screen and then calls it.
+fn with_mouse<T>(enabled: bool, tui: impl FnOnce() -> T) -> T {
+    use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+    if !enabled {
+        return tui();
+    }
+    let stop = || drop(crossterm::execute!(std::io::stdout(), DisableMouseCapture));
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        stop();
+        previous(info);
+    }));
+    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    let result = tui();
+    stop();
+    result
 }
 
 /// The ctl socket for a TUI that is about to start: the guard to keep alive, the

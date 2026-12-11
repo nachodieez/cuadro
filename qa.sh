@@ -297,6 +297,78 @@ send "="  0.2
 assert_contains "B/autofit" "order_id"
 quit
 
+# ── Suite B2: Mouse ───────────────────────────────────────────────────────────
+echo ""
+echo "=== Suite B2: Mouse ==="
+
+# mouse BUTTON X Y: a press and release at 1-based cell X,Y, in the SGR encoding
+# the app asks the terminal for. Sent as input, exactly what a terminal would send.
+# Buttons: 0 left, 2 right, 64 wheel up, 65 wheel down.
+mouse() {
+  tmux send-keys -t "$APP_PANE" -l -- "$(printf '\033[<%s;%s;%sM\033[<%s;%s;%sm' "$1" "$2" "$3" "$1" "$2" "$3")"
+  sleep "${4:-0.20}"
+}
+
+start_app "tests/fixtures/orders.csv"
+assert_contains "B2/start" "Row 1/100 | Col 1/12"
+
+# Wheel: three rows a notch.
+mouse 65 10 10
+mouse 65 10 10
+assert_contains "B2/wheel-down" "Row 7/100"
+mouse 64 10 10
+assert_contains "B2/wheel-up" "Row 4/100"
+
+# Click a cell: columns are 15 wide and one apart, rows start on screen line 4.
+mouse 0 36 6
+assert_contains "B2/click-cell" "Row 3/100 | Col 3/12"
+
+# Right-click a header sorts by that column.
+mouse 2 36 2
+assert_contains "B2/right-click-sort" "Sort: customer_id"
+send "S" 0.20
+
+# Click a header: the unique values of that column, ready to tick.
+mouse 0 70 2
+assert_contains "B2/header-opens-values" "Unique: region"
+# click_row LABEL TEXT: click the popup row showing TEXT. The row is found on
+# screen; the column is the middle of the pane, which the centred popup covers.
+click_row() {
+  local label="$1" text="$2" line
+  line="$(cap | grep -n -F -- "$text" | head -1)"
+  if [ -z "$line" ]; then
+    echo "  FAIL [$label] — '$text' not on screen"
+    FAIL=$((FAIL + 1))
+    FAILURES+=("[$label] '$text' not on screen")
+    return
+  fi
+  mouse 0 110 "${line%%:*}"
+}
+click_row "B2/click-east" "[ ] East"
+click_row "B2/click-west" "[ ] West"
+assert_contains "B2/values-ticked" "2 ticked"
+click_row "B2/click-west-again" "[x] West"
+assert_contains "B2/value-unticked" "1 ticked"
+click_row "B2/click-west-back" "[ ] West"
+# The OK button is covered by unit tests against the real layout; Enter is the same action.
+enter 0.30
+assert_contains "B2/ticks-filter" 'region: in \["East","West"\]'
+assert_contains "B2/ticks-rows"   "/48 |"
+send "F" 0.25
+
+# A click outside the list closes it without filtering.
+mouse 0 70 2
+assert_contains "B2/values-open-again" "Unique: region"
+mouse 0 3 20
+assert_not_contains "B2/outside-closes" "Unique: region"
+assert_contains     "B2/outside-no-filter" "/100 |"
+quit
+
+# --no-mouse starts the same viewer without mouse reporting.
+start_app "--no-mouse tests/fixtures/orders.csv"
+assert_contains "B2/no-mouse-starts" "Row 1/100"
+quit
+
 # ── Suite C: Search mode ───────────────────────────────────────────────────────
 echo ""
 echo "=== Suite C: Search mode ==="
@@ -401,6 +473,37 @@ send "F" 0.25
 send "u" 0.3
 esc
 assert_contains "E/esc-no-filter" "South"
+
+# Checklist: Space ticks a value and steps down; Enter keeps every ticked value.
+# The list is South 27, East 25, North 25, West 23.
+send "u" 0.3
+assert_contains "E/checklist-boxes" "\[ \] South"
+send " " 0.15          # tick South
+send "j" 0.10          # skip East
+send " " 0.15          # tick North
+assert_contains "E/checklist-ticked" "\[x\] North"
+assert_contains "E/checklist-count"  "2 ticked"
+enter 0.30
+assert_contains     "E/checklist-filter" 'region: in \["South","North"\]'
+assert_contains     "E/checklist-rows"   "Row 1/52"
+send "F" 0.25
+
+# a ticks the whole list; unticking one then drops just that value.
+send "u" 0.3
+send "a" 0.15
+assert_contains "E/checklist-all" "4 ticked"
+send " " 0.15          # untick South
+enter 0.30
+assert_contains "E/checklist-all-but" "region: != South"
+assert_contains "E/checklist-all-but-rows" "Row 1/73"
+send "F" 0.25
+
+# Everything ticked is not a filter.
+send "u" 0.3
+send "a" 0.15
+enter 0.30
+assert_contains "E/checklist-all-noop" "nothing to filter"
+assert_contains "E/checklist-all-noop-rows" "Row 1/100"
 quit
 
 # E6-E7: null fixture

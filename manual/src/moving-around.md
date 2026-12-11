@@ -19,6 +19,29 @@ the table instead.
 Most keys act on the **current column**, the one under the cursor. Searching,
 filtering, sorting and the popups below all use it.
 
+## Mouse
+
+| Mouse | Does |
+|---|---|
+| Wheel | Scroll three rows at a time. With <kbd>Shift</kbd>, or a sideways wheel: move a column |
+| Click a cell | Go to it |
+| Click a column's name | Open its [unique values](finding-rows.md#unique-values-pick-from-a-list) to tick and filter |
+| Right-click a column's name | Sort by it, like <kbd>s</kbd> |
+
+The wheel also scrolls the help, the unique values list and the column inspector.
+
+While datasight uses the mouse, dragging no longer selects text the way it does in a
+shell. Most terminals still select when you hold <kbd>Shift</kbd> (<kbd>Option</kbd>
+in some macOS terminals) while dragging. To give the mouse back to the terminal
+altogether, start with `--no-mouse`:
+
+```bash
+datasight --no-mouse sales.csv
+```
+
+In the [file browser](browse.md) the mouse works in an open table once it has the
+focus; the file list is keyboard-only.
+
 ## Column widths
 
 | Key | Does |

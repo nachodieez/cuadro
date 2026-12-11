@@ -8,6 +8,8 @@ pub const MIN_COLUMN_WIDTH: u16 = 6;
 /// How much `-` / `+` change the selected column's width per press.
 pub const COLUMN_WIDTH_STEP: u16 = 4;
 pub const PAGE_SCROLL_AMOUNT: u16 = 20;
+/// Rows one notch of the mouse wheel moves.
+pub const MOUSE_SCROLL_ROWS: u16 = 3;
 pub const Y_AXIS_PADDING: f64 = 0.05;
 pub const Y_AXIS_TICKS: usize = 5;
 pub const CHART_BORDER_WIDTH: u16 = 1;

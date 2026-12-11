@@ -3,7 +3,7 @@ use crate::browser::loading::Done;
 use crate::browser::ui::browser_ui;
 use crate::browser::{load_file_for_browser, EntryKind, FileBrowser, Progress};
 use crate::config::MAX_TEXT_BYTES;
-use crate::events::dispatch_viewer_key;
+use crate::events::{dispatch_viewer_key, dispatch_viewer_mouse};
 use crate::text_viewer::{
     dispatch_text_viewer_key, load_text, parse_text, read_bytes, TextLoad, TextLoadError,
 };
@@ -16,10 +16,15 @@ pub fn run_browser_app(
     mut app: BrowserApp,
     rx: std::sync::mpsc::Receiver<crate::ctl::Request>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // See `run_app`: a mouse event that did nothing must not cost a frame.
+    let mut redraw = true;
     while !app.should_quit {
         // Also here, not just on an idle tick: a held key never lets `poll` time out.
         app.finish_loading()?;
-        terminal.draw(|frame| browser_ui(frame, &mut app))?;
+        if redraw {
+            terminal.draw(|frame| browser_ui(frame, &mut app))?;
+        }
+        redraw = true;
         // Answer `datasight ctl` while waiting for a key. Every `continue` below comes
         // back through here, so an open prompt cannot starve a request.
         while !event::poll(crate::config::CTL_POLL)? {
@@ -39,7 +44,22 @@ pub fn run_browser_app(
             }
         }
 
-        if let event::Event::Key(key) = event::read()? {
+        let read = event::read()?;
+        if let event::Event::Mouse(mouse) = read {
+            // The mouse works in an open table that has the focus and nothing in
+            // front of it; everywhere else browse mode is keyboard-only.
+            let free = app.loading.is_none()
+                && app.download.is_none()
+                && app.find.is_none()
+                && app.picker.is_none()
+                && app.focus == Focus::Viewer;
+            redraw = match app.viewer.as_mut() {
+                Some(Viewer::DataFrame(a)) if free => dispatch_viewer_mouse(a, &mouse),
+                _ => false,
+            };
+            continue;
+        }
+        if let event::Event::Key(key) = read {
             // Windows terminals report both Press and Release for every key;
             // Unix reports only Press. Without this guard each keystroke would
             // be handled twice on Windows, so toggles cancel themselves out.
