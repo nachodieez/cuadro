@@ -1507,6 +1507,100 @@ enter 0.45   # opens orders.csv
 assert_ctl "CTL14/table"       '"total_rows":100' state
 send "q" 0.20
 
+# ── Suite TAB: tabs ───────────────────────────────────────────────────────────
+echo ""
+echo "=== Suite TAB: tabs ==="
+
+# The viewer is started under a name, and every call below uses that name.
+TAB_NAME="qa-tabs-$$"
+ORDERS="$PWD/tests/fixtures/orders.csv"
+SMALL="$QA_TMP/long_values.csv"   # 3 rows, so the two tables are easy to tell apart
+assert_tab() {
+  local label="$1" want="$2" out rc; shift 2
+  out="$("$BINARY" ctl --socket-name "$TAB_NAME" "$@" 2>&1)"; rc=$?
+  case "$want" in
+    !*) [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF -- "\"code\":\"${want#!}\"" ;;
+    *)  [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF -- "$want" ;;
+  esac && ok "$label" || bad "$label" "expected '$want', got (exit $rc): $out"
+}
+
+start_app "--socket-name $TAB_NAME --title first --at 10:00:05 tests/fixtures/orders.csv"
+# TAB1: one tab that is not pinned shows no strip: the table title is the top line.
+assert_tab "TAB1/one-tab" '"active":0,"tabs":[{"at":"10:00:05"' tabs
+cap | head -1 | grep -q "orders.csv" && ok "TAB1/no-strip" || bad "TAB1/no-strip" "the first line is not the table title"
+
+# TAB2: a new table replaces the tab that is not pinned.
+assert_tab "TAB2/open-replaces" '"title":"second"' open "{\"path\":\"$SMALL\",\"title\":\"second\"}"
+assert_tab "TAB2/still-one" '"index":0,"pinned":false' tabs
+assert_not_contains "TAB2/no-strip-yet" "● "
+
+# TAB3: P pins, the strip appears, and the next table opens beside the pinned one.
+send "P" 0.20
+assert_contains "TAB3/pin-strip" "● second"
+assert_tab "TAB3/open-beside" '"active":1' open "{\"path\":\"$ORDERS\",\"title\":\"third\",\"at\":\"10:02:00\",\"fit\":true}"
+assert_contains "TAB3/both-labels" "● second   third"
+assert_contains "TAB3/shows-new" "Row 1/100"
+
+# TAB4: [ and ] walk the tabs, each with its own cursor.
+send "j" 0.15
+send "[" 0.20
+assert_contains "TAB4/prev" "Row 1/3"
+send "]" 0.20
+assert_contains "TAB4/next-keeps-cursor" "Row 2/100"
+
+# TAB5: q closes a tab that is not pinned, and refuses a pinned one.
+send "q" 0.20
+assert_tab "TAB5/q-closed-live" '"active":0,"tabs":[{"at":null,"file"' tabs
+send "q" 0.20
+assert_contains "TAB5/q-refused" "This tab is pinned"
+assert_tab "TAB5/still-there" '"pinned":true' tabs
+
+# TAB6: typing a filter in the live tab sends a new table to a new tab, without focus.
+assert_tab "TAB6/setup" '"active":1' open "{\"path\":\"$ORDERS\",\"title\":\"live\"}"
+send "f"
+send "Nor"
+assert_tab "TAB6/open-while-typing" '"active":1' open "{\"path\":\"$SMALL\",\"title\":\"late\"}"
+assert_contains "TAB6/prompt-kept" "f Nor"
+assert_contains "TAB6/third-label" "live   late"
+esc
+
+# TAB7: a click on a label shows that tab (the strip is screen line 1).
+mouse 0 3 1
+assert_tab "TAB7/click" '"active":0' tabs
+
+# TAB8: ctl selects, pins and closes by index; errors name the problem.
+assert_tab "TAB8/tab-index"  '"active":2'      tab '{"index":2}'
+assert_tab "TAB8/tab-step"   '"active":0'      tab '{"step":1}'
+assert_tab "TAB8/no-such"    '!out_of_range'   tab '{"index":7}'
+assert_tab "TAB8/relative"   '!invalid_params' open '{"path":"orders.csv"}'
+assert_tab "TAB8/missing"    '!failed'         open '{"path":"/nonexistent/x.csv"}'
+assert_tab "TAB8/close"      '"title":"live"'  close_tab '{"index":2}'
+
+# TAB8b: R renames the tab from a prompt that holds the old name; Esc keeps it.
+assert_tab "TAB8b/first-tab"  '"active":0'  tab '{"index":0}'
+send "R" 0.20
+assert_contains "TAB8b/prompt" "Tab name: second_"
+send " run"
+enter
+assert_contains "TAB8b/renamed" "● second run"
+send "R" 0.20
+send "zzz"
+esc
+assert_not_contains "TAB8b/esc-keeps" "zzz"
+assert_tab "TAB8b/ctl-rename" '"title":"late run"' rename '{"index":1,"title":"late run"}'
+assert_tab "TAB8b/empty"      '!invalid_params'    rename '{"title":" "}'
+
+# TAB9: Q quits with every tab, and the named socket goes with it.
+send "Q" 0.20
+assert_exited "TAB9/Q-quits"
+ls "${XDG_RUNTIME_DIR:-/nonexistent}/datasight/$TAB_NAME.sock" "${XDG_CACHE_HOME:-$HOME/.cache}/datasight/$TAB_NAME.sock" "$HOME/Library/Caches/datasight/$TAB_NAME.sock" >/dev/null 2>&1 \
+  && bad "TAB9/socket-removed" "$TAB_NAME.sock left behind" || ok "TAB9/socket-removed"
+
+# TAB10: browse mode has no tabs and says so.
+start_app "--socket-name $TAB_NAME browse tests/fixtures/"
+assert_tab "TAB10/browse-no-tabs" '!no_tabs' tabs
+send "q" 0.20
+
 "$BINARY" --skill | grep -qx "name: datasight" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: datasight' frontmatter"
 
 # ── Summary ────────────────────────────────────────────────────────────────────

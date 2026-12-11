@@ -61,6 +61,21 @@ Re-run the `--skill` command after upgrading datasight to pick up any changes.
 | `goto '{"row":0,"column":"region"}'` | Move the cursor. Either part can be left out |
 | `export '{"path":"/tmp/view.csv"}'` | Save the current view as CSV (needs a full path) |
 
+### Tabs
+
+The plain viewer can hold several tables as [tabs](tabs.md). These commands print
+the list of tabs; the commands above act on the tab that is showing.
+
+| Command | Does |
+|---|---|
+| `tabs` | List the tabs: index (from 0), title, file, pinned, rows, and which one is showing |
+| `open '{"path":"/tmp/r.csv","title":"orders"}'` | Show a file. It replaces the newest tab that is not pinned, or opens a new one |
+| `tab '{"index":1}'` or `tab '{"step":-1}'` | Show that tab, or the one a step to the left |
+| `pin '{"index":1,"pinned":true}'` | Pin or unpin a tab. Without arguments: flip the tab that is showing |
+| `rename '{"index":1,"title":"large orders"}'` | Name a tab. Without `index`: the tab that is showing |
+| `close_tab '{"index":1}'` | Close a tab, pinned or not. Closing the last one quits |
+| `quit` | Close the viewer |
+
 Filters use the same conditions as the <kbd>f</kbd> key: see
 [Finding rows](finding-rows.md#filter-keep-only-matching-rows). For the full
 reference, run `datasight ctl --help`.
@@ -85,7 +100,16 @@ datasight ctl --socket /run/user/1000/datasight/48213.sock state
 export DATASIGHT_SOCKET=/run/user/1000/datasight/48213.sock
 ```
 
-Each running datasight has a socket named after its process ID, `<pid>.sock`. It
+Or start the viewer with a name and use the name, which is what a program that
+starts datasight itself does:
+
+```bash
+datasight --socket-name work orders.csv
+datasight ctl --socket-name work state
+```
+
+Each running datasight has a socket named after its process ID, `<pid>.sock`, or
+`<name>.sock` when it was started with `--socket-name`. It
 lives in `$XDG_RUNTIME_DIR/datasight/` on Linux and `~/Library/Caches/datasight/` on
 macOS. Only your user can open it.
 

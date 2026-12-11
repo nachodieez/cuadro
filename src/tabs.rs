@@ -1,0 +1,808 @@
+//! Tabs: several tables in one viewer, each with its own filters, sorts and cursor.
+//!
+//! A viewer starts with one tab and looks exactly as it did without tabs. More arrive
+//! through `datasight ctl open`, which an editor uses to send each new query result to
+//! the viewer it already has. The rule for where a new table goes:
+//!
+//! - A tab is either pinned or not. The newest tab that is not pinned is the *live* one,
+//!   and a new table replaces it. A pinned tab is never replaced and never closed by `q`.
+//! - When every tab is pinned, or the user is typing in the live tab, the new table
+//!   opens as a new tab on the right.
+//!
+//! Each [`Tab`] owns a whole [`App`], so nothing in `app.rs` knows about tabs. The strip
+//! is one row above the table, drawn only when there is something to tell apart: two or
+//! more tabs, or a pin.
+
+use crate::app::{App, Mode};
+use crate::theme::Theme;
+use crossterm::event;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+
+/// More than this and the labels in the strip are too short to read.
+pub const MAX_TABS: usize = 9;
+
+/// The shortest a label is cut to when the strip does not fit.
+const MIN_LABEL: usize = 6;
+
+/// The longest name a tab can be given.
+pub const MAX_TITLE: usize = 40;
+
+pub struct Tab {
+    pub app: App,
+    /// The label in the strip: what the opener called it, else the file's name.
+    pub title: String,
+    /// When the table was made, as the opener said it ("14:55:02"). Shown once the tab
+    /// is pinned, to tell two runs of the same query apart.
+    pub at: Option<String>,
+    pub pinned: bool,
+}
+
+impl Tab {
+    fn label(&self) -> String {
+        match (&self.at, self.pinned) {
+            (Some(at), true) => format!("● {} · {}", self.title, at),
+            (None, true) => format!("● {}", self.title),
+            _ => self.title.clone(),
+        }
+    }
+}
+
+pub struct Tabs {
+    /// Never empty: closing the last tab quits.
+    tabs: Vec<Tab>,
+    active: usize,
+    /// Where the last frame drew each label: first column, one past the last, tab index.
+    strip: Vec<(u16, u16, usize)>,
+    strip_row: Option<u16>,
+    /// The name being typed for the active tab, while `R` has its prompt open.
+    rename: Option<String>,
+    pub should_quit: bool,
+}
+
+/// The name of a file without its folders, for a tab that was given no title.
+pub fn title_of(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+        .to_string()
+}
+
+impl Tabs {
+    pub fn new(app: App, title: String, at: Option<String>) -> Self {
+        Tabs {
+            tabs: vec![Tab {
+                app,
+                title,
+                at,
+                pinned: false,
+            }],
+            active: 0,
+            strip: Vec::new(),
+            strip_row: None,
+            rename: None,
+            should_quit: false,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn active(&self) -> usize {
+        self.active
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    /// The table that has the screen.
+    pub fn app(&mut self) -> &mut App {
+        &mut self.tabs[self.active].app
+    }
+
+    pub fn theme(&self) -> &'static Theme {
+        self.tabs[self.active].app.theme
+    }
+
+    /// One tab that is not pinned shows nothing new, so the strip stays away and the
+    /// viewer looks as it does without tabs.
+    pub fn strip_visible(&self) -> bool {
+        self.tabs.len() > 1 || self.tabs.iter().any(|t| t.pinned) || self.rename.is_some()
+    }
+
+    /// The user is typing: in a prompt of the active table, or a new name for its tab.
+    pub fn is_typing(&self) -> bool {
+        self.rename.is_some() || self.tabs[self.active].app.is_typing()
+    }
+
+    /// Give a tab another name. An empty name, or a tab that is not there, changes nothing.
+    pub fn rename(&mut self, index: usize, title: &str) -> bool {
+        let title: String = title.trim().chars().take(MAX_TITLE).collect();
+        match self.tabs.get_mut(index) {
+            Some(tab) if !title.is_empty() => {
+                tab.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Put a new table in the viewer and return the index of its tab. It replaces the
+    /// live tab, or becomes a new tab when there is none or the user is typing in it.
+    /// It takes the screen unless the user is typing somewhere.
+    pub fn open(
+        &mut self,
+        mut app: App,
+        title: String,
+        at: Option<String>,
+    ) -> Result<usize, String> {
+        app.theme = self.theme();
+        let typing = self.is_typing();
+        let live = self.tabs.iter().rposition(|t| !t.pinned);
+        let tab = Tab {
+            app,
+            title,
+            at,
+            pinned: false,
+        };
+        let index = match live {
+            Some(i) if !(typing && i == self.active) => {
+                self.tabs[i] = tab;
+                i
+            }
+            _ => {
+                if self.tabs.len() >= MAX_TABS {
+                    return Err(format!(
+                        "{MAX_TABS} tabs are open: close one first (q closes a tab, P unpins it)"
+                    ));
+                }
+                self.tabs.push(tab);
+                self.tabs.len() - 1
+            }
+        };
+        if typing {
+            self.tabs[self.active].app.status =
+                Some(format!(" ✓ a new table opened in tab {} ", index + 1));
+        } else {
+            self.active = index;
+        }
+        Ok(index)
+    }
+
+    pub fn select(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() {
+            return false;
+        }
+        self.active = index;
+        true
+    }
+
+    /// Go `by` tabs to the right (negative: left), around the ends.
+    pub fn step(&mut self, by: isize) {
+        let n = self.tabs.len() as isize;
+        self.active = (self.active as isize + by).rem_euclid(n) as usize;
+    }
+
+    /// Pin or unpin a tab; `None` flips it. Returns the new state.
+    pub fn set_pinned(&mut self, index: usize, pinned: Option<bool>) -> Option<bool> {
+        let tab = self.tabs.get_mut(index)?;
+        tab.pinned = pinned.unwrap_or(!tab.pinned);
+        Some(tab.pinned)
+    }
+
+    /// Close a tab, pinned or not, and show its left neighbour. The last one quits.
+    pub fn close(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() {
+            return false;
+        }
+        if self.tabs.len() == 1 {
+            self.should_quit = true;
+            return true;
+        }
+        self.tabs.remove(index);
+        if index < self.active || (index == self.active && index > 0) {
+            self.active -= 1;
+        }
+        true
+    }
+
+    /// The keys that belong to the tabs. They act only over the plain table, so every
+    /// prompt, popup and picker keeps its own keys. Returns whether the key was one.
+    pub fn handle_key(&mut self, key: &event::KeyEvent) -> bool {
+        if self.rename.is_some() {
+            self.rename_key(key);
+            return true;
+        }
+        let app = &self.tabs[self.active].app;
+        if app.mode != Mode::Normal || app.show_help {
+            return false;
+        }
+        match key.code {
+            event::KeyCode::Char('R') => {
+                self.app().status = None;
+                self.rename = Some(self.tabs[self.active].title.clone());
+            }
+            event::KeyCode::Char(']') => self.step(1),
+            event::KeyCode::Char('[') => self.step(-1),
+            event::KeyCode::Char('P') => {
+                let pinned = self.set_pinned(self.active, None).unwrap_or(false);
+                self.app().status = Some(if pinned {
+                    " ✓ pinned: new tables leave this tab alone ".to_string()
+                } else {
+                    " ✓ unpinned ".to_string()
+                });
+            }
+            event::KeyCode::Char('Q') => self.should_quit = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// A key while the rename prompt is open: the prompt takes every key, as the
+    /// table's own prompts do. It opens holding the present name, ready to be edited.
+    fn rename_key(&mut self, key: &event::KeyEvent) {
+        let Some(name) = self.rename.as_mut() else {
+            return;
+        };
+        let control = key.modifiers.contains(event::KeyModifiers::CONTROL);
+        match key.code {
+            event::KeyCode::Esc => self.rename = None,
+            event::KeyCode::Enter => {
+                let name = self.rename.take().unwrap_or_default();
+                if self.rename(self.active, &name) {
+                    self.app().status = Some(" ✓ tab renamed ".to_string());
+                }
+            }
+            event::KeyCode::Backspace => {
+                name.pop();
+            }
+            event::KeyCode::Char('u') if control => name.clear(),
+            event::KeyCode::Char(c) if !control && name.chars().count() < MAX_TITLE => name.push(c),
+            _ => {}
+        }
+    }
+
+    /// Run after every key the table itself handled: `q` there asks to quit, which with
+    /// tabs means closing this one, and a theme picked in one tab is the theme of all.
+    pub fn after_key(&mut self) {
+        let theme = self.theme();
+        for tab in &mut self.tabs {
+            tab.app.theme = theme;
+        }
+        if !self.tabs[self.active].app.should_quit {
+            return;
+        }
+        self.tabs[self.active].app.should_quit = false;
+        if self.tabs[self.active].pinned {
+            self.tabs[self.active].app.status =
+                Some(" This tab is pinned: P unpins it, Q closes every tab ".to_string());
+        } else {
+            self.close(self.active);
+        }
+    }
+
+    /// A left click on a label in the strip shows that tab. Returns whether the event
+    /// was on the strip, so the table below does not also get it.
+    pub fn handle_mouse(&mut self, mouse: &event::MouseEvent) -> bool {
+        if self.strip_row != Some(mouse.row) {
+            return false;
+        }
+        if self.rename.is_some() {
+            return true; // the row is a prompt now, not a row of tabs
+        }
+        if mouse.kind == event::MouseEventKind::Down(event::MouseButton::Left) {
+            if let Some(index) = self.hit(mouse.column, mouse.row) {
+                self.active = index;
+            }
+        }
+        true
+    }
+
+    /// The tab whose label is at this position on the last frame.
+    pub fn hit(&self, x: u16, y: u16) -> Option<usize> {
+        if self.strip_row != Some(y) {
+            return None;
+        }
+        self.strip
+            .iter()
+            .find(|(from, to, _)| (*from..*to).contains(&x))
+            .map(|(_, _, index)| *index)
+    }
+
+    /// Draw the strip, when there is one, and the active table in the rest of `area`.
+    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+        let table_area = if self.strip_visible() && area.height > 1 {
+            let [strip, rest] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            self.render_strip(frame, strip);
+            rest
+        } else {
+            self.strip.clear();
+            self.strip_row = None;
+            area
+        };
+        crate::ui::ui(frame, &mut self.tabs[self.active].app, table_area);
+    }
+
+    fn render_strip(&mut self, frame: &mut Frame, area: Rect) {
+        let theme = self.theme();
+        if let Some(name) = &self.rename {
+            self.strip.clear();
+            self.strip_row = Some(area.y);
+            let prompt = Line::from(vec![
+                Span::styled(
+                    " Tab name: ",
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("{name}_"), Style::default().fg(theme.fg)),
+                Span::styled(
+                    "   Enter keeps it, Esc cancels",
+                    Style::default().fg(theme.fg_dim),
+                ),
+            ]);
+            frame.render_widget(
+                Paragraph::new(prompt).style(Style::default().bg(theme.bg_alt)),
+                area,
+            );
+            return;
+        }
+        let labels = fit_labels(
+            self.tabs.iter().map(Tab::label).collect(),
+            area.width as usize,
+        );
+        let mut spans = Vec::new();
+        let mut x = area.x;
+        self.strip.clear();
+        self.strip_row = Some(area.y);
+        for (index, label) in labels.into_iter().enumerate() {
+            let text = format!(" {label} ");
+            let width = text.chars().count() as u16;
+            let style = if index == self.active {
+                Style::default()
+                    .fg(theme.bg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.fg_dim).bg(theme.bg_sel)
+            };
+            self.strip.push((x, x.saturating_add(width), index));
+            spans.push(Span::styled(text, style));
+            spans.push(Span::raw(" "));
+            x = x.saturating_add(width + 1);
+        }
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.bg_alt)),
+            area,
+        );
+    }
+}
+
+/// Cut labels so that all of them fit in `width` columns (each takes two spaces of
+/// padding and one of gap). The longest ones give way first, and a cut label ends in `…`.
+fn fit_labels(mut labels: Vec<String>, width: usize) -> Vec<String> {
+    let room = width.saturating_sub(labels.len() * 3);
+    let mut limit = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let total = |limit: usize, labels: &[String]| -> usize {
+        labels.iter().map(|l| l.chars().count().min(limit)).sum()
+    };
+    while limit > MIN_LABEL && total(limit, &labels) > room {
+        limit -= 1;
+    }
+    for label in &mut labels {
+        if label.chars().count() > limit {
+            *label = label
+                .chars()
+                .take(limit.saturating_sub(1))
+                .collect::<String>()
+                + "…";
+        }
+    }
+    labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars::prelude::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn app(name: &str) -> App {
+        let df = df! { "dept" => ["eng", "eng", "hr"], "sal" => [100i64, 120, 150] }.unwrap();
+        App::new(df, name.to_string(), crate::theme::default_theme())
+    }
+
+    fn tabs() -> Tabs {
+        Tabs::new(app("/tmp/first.csv"), "first".to_string(), None)
+    }
+
+    fn key(c: char) -> event::KeyEvent {
+        event::KeyEvent::new(event::KeyCode::Char(c), event::KeyModifiers::NONE)
+    }
+
+    fn titles(tabs: &Tabs) -> Vec<&str> {
+        tabs.tabs().iter().map(|t| t.title.as_str()).collect()
+    }
+
+    fn draw(tabs: &mut Tabs, width: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        terminal
+            .draw(|frame| tabs.render(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..width)
+            .map(|x| buffer[(x, 0)].symbol().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_new_table_replaces_the_live_tab() {
+        let mut tabs = tabs();
+        assert_eq!(
+            tabs.open(app("/tmp/second.csv"), "second".into(), None),
+            Ok(0)
+        );
+        assert_eq!(titles(&tabs), ["second"]);
+        assert!(!tabs.strip_visible());
+    }
+
+    #[test]
+    fn a_pinned_tab_is_not_replaced() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        assert_eq!(
+            tabs.open(app("/tmp/second.csv"), "second".into(), None),
+            Ok(1)
+        );
+        assert_eq!(
+            tabs.open(app("/tmp/third.csv"), "third".into(), None),
+            Ok(1)
+        );
+        assert_eq!(titles(&tabs), ["first", "third"]);
+        assert_eq!(tabs.active(), 1);
+    }
+
+    #[test]
+    fn a_rerun_of_a_pinned_table_sits_beside_it() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(
+            app("/tmp/first.csv"),
+            "first".into(),
+            Some("10:00:05".into()),
+        )
+        .unwrap();
+        assert_eq!(titles(&tabs), ["first", "first"]);
+        assert!(tabs.tabs()[0].pinned && !tabs.tabs()[1].pinned);
+    }
+
+    #[test]
+    fn the_newest_unpinned_tab_is_the_live_one() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        tabs.set_pinned(1, Some(true));
+        tabs.open(app("/tmp/c.csv"), "c".into(), None).unwrap();
+        tabs.set_pinned(0, Some(false)); // two unpinned now: first and c
+        assert_eq!(tabs.open(app("/tmp/d.csv"), "d".into(), None), Ok(2));
+        assert_eq!(titles(&tabs), ["first", "b", "d"]);
+    }
+
+    #[test]
+    fn typing_in_the_live_tab_sends_the_table_to_a_new_tab_without_focus() {
+        let mut tabs = tabs();
+        tabs.app().mode = Mode::Filter;
+        assert_eq!(
+            tabs.open(app("/tmp/second.csv"), "second".into(), None),
+            Ok(1)
+        );
+        assert_eq!(tabs.active(), 0);
+        assert_eq!(tabs.app().mode, Mode::Filter);
+        assert!(tabs.app().status.as_deref().unwrap().contains("tab 2"));
+    }
+
+    #[test]
+    fn typing_in_a_pinned_tab_keeps_the_focus_and_still_replaces_the_live_tab() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        tabs.select(0);
+        tabs.app().mode = Mode::Search;
+        assert_eq!(tabs.open(app("/tmp/c.csv"), "c".into(), None), Ok(1));
+        assert_eq!(titles(&tabs), ["first", "c"]);
+        assert_eq!(tabs.active(), 0);
+    }
+
+    #[test]
+    fn open_is_refused_when_every_tab_is_pinned_and_the_strip_is_full() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        for i in 1..MAX_TABS {
+            tabs.open(app("/tmp/x.csv"), format!("t{i}"), None).unwrap();
+            tabs.set_pinned(i, Some(true));
+        }
+        assert_eq!(tabs.len(), MAX_TABS);
+        let refused = tabs.open(app("/tmp/y.csv"), "y".into(), None);
+        assert!(refused.unwrap_err().contains("close one first"));
+        assert_eq!(tabs.len(), MAX_TABS);
+    }
+
+    #[test]
+    fn a_new_table_takes_the_theme_of_the_viewer() {
+        let mut tabs = tabs();
+        let latte = crate::theme::list_themes()
+            .iter()
+            .find(|t| t.name == "latte")
+            .unwrap();
+        tabs.app().theme = latte;
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        assert_eq!(tabs.app().theme.name, "latte");
+    }
+
+    #[test]
+    fn brackets_walk_the_tabs_and_wrap() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        assert_eq!(tabs.active(), 1);
+        assert!(tabs.handle_key(&key(']')));
+        assert_eq!(tabs.active(), 0);
+        assert!(tabs.handle_key(&key('[')));
+        assert_eq!(tabs.active(), 1);
+    }
+
+    #[test]
+    fn tab_keys_are_left_to_prompts_popups_and_help() {
+        let mut tabs = tabs();
+        tabs.app().mode = Mode::Filter;
+        assert!(!tabs.handle_key(&key(']')));
+        assert!(!tabs.handle_key(&key('P')));
+        assert!(!tabs.handle_key(&key('Q')));
+        tabs.app().mode = Mode::UniqueValues;
+        assert!(!tabs.handle_key(&key('[')));
+        tabs.app().mode = Mode::Normal;
+        tabs.app().show_help = true;
+        assert!(!tabs.handle_key(&key('P')));
+        assert!(!tabs.tabs()[0].pinned && !tabs.should_quit);
+    }
+
+    #[test]
+    fn capital_p_pins_and_unpins_and_shows_the_strip() {
+        let mut tabs = tabs();
+        assert!(!tabs.strip_visible());
+        assert!(tabs.handle_key(&key('P')));
+        assert!(tabs.tabs()[0].pinned && tabs.strip_visible());
+        assert!(tabs.handle_key(&key('P')));
+        assert!(!tabs.tabs()[0].pinned && !tabs.strip_visible());
+    }
+
+    #[test]
+    fn q_closes_an_unpinned_tab_and_quits_on_the_last() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        tabs.set_pinned(0, Some(false));
+        tabs.app().should_quit = true; // what `q` does to the table
+        tabs.after_key();
+        assert_eq!(titles(&tabs), ["first"]);
+        assert!(!tabs.should_quit && !tabs.app().should_quit);
+        tabs.app().should_quit = true;
+        tabs.after_key();
+        assert!(tabs.should_quit);
+    }
+
+    #[test]
+    fn q_never_closes_a_pinned_tab() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.app().should_quit = true;
+        tabs.after_key();
+        assert!(!tabs.should_quit && !tabs.app().should_quit);
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs.app().status.as_deref().unwrap().contains("pinned"));
+        assert!(tabs.handle_key(&key('Q')));
+        assert!(tabs.should_quit);
+    }
+
+    #[test]
+    fn closing_a_tab_shows_its_left_neighbour() {
+        let mut tabs = tabs();
+        for name in ["b", "c"] {
+            let last = tabs.len() - 1;
+            tabs.set_pinned(last, Some(true));
+            tabs.open(app("/tmp/x.csv"), name.into(), None).unwrap();
+        }
+        tabs.select(1);
+        assert!(tabs.close(1));
+        assert_eq!((titles(&tabs), tabs.active()), (vec!["first", "c"], 0));
+        tabs.select(1);
+        assert!(tabs.close(0));
+        assert_eq!((titles(&tabs), tabs.active()), (vec!["c"], 0));
+        assert!(!tabs.close(5));
+    }
+
+    #[test]
+    fn a_theme_picked_in_one_tab_reaches_the_others() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        let nord = crate::theme::list_themes()
+            .iter()
+            .find(|t| t.name == "nord")
+            .unwrap();
+        tabs.app().theme = nord;
+        tabs.after_key();
+        assert!(tabs.tabs().iter().all(|t| t.app.theme.name == "nord"));
+    }
+
+    #[test]
+    fn one_unpinned_tab_draws_no_strip() {
+        let mut tabs = tabs();
+        let top = draw(&mut tabs, 60);
+        assert!(
+            top.contains("first.csv"),
+            "the table title is the top row: {top}"
+        );
+        assert_eq!(tabs.hit(2, 0), None);
+    }
+
+    #[test]
+    fn the_strip_names_the_tabs_and_marks_pins_with_their_time() {
+        let at = Some("10:00:05".to_string());
+        let mut tabs = Tabs::new(app("/tmp/first.csv"), "first".to_string(), at);
+        tabs.set_pinned(0, Some(true));
+        tabs.open(
+            app("/tmp/b.csv"),
+            "orders__q2".into(),
+            Some("10:01:00".into()),
+        )
+        .unwrap();
+        let top = draw(&mut tabs, 60);
+        assert!(
+            top.starts_with(" ● first · 10:00:05   orders__q2 "),
+            "{top:?}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_label_shows_that_tab() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "second".into(), None).unwrap();
+        draw(&mut tabs, 60);
+        // " ● first " is 9 columns, then a gap, then " second ".
+        assert_eq!(tabs.hit(3, 0), Some(0));
+        assert_eq!(tabs.hit(9, 0), None);
+        assert_eq!(tabs.hit(12, 0), Some(1));
+        assert_eq!(tabs.hit(12, 1), None);
+        let click = event::MouseEvent {
+            kind: event::MouseEventKind::Down(event::MouseButton::Left),
+            column: 3,
+            row: 0,
+            modifiers: event::KeyModifiers::NONE,
+        };
+        assert!(tabs.handle_mouse(&click));
+        assert_eq!(tabs.active(), 0);
+        let below = event::MouseEvent { row: 4, ..click };
+        assert!(
+            !tabs.handle_mouse(&below),
+            "the table gets clicks below the strip"
+        );
+    }
+
+    fn press(tabs: &mut Tabs, code: event::KeyCode) -> bool {
+        tabs.handle_key(&event::KeyEvent::new(code, event::KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn capital_r_renames_the_tab_from_a_prompt_that_holds_the_old_name() {
+        let mut tabs = tabs();
+        assert!(tabs.handle_key(&key('R')));
+        assert!(tabs.is_typing() && tabs.strip_visible());
+        assert!(draw(&mut tabs, 60).starts_with(" Tab name: first_"));
+        for _ in 0..5 {
+            press(&mut tabs, event::KeyCode::Backspace);
+        }
+        for c in "large orders".chars() {
+            assert!(
+                tabs.handle_key(&key(c)),
+                "the prompt takes every key, {c:?} too"
+            );
+        }
+        // q, P, [ and ] were typed, not acted on.
+        assert!(tabs.handle_key(&key('q')) && tabs.handle_key(&key('P')));
+        press(&mut tabs, event::KeyCode::Backspace);
+        press(&mut tabs, event::KeyCode::Backspace);
+        assert!(!tabs.should_quit && !tabs.tabs()[0].pinned);
+        press(&mut tabs, event::KeyCode::Enter);
+        assert_eq!(titles(&tabs), ["large orders"]);
+        assert!(!tabs.is_typing() && !tabs.strip_visible());
+    }
+
+    #[test]
+    fn esc_and_an_empty_name_keep_the_old_name() {
+        let mut tabs = tabs();
+        tabs.handle_key(&key('R'));
+        tabs.handle_key(&key('x'));
+        press(&mut tabs, event::KeyCode::Esc);
+        assert_eq!(titles(&tabs), ["first"]);
+        tabs.handle_key(&key('R'));
+        let clear = event::KeyEvent::new(event::KeyCode::Char('u'), event::KeyModifiers::CONTROL);
+        tabs.handle_key(&clear);
+        press(&mut tabs, event::KeyCode::Enter);
+        assert_eq!(titles(&tabs), ["first"]);
+        assert!(!tabs.is_typing());
+    }
+
+    #[test]
+    fn a_name_is_trimmed_and_capped_and_a_missing_tab_is_refused() {
+        let mut tabs = tabs();
+        assert!(tabs.rename(0, "  orders by day  "));
+        assert_eq!(titles(&tabs), ["orders by day"]);
+        assert!(tabs.rename(0, &"x".repeat(MAX_TITLE + 20)));
+        assert_eq!(tabs.tabs()[0].title.chars().count(), MAX_TITLE);
+        assert!(!tabs.rename(0, "   ") && !tabs.rename(4, "name"));
+    }
+
+    #[test]
+    fn a_table_that_arrives_during_a_rename_does_not_take_the_tab_or_the_screen() {
+        let mut tabs = tabs();
+        tabs.handle_key(&key('R'));
+        assert_eq!(tabs.open(app("/tmp/b.csv"), "b".into(), None), Ok(1));
+        assert_eq!(tabs.active(), 0);
+        tabs.handle_key(&key('!'));
+        press(&mut tabs, event::KeyCode::Enter);
+        assert_eq!(titles(&tabs), ["first!", "b"]);
+    }
+
+    #[test]
+    fn a_click_on_the_rename_prompt_does_nothing() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "second".into(), None).unwrap();
+        tabs.handle_key(&key('R'));
+        draw(&mut tabs, 60);
+        let click = event::MouseEvent {
+            kind: event::MouseEventKind::Down(event::MouseButton::Left),
+            column: 3,
+            row: 0,
+            modifiers: event::KeyModifiers::NONE,
+        };
+        assert!(tabs.handle_mouse(&click));
+        assert_eq!(tabs.active(), 1);
+    }
+
+    #[test]
+    fn long_labels_are_cut_to_fit() {
+        let labels = fit_labels(
+            vec![
+                "a_very_long_query_name".into(),
+                "short".into(),
+                "another_long_name".into(),
+            ],
+            30,
+        );
+        let used: usize = labels.iter().map(|l| l.chars().count() + 3).sum();
+        assert!(used <= 30, "{labels:?} takes {used}");
+        assert_eq!(labels[1], "short");
+        assert!(labels[0].ends_with('…'));
+        // Nothing is cut when there is room.
+        assert_eq!(fit_labels(vec!["a".into(), "b".into()], 30), ["a", "b"]);
+    }
+
+    #[test]
+    fn title_of_is_the_file_name() {
+        assert_eq!(title_of("/tmp/results/orders.csv"), "orders.csv");
+        assert_eq!(title_of("orders.csv"), "orders.csv");
+        assert_eq!(title_of("<stdin>"), "<stdin>");
+    }
+}

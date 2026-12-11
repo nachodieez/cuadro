@@ -5,6 +5,7 @@ mod config;
 mod ctl;
 mod events;
 mod export;
+mod tabs;
 mod text_viewer;
 mod theme;
 mod theme_picker;
@@ -36,6 +37,16 @@ struct Cli {
     /// Leave the mouse to the terminal (text selection) instead of scrolling and clicking in the table
     #[arg(long, global = true)]
     no_mouse: bool,
+    /// Name the ctl socket NAME.sock instead of <pid>.sock, so the program that starts a viewer can
+    /// reach it: `datasight --socket-name NAME file.csv`, then `datasight ctl --socket-name NAME open ...`
+    #[arg(long, global = true, value_name = "NAME")]
+    socket_name: Option<String>,
+    /// Name of the file's tab, instead of the file's name. A tab strip shows once there are two tabs or a pinned one
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+    /// When the table was made (any text, such as 14:55:02): shown on its tab once the tab is pinned
+    #[arg(long, value_name = "TEXT")]
+    at: Option<String>,
     /// Print a Claude Code skill that teaches an agent `datasight ctl`, then exit.
     /// Install: datasight --skill > ~/.claude/skills/datasight/SKILL.md
     #[arg(long)]
@@ -307,6 +318,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket,
     }) = cli.command
     {
+        // --socket is a path and wins; --socket-name is a viewer's name.
+        let socket = match (socket, cli.socket_name.as_deref()) {
+            (Some(path), _) => Some(path),
+            (None, Some(name)) => Some(ctl::named_socket(name).unwrap_or_else(|message| {
+                eprintln!("datasight ctl: {message}");
+                std::process::exit(2);
+            })),
+            (None, None) => None,
+        };
         std::process::exit(ctl::run_client(&method, params.as_deref(), socket));
     }
 
@@ -342,7 +362,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         });
         let mut browser_app = browser::app::BrowserApp::new(backend, resolved, theme);
-        let (_socket, rx, warning) = open_socket();
+        let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
         browser_app.status = warning;
         return with_mouse(!cli.no_mouse, || {
             ratatui::run(|terminal| browser::events::run_browser_app(terminal, browser_app, rx))
@@ -384,11 +404,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let tab_title = cli.title.unwrap_or_else(|| tabs::title_of(&title));
     let mut app = App::new(df, title, theme);
-    let (_socket, rx, warning) = open_socket();
+    let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
     app.status = warning;
+    let tabs = tabs::Tabs::new(app, tab_title, cli.at);
     with_mouse(!cli.no_mouse, || {
-        ratatui::run(|terminal| run_app(terminal, app, rx))
+        ratatui::run(|terminal| run_app(terminal, tabs, rx))
     })
 }
 
@@ -417,13 +439,15 @@ fn with_mouse<T>(enabled: bool, tui: impl FnOnce() -> T) -> T {
 /// The ctl socket for a TUI that is about to start: the guard to keep alive, the
 /// request channel, and a status-bar warning if it could not open. The TUI works
 /// without it, and only Unix has one to miss.
-fn open_socket() -> (
+fn open_socket(
+    name: Option<&str>,
+) -> (
     Option<ctl::Socket>,
     std::sync::mpsc::Receiver<ctl::Request>,
     Option<String>,
 ) {
     let (tx, rx) = std::sync::mpsc::channel();
-    match ctl::listen(tx) {
+    match ctl::listen(tx, name) {
         Ok(socket) => (Some(socket), rx, None),
         Err(e) => (
             None,

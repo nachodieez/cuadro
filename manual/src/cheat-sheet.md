@@ -30,7 +30,18 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 | <kbd>w</kbd> | Save the view as CSV |
 | <kbd>T</kbd> | Change theme |
 | <kbd>?</kbd> | Help |
-| <kbd>q</kbd> | Quit |
+| <kbd>q</kbd> | Quit. With several tabs: close this tab |
+
+## Tabs
+
+| Key | Does |
+|---|---|
+| <kbd>P</kbd> | Pin this tab (new tables leave it alone), or unpin it |
+| <kbd>R</kbd> | Rename this tab |
+| <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
+| Click a tab | Show it |
+| <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab |
+| <kbd>Q</kbd> | Quit, with every tab |
 
 ## Unique values and column inspector
 

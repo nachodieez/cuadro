@@ -8,35 +8,36 @@
 
 use crate::app::{App, Mode, PlotType, TableHit, UniqueValuesHit};
 use crate::config;
-use crate::ui::ui;
+use crate::tabs::Tabs;
 use crossterm::event;
 
 pub fn run_app(
     terminal: &mut ratatui::DefaultTerminal,
-    mut app: App,
+    mut tabs: Tabs,
     rx: std::sync::mpsc::Receiver<crate::ctl::Request>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // A mouse that only moves changes nothing, and with capture on the terminal
     // reports every cell it crosses: those events must not each cost a frame.
     let mut redraw = true;
-    while !app.should_quit {
-        let mut draw = |app: &mut App| {
+    while !tabs.should_quit {
+        let mut draw = |tabs: &mut Tabs| {
             terminal
-                .draw(|frame| {
-                    let area = frame.area();
-                    ui(frame, app, area);
-                })
+                .draw(|frame| tabs.render(frame, frame.area()))
                 .map(drop)
         };
         if redraw {
-            draw(&mut app)?;
+            draw(&mut tabs)?;
         }
         redraw = true;
-        // Answer `datasight ctl` while waiting for a key.
-        while !event::poll(config::CTL_POLL)? {
-            if crate::ctl::serve(&rx, Some(&mut app)) {
-                draw(&mut app)?;
+        // Answer `datasight ctl` while waiting for a key. A request can close the
+        // viewer (`quit`, or `close_tab` on the last tab): then there is no key to wait for.
+        while !tabs.should_quit && !event::poll(config::CTL_POLL)? {
+            if crate::ctl::serve_tabs(&rx, &mut tabs) && !tabs.should_quit {
+                draw(&mut tabs)?;
             }
+        }
+        if tabs.should_quit {
+            break;
         }
         match event::read()? {
             event::Event::Key(key) => {
@@ -46,9 +47,15 @@ pub fn run_app(
                 if key.kind != event::KeyEventKind::Press {
                     continue;
                 }
-                dispatch_viewer_key(&mut app, &key);
+                // The tab keys first; any other key goes to the table of the active tab.
+                if !tabs.handle_key(&key) {
+                    dispatch_viewer_key(tabs.app(), &key);
+                    tabs.after_key();
+                }
             }
-            event::Event::Mouse(mouse) => redraw = dispatch_viewer_mouse(&mut app, &mouse),
+            event::Event::Mouse(mouse) => {
+                redraw = tabs.handle_mouse(&mouse) || dispatch_viewer_mouse(tabs.app(), &mouse)
+            }
             _ => {}
         }
     }
@@ -806,7 +813,7 @@ mod tests {
         terminal
             .draw(|frame| {
                 let area = frame.area();
-                ui(frame, app, area);
+                crate::ui::ui(frame, app, area);
             })
             .unwrap();
     }

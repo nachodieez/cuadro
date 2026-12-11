@@ -9,6 +9,7 @@
 //! nothing is locked. [`run_client`] is the `datasight ctl` side.
 
 use crate::app::{App, SortDirection};
+use crate::tabs::Tabs;
 use polars::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -30,6 +31,10 @@ pub const METHODS: &[&str] = &[
     "goto",
     "export",
 ];
+
+/// Methods that act on the tabs, not on one table. Only the plain viewer has tabs:
+/// [`respond_tabs`] runs them, and browse mode answers `no_tabs`.
+pub const TAB_METHODS: &[&str] = &["open", "tabs", "tab", "pin", "rename", "close_tab", "quit"];
 
 /// `rows` refuses more than this per call: past it, `export` and read the file.
 const MAX_ROWS: usize = 1000;
@@ -56,6 +61,28 @@ Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pas
                                         write the current view as CSV (absolute path)
   Methods that change the view return the new state, as `state` does.
 
+Tabs (the plain viewer; every method here returns the list that `tabs` returns):
+  tabs                                  the open tabs: index, title, file, pinned, rows,
+                                        and which one is active. Indexes start at 0
+  open           {"path":"/tmp/r.csv","title":"orders","at":"14:55:02","fit":true}
+                                        show a file (absolute path) in the viewer. It
+                                        replaces the newest tab that is not pinned, or
+                                        opens a new tab when there is none or the user
+                                        is typing in it. title, at and fit are optional:
+                                        at is shown on the tab once pinned, fit sizes
+                                        every column to its content
+  tab            {"index":1}  or  {"step":-1}
+                                        show that tab, or the one step tabs to the right
+  pin            {"index":1,"pinned":true}
+                                        pin or unpin a tab; without pinned, flip it;
+                                        without index, the active tab
+  rename         {"index":1,"title":"large orders"}
+                                        name a tab (default: the active one)
+  close_tab      {"index":1}            close a tab, pinned or not (default: the active
+                                        one). Closing the last tab quits
+  quit                                  close the viewer
+  The other methods act on the active tab.
+
 Filter queries (each applies to one column):
   = North     exact text match                 != North   anything but North
   = 500       exact number, numeric columns    > 500      also <, >=, <= (numeric columns)
@@ -69,11 +96,12 @@ Filter queries (each applies to one column):
 
 Replies: the result goes to stdout (exit 0). An error goes to stderr as
 {"code","message"} (exit 1). Codes: parse_error, unknown_method, invalid_params,
-unknown_column, out_of_range, invalid_filter, no_table, busy, failed.
+unknown_column, out_of_range, invalid_filter, no_table, no_tabs, busy, failed.
 "busy" means the user is typing in a prompt: retry in a second.
 
-Sessions: --socket PATH, else $DATASIGHT_SOCKET, else the only datasight running.
-Sockets are named <pid>.sock."#;
+Sessions: --socket PATH, else --socket-name NAME, else $DATASIGHT_SOCKET, else the
+only datasight running. Sockets are named <pid>.sock, or NAME.sock for a viewer that
+was started with --socket-name NAME."#;
 
 struct Error {
     code: &'static str,
@@ -134,6 +162,38 @@ struct ExportParams {
     path: String,
 }
 
+#[derive(Deserialize)]
+struct OpenParams {
+    path: String,
+    title: Option<String>,
+    at: Option<String>,
+    #[serde(default)]
+    fit: bool,
+}
+
+#[derive(Deserialize)]
+struct TabParams {
+    index: Option<usize>,
+    step: Option<isize>,
+}
+
+#[derive(Deserialize)]
+struct PinParams {
+    index: Option<usize>,
+    pinned: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RenameParams {
+    index: Option<usize>,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct CloseParams {
+    index: Option<usize>,
+}
+
 /// Answer every request waiting in `rx`. Returns whether any ran, so the caller knows
 /// to redraw.
 pub fn serve(rx: &Receiver<Request>, mut app: Option<&mut App>) -> bool {
@@ -145,8 +205,35 @@ pub fn serve(rx: &Receiver<Request>, mut app: Option<&mut App>) -> bool {
     served
 }
 
+/// [`serve`] for the plain viewer, where a request may also be about the tabs.
+pub fn serve_tabs(rx: &Receiver<Request>, tabs: &mut Tabs) -> bool {
+    let mut served = false;
+    for (line, reply) in rx.try_iter() {
+        let _ = reply.send(respond_tabs(tabs, &line));
+        served = true;
+    }
+    served
+}
+
 /// Answer one request line. `None` is browse mode with no table open.
 pub fn respond(app: Option<&mut App>, line: &str) -> String {
+    reply(line, |method, params| dispatch(app, method, params))
+}
+
+/// Answer one request line in the plain viewer: a tab method acts on the tabs, any
+/// other on the table of the active tab.
+pub fn respond_tabs(tabs: &mut Tabs, line: &str) -> String {
+    reply(line, |method, params| {
+        if TAB_METHODS.contains(&method) {
+            tab_dispatch(tabs, method, params)
+        } else {
+            dispatch(Some(tabs.app()), method, params)
+        }
+    })
+}
+
+/// Parse a request line, run it, and wrap what comes back as the reply line.
+fn reply(line: &str, run: impl FnOnce(&str, Value) -> Result<Value, Error>) -> String {
     let (id, outcome) = match serde_json::from_str::<Req>(line) {
         Ok(req) => {
             let params = if req.params.is_null() {
@@ -154,7 +241,7 @@ pub fn respond(app: Option<&mut App>, line: &str) -> String {
             } else {
                 req.params
             };
-            (req.id, dispatch(app, &req.method, params))
+            (req.id, run(&req.method, params))
         }
         Err(e) => (Value::Null, Err(err("parse_error", e.to_string()))),
     };
@@ -165,13 +252,121 @@ pub fn respond(app: Option<&mut App>, line: &str) -> String {
     .to_string()
 }
 
+fn tab_dispatch(tabs: &mut Tabs, method: &str, params: Value) -> Result<Value, Error> {
+    let no_tab = |index: usize, tabs: &Tabs| {
+        err(
+            "out_of_range",
+            format!(
+                "no tab {index}; there are {} (indexes start at 0)",
+                tabs.len()
+            ),
+        )
+    };
+    match method {
+        "tabs" => {}
+        "open" => open(tabs, parse(params)?)?,
+        "tab" => {
+            let p: TabParams = parse(params)?;
+            match (p.index, p.step) {
+                (Some(index), None) => {
+                    if !tabs.select(index) {
+                        return Err(no_tab(index, tabs));
+                    }
+                }
+                (None, Some(step)) => tabs.step(step),
+                _ => return Err(err("invalid_params", "tab needs index or step, not both")),
+            }
+        }
+        "pin" => {
+            let p: PinParams = parse(params)?;
+            let index = p.index.unwrap_or(tabs.active());
+            if tabs.set_pinned(index, p.pinned).is_none() {
+                return Err(no_tab(index, tabs));
+            }
+        }
+        "rename" => {
+            let p: RenameParams = parse(params)?;
+            let index = p.index.unwrap_or(tabs.active());
+            if index >= tabs.len() {
+                return Err(no_tab(index, tabs));
+            }
+            if !tabs.rename(index, &p.title) {
+                return Err(err(
+                    "invalid_params",
+                    "rename needs a title that is not empty",
+                ));
+            }
+        }
+        "close_tab" => {
+            let p: CloseParams = parse(params)?;
+            let index = p.index.unwrap_or(tabs.active());
+            if !tabs.close(index) {
+                return Err(no_tab(index, tabs));
+            }
+        }
+        "quit" => tabs.should_quit = true,
+        _ => return Err(err("unknown_method", format!("unknown method '{method}'"))),
+    }
+    Ok(tab_list(tabs))
+}
+
+/// The file is read here, on the UI thread: a result of a few hundred MB takes about
+/// a second, well inside the client's timeout.
+fn open(tabs: &mut Tabs, p: OpenParams) -> Result<(), Error> {
+    if !std::path::Path::new(&p.path).is_absolute() {
+        return Err(err(
+            "invalid_params",
+            format!("open needs an absolute path (got '{}')", p.path),
+        ));
+    }
+    let df = crate::load_dataframe(&p.path, None)
+        .map_err(|e| err("failed", format!("cannot open {}: {e}", p.path)))?;
+    let mut app = App::new(df, p.path.clone(), tabs.theme());
+    if p.fit {
+        app.autofit_all_columns();
+    }
+    let title = p.title.unwrap_or_else(|| crate::tabs::title_of(&p.path));
+    tabs.open(app, title, p.at)
+        .map(drop)
+        .map_err(|message| err("failed", message))
+}
+
+fn tab_list(tabs: &Tabs) -> Value {
+    let list: Vec<Value> = tabs
+        .tabs()
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            json!({
+                "index": index,
+                "title": tab.title,
+                "file": tab.app.file_path,
+                "pinned": tab.pinned,
+                "at": tab.at,
+                "rows": tab.app.view.height(),
+            })
+        })
+        .collect();
+    json!({ "active": tabs.active(), "tabs": list })
+}
+
 fn dispatch(app: Option<&mut App>, method: &str, params: Value) -> Result<Value, Error> {
     let unknown = || {
         err(
             "unknown_method",
-            format!("unknown method '{method}'; methods: {}", METHODS.join(", ")),
+            format!(
+                "unknown method '{method}'; methods: {}, {}",
+                METHODS.join(", "),
+                TAB_METHODS.join(", ")
+            ),
         )
     };
+    if TAB_METHODS.contains(&method) {
+        return Err(err(
+            "no_tabs",
+            "tabs exist in the plain viewer only, not in browse mode",
+        ));
+    }
     if !METHODS.contains(&method) {
         return Err(unknown());
     }
@@ -391,16 +586,44 @@ fn socket_dir() -> Option<PathBuf> {
         .map(|d| d.join("datasight"))
 }
 
+/// The socket a viewer started with `--socket-name NAME` listens on. The name is a
+/// file name in datasight's own socket folder, never a path: that folder is the one
+/// whose permissions protect the socket.
+pub fn named_socket(name: &str) -> Result<PathBuf, String> {
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.starts_with('.');
+    if !plain {
+        return Err(format!(
+            "--socket-name takes letters, digits, '-', '_' and '.' (got '{name}')"
+        ));
+    }
+    #[cfg(unix)]
+    let dir = socket_dir();
+    #[cfg(not(unix))]
+    let dir: Option<PathBuf> = None;
+    dir.map(|d| d.join(format!("{name}.sock")))
+        .ok_or_else(|| "no runtime or cache directory".to_string())
+}
+
 /// Open this process's socket and answer it on background threads. Keep the returned
-/// guard alive for as long as the TUI runs.
+/// guard alive for as long as the TUI runs. The socket is `<pid>.sock`, or
+/// `<name>.sock` so that whoever starts the viewer knows where to reach it.
 #[cfg(unix)]
-pub fn listen(tx: Sender<Request>) -> io::Result<Socket> {
-    let dir = socket_dir().ok_or_else(|| io::Error::other("no runtime or cache directory"))?;
-    unix::bind(dir.join(format!("{}.sock", std::process::id())), tx)
+pub fn listen(tx: Sender<Request>, name: Option<&str>) -> io::Result<Socket> {
+    let path = match name {
+        Some(name) => named_socket(name).map_err(io::Error::other)?,
+        None => socket_dir()
+            .ok_or_else(|| io::Error::other("no runtime or cache directory"))?
+            .join(format!("{}.sock", std::process::id())),
+    };
+    unix::bind(path, tx)
 }
 
 #[cfg(not(unix))]
-pub fn listen(_tx: Sender<Request>) -> io::Result<Socket> {
+pub fn listen(_tx: Sender<Request>, _name: Option<&str>) -> io::Result<Socket> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
@@ -586,6 +809,186 @@ mod tests {
             assert!(HELP.contains(method), "{method} missing from HELP");
             let reply = call(&mut make_app(), method, json!({}));
             assert_ne!(code(&reply), "unknown_method", "{method}");
+        }
+    }
+
+    fn make_tabs() -> Tabs {
+        Tabs::new(make_app(), "test".to_string(), None)
+    }
+
+    fn tab_call(tabs: &mut Tabs, method: &str, params: Value) -> Value {
+        let line = json!({ "id": 7, "method": method, "params": params }).to_string();
+        serde_json::from_str(&respond_tabs(tabs, &line)).unwrap()
+    }
+
+    /// A made-up CSV in a folder that lives as long as the returned guard.
+    fn csv(name: &str, body: &str) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        (dir, path.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn every_tab_method_is_documented_and_dispatched() {
+        for method in TAB_METHODS {
+            assert!(HELP.contains(method), "{method} missing from HELP");
+            let reply = tab_call(&mut make_tabs(), method, json!({}));
+            assert_ne!(code(&reply), "unknown_method", "{method}");
+            // Browse mode has no tabs, and says so rather than "unknown".
+            let reply = call(&mut make_app(), method, json!({}));
+            assert_eq!(code(&reply), "no_tabs", "{method}");
+        }
+    }
+
+    #[test]
+    fn table_methods_reach_the_active_tab() {
+        let mut tabs = make_tabs();
+        let reply = tab_call(
+            &mut tabs,
+            "filter",
+            json!({"column": "dept", "query": "= hr"}),
+        );
+        assert_eq!(reply["result"]["rows"], 1);
+        assert_eq!(tab_call(&mut tabs, "state", json!({}))["result"]["rows"], 1);
+    }
+
+    #[test]
+    fn open_replaces_the_live_tab_and_keeps_a_pinned_one() {
+        let (_dir, path) = csv("orders.csv", "id,city\n1,Rome\n2,Oslo\n");
+        let mut tabs = make_tabs();
+        let reply = tab_call(&mut tabs, "open", json!({"path": path, "title": "orders"}));
+        let list = &reply["result"];
+        assert_eq!(list["active"], 0);
+        assert_eq!(list["tabs"].as_array().unwrap().len(), 1);
+        assert_eq!(list["tabs"][0]["title"], "orders");
+        assert_eq!(list["tabs"][0]["rows"], 2);
+        assert_eq!(list["tabs"][0]["file"], path);
+
+        tab_call(&mut tabs, "pin", json!({}));
+        let reply = tab_call(
+            &mut tabs,
+            "open",
+            json!({"path": path, "at": "10:00:05", "fit": true}),
+        );
+        let list = &reply["result"];
+        assert_eq!(list["active"], 1);
+        assert_eq!(list["tabs"][0]["pinned"], true);
+        assert_eq!(list["tabs"][1]["pinned"], false);
+        assert_eq!(
+            list["tabs"][1]["title"], "orders.csv",
+            "the file name when untitled"
+        );
+        assert_eq!(list["tabs"][1]["at"], "10:00:05");
+    }
+
+    #[test]
+    fn open_refuses_a_relative_path_and_reports_a_file_it_cannot_read() {
+        let mut tabs = make_tabs();
+        let reply = tab_call(&mut tabs, "open", json!({"path": "orders.csv"}));
+        assert_eq!(code(&reply), "invalid_params");
+        let reply = tab_call(
+            &mut tabs,
+            "open",
+            json!({"path": "/nonexistent/orders.csv"}),
+        );
+        assert_eq!(code(&reply), "failed");
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs.app().file_path, "test.csv", "the tab is untouched");
+    }
+
+    #[test]
+    fn tab_selects_by_index_or_step() {
+        let (_dir, path) = csv("b.csv", "x\n1\n");
+        let mut tabs = make_tabs();
+        tab_call(&mut tabs, "pin", json!({"index": 0, "pinned": true}));
+        tab_call(&mut tabs, "open", json!({"path": path}));
+        assert_eq!(
+            tab_call(&mut tabs, "tab", json!({"index": 0}))["result"]["active"],
+            0
+        );
+        assert_eq!(
+            tab_call(&mut tabs, "tab", json!({"step": 1}))["result"]["active"],
+            1
+        );
+        assert_eq!(
+            tab_call(&mut tabs, "tab", json!({"step": 1}))["result"]["active"],
+            0
+        );
+        assert_eq!(
+            code(&tab_call(&mut tabs, "tab", json!({"index": 5}))),
+            "out_of_range"
+        );
+        assert_eq!(
+            code(&tab_call(&mut tabs, "tab", json!({}))),
+            "invalid_params"
+        );
+        let both = json!({"index": 0, "step": 1});
+        assert_eq!(code(&tab_call(&mut tabs, "tab", both)), "invalid_params");
+    }
+
+    #[test]
+    fn pin_flips_or_sets_and_close_tab_closes_even_a_pinned_tab() {
+        let (_dir, path) = csv("b.csv", "x\n1\n");
+        let mut tabs = make_tabs();
+        assert_eq!(
+            tab_call(&mut tabs, "pin", json!({}))["result"]["tabs"][0]["pinned"],
+            true
+        );
+        assert_eq!(
+            tab_call(&mut tabs, "pin", json!({}))["result"]["tabs"][0]["pinned"],
+            false
+        );
+        tab_call(&mut tabs, "pin", json!({"index": 0, "pinned": true}));
+        assert_eq!(
+            code(&tab_call(&mut tabs, "pin", json!({"index": 3}))),
+            "out_of_range"
+        );
+        tab_call(&mut tabs, "open", json!({"path": path}));
+        let reply = tab_call(&mut tabs, "close_tab", json!({"index": 0}));
+        assert_eq!(reply["result"]["tabs"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["result"]["tabs"][0]["title"], "b.csv");
+        assert!(!tabs.should_quit);
+        tab_call(&mut tabs, "close_tab", json!({}));
+        assert!(tabs.should_quit, "closing the last tab quits");
+    }
+
+    #[test]
+    fn rename_names_the_active_tab_or_the_one_given() {
+        let (_dir, path) = csv("b.csv", "x\n1\n");
+        let mut tabs = make_tabs();
+        tab_call(&mut tabs, "pin", json!({}));
+        tab_call(&mut tabs, "open", json!({"path": path}));
+        let reply = tab_call(&mut tabs, "rename", json!({"title": "large orders"}));
+        assert_eq!(reply["result"]["tabs"][1]["title"], "large orders");
+        let reply = tab_call(&mut tabs, "rename", json!({"index": 0, "title": "before"}));
+        assert_eq!(reply["result"]["tabs"][0]["title"], "before");
+        let empty = tab_call(&mut tabs, "rename", json!({"title": "  "}));
+        assert_eq!(code(&empty), "invalid_params");
+        let missing = tab_call(&mut tabs, "rename", json!({"index": 9, "title": "x"}));
+        assert_eq!(code(&missing), "out_of_range");
+        assert_eq!(
+            code(&tab_call(&mut tabs, "rename", json!({}))),
+            "invalid_params"
+        );
+    }
+
+    #[test]
+    fn quit_closes_the_viewer() {
+        let mut tabs = make_tabs();
+        tab_call(&mut tabs, "quit", json!({}));
+        assert!(tabs.should_quit);
+    }
+
+    #[test]
+    fn a_socket_name_is_a_plain_file_name() {
+        for bad in ["", "../x", "a/b", ".hidden", "a b", "é"] {
+            assert!(named_socket(bad).is_err(), "{bad:?}");
+        }
+        #[cfg(unix)]
+        {
+            let path = named_socket("nvim-123").unwrap();
+            assert!(path.ends_with("datasight/nvim-123.sock"), "{path:?}");
         }
     }
 
