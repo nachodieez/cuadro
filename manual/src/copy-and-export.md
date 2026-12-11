@@ -33,14 +33,9 @@ The selection stays after a copy. <kbd>Esc</kbd>, <kbd>v</kbd>, a click, or any 
 that changes the rows (a sort, a filter) ends it. A block of more than 200,000 cells is
 not copied: [save it as a file](#save-the-view-as-csv).
 
-Your terminal does the copying, so it works over SSH too. It works in Windows
-Terminal, WezTerm, kitty, iTerm2, Alacritty, Ghostty and Konsole. A few need a
-setting turned on:
-
-- **GNOME Terminal** has it switched off by default.
-- **tmux** needs `set -g set-clipboard on` in your config.
-
-If your terminal doesn't support it, nothing happens. There's no error.
+Your terminal does the copying, so it works over SSH too. cuadro is written for
+current terminals such as Rex, Ghostty, kitty and WezTerm, which all do this. In a
+terminal that does not, nothing happens and there is no error.
 
 ## Save the view as CSV
 

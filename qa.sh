@@ -1,30 +1,53 @@
 #!/usr/bin/env bash
-# qa.sh — TUI smoke-test suite for cuadro
-# Requires: tmux, a built binary at ./target/debug/cuadro
-# Usage: bash qa.sh
+# qa.sh — screen tests for cuadro, driven through the Rex terminal.
+# Requires: the `rex` command with a running server, a built binary at ./target/debug/cuadro
+# Usage: cargo build && bash qa.sh
 # Run from the repo root.
+#
+# Every app under test runs in a Rex session of its own that no window shows. Rex is
+# the terminal cuadro is written for, so the tests see what a user's pane sees: its
+# keyboard and mouse reports, its clipboard and its colours. Nothing here uses tmux.
 
 set -uo pipefail
 
 BINARY="./target/debug/cuadro"
-SESSION="qa"
-APP_PANE="$SESSION:0.0"
+REPO_ROOT="$PWD"
+QA_LABEL="cuadro-qa-$$"
+QA_SESSION=""
 PASS=0
 FAIL=0
 FAILURES=()
 
-# ── tmux setup ────────────────────────────────────────────────────────────────
+command -v rex >/dev/null || { echo "qa.sh needs the rex command"; exit 2; }
 
-tmux kill-session -t "$SESSION" 2>/dev/null || true
-tmux new-session -d -s "$SESSION" -x 220 -y 50
-# Suite O asserts on real clipboard content: with set-clipboard on, tmux accepts
-# the app's OSC 52 sequence and stores it in a paste buffer we can read back.
-tmux set-option -g set-clipboard on
-sleep 0.3
+# The apps under test get a home folder of their own: the theme they keep, the theme
+# files they read and the sockets they open stay out of the real one.
+REAL_HOME="$HOME"
+# A short path: a socket's path has to stay under about 100 characters.
+QA_TMP="$(mktemp -d /tmp/cuadro-qa.XXXXXX)"
+export HOME="$QA_TMP/home"
+mkdir -p "$HOME"
+case "$(uname)" in
+  Darwin) CONFIG_DIR="$HOME/Library/Application Support/cuadro"; SOCKET_DIR="$HOME/Library/Caches/cuadro" ;;
+  *)      CONFIG_DIR="$HOME/.config/cuadro";                     SOCKET_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}/cuadro" ;;
+esac
+
+# rx: the rex command, with the real home folder.
+rx() { HOME="$REAL_HOME" rex "$@"; }
+
+# A copy made in a test session also reaches the system clipboard when a Rex window is
+# open, so the text that was there is put back at the end (macOS; text only).
+SAVED_CLIPBOARD=""
+if command -v pbpaste >/dev/null; then SAVED_CLIPBOARD="$(pbpaste 2>/dev/null || true)"; fi
+
+cleanup() {
+  [ -n "$QA_SESSION" ] && rx kill "$QA_SESSION" >/dev/null 2>&1
+  if command -v pbcopy >/dev/null; then printf '%s' "$SAVED_CLIPBOARD" | pbcopy 2>/dev/null || true; fi
+  rm -rf "$QA_TMP"
+}
+trap cleanup EXIT
 
 # Scratch fixtures generated at run time.
-QA_TMP="$(mktemp -d)"
-trap 'rm -rf "$QA_TMP"' EXIT
 
 # Long values (issue #23): the widest cell far exceeds the old 40-char clamp.
 cat > "$QA_TMP/long_values.csv" <<'CSV'
@@ -49,39 +72,32 @@ cat > "$QA_TMP/nested.ndjson" <<'JSON'
 JSON
 
 # Helpers
-# send: send literal keys (no special key interpretation).
-# The `--` is required: without it tmux parses a payload like "----" as flags.
-send()   { tmux send-keys -t "$APP_PANE" -l -- "$1"; sleep "${2:-0.10}"; }
-# key: send a named tmux key (Enter, Escape, PgDn, PgUp, etc.)
-key()    { tmux send-keys -t "$APP_PANE" "$1"; sleep "${2:-0.15}"; }
+# send: type text exactly as given.
+send()   { rx send -s "$QA_SESSION" -- "$1"; sleep "${2:-0.10}"; }
+# key: press a named key. The names are the ones the suites use (Enter, Escape, PgDn,
+# PgUp, Left, Up, Tab, BTab, BSpace); anything else is typed as text.
+key() {
+  local name
+  case "$1" in
+    Enter) name=enter ;; Escape) name=escape ;; PgDn) name=pagedown ;; PgUp) name=pageup ;;
+    Left) name=left ;; Right) name=right ;; Up) name=up ;; Down) name=down ;;
+    Tab) name=tab ;; BTab) name=shift+tab ;; BSpace) name=backspace ;;
+    *) send "$1" "${2:-0.15}"; return ;;
+  esac
+  rx send-key -s "$QA_SESSION" "$name"; sleep "${2:-0.15}"
+}
 esc()    { key Escape 0.15; }
 enter()  { key Enter "${1:-0.20}"; }
 pgdn()   { key PgDn  0.15; }
 pgup()   { key PgUp  0.15; }
-cap()    { tmux capture-pane -t "$APP_PANE" -p 2>/dev/null || true; }
+cap()    { rx capture -s "$QA_SESSION" 2>/dev/null || true; }
 
-# await_pane: poll until PATTERN shows up in the pane. Returns 1 on timeout.
-await_pane() {
-  local pattern="$1" deadline=$((SECONDS + ${2:-10}))
-  while [ "$SECONDS" -le "$deadline" ]; do
-    cap | grep -qF -- "$pattern" && return 0
-    sleep 0.05
-  done
-  return 1
-}
-
-# await_app: poll until the launched TUI owns the screen — a box corner is
-# present and MARKER (the shell token printed just before launching) is gone.
-#
-# Waiting for the corner alone is not enough: it would also match the frame of a
-# previous app, or a shell prompt drawn with box characters. The marker
-# disappearing is what proves we are looking at the new app's alternate screen.
+# await_app: poll until the launched TUI has painted a frame: a box corner is on screen.
+# Every launch has a fresh session, so a frame can only be the new app's.
 await_app() {
-  local marker="$1" deadline=$((SECONDS + ${2:-20})) pane
+  local deadline=$((SECONDS + ${1:-20}))
   while [ "$SECONDS" -le "$deadline" ]; do
-    pane="$(cap)"
-    if ! printf '%s' "$pane" | grep -qF -- "$marker" &&
-       printf '%s' "$pane" | grep -qE '[╭┌]'; then
+    if cap | grep -qE '[╭┌]'; then
       sleep 0.15   # let the first full paint finish before any key is sent
       return 0
     fi
@@ -90,32 +106,23 @@ await_app() {
   return 1
 }
 
-LAUNCHES=0
-
-# launch: run CMD in the app pane and block until its TUI has painted.
+# launch: run CMD in a new session of 220 x 50 cells and block until its TUI has painted.
 #
-# The pane is respawned rather than interrupted. cuadro ignores ctrl-c, and any
-# prompt that accepts typed text — search, filter, export — takes `q`
-# as a character, so neither reliably dismisses the previous app: it can still be
-# running and repainting when the next one is launched.
-#
-# Both waits poll rather than sleeping a fixed amount. The fixed sleep this
-# replaces was the cause of intermittent failures under load: keystrokes arrived
-# before the app existed and reached the shell instead, where a filter query like
-# "> 0" is a redirection that silently created junk files in the repo root.
+# The session before it is killed, not asked to quit: cuadro ignores ctrl-c, and any
+# prompt that accepts typed text — search, filter, export — takes `q` as a character.
+# The command waits a moment before it starts, so the size is set before the first frame.
+# The session stays after the app exits, so assert_exited can look at what is left.
 launch() {
-  local cmd="$1" marker
-  LAUNCHES=$((LAUNCHES + 1))
-  marker="qa-shell-ready-$LAUNCHES"
-  tmux respawn-pane -k -t "$APP_PANE"; sleep 0.20
-  tmux send-keys -t "$APP_PANE" "clear; echo $marker" Enter
-  if ! await_pane "$marker" 10; then
-    echo "  FAIL [launch] shell never became ready for: $cmd"
-    FAIL=$((FAIL + 1)); FAILURES+=("[launch] shell not ready for '$cmd'")
+  local cmd="$1"
+  [ -n "$QA_SESSION" ] && rx kill "$QA_SESSION" >/dev/null 2>&1
+  QA_SESSION="$(rx new "$QA_LABEL" --cwd "$REPO_ROOT" --shell none --keep-open --env "HOME=$HOME" -- bash -c "sleep 0.3; $cmd")"
+  if [ -z "$QA_SESSION" ]; then
+    echo "  FAIL [launch] Rex made no session for: $cmd"
+    FAIL=$((FAIL + 1)); FAILURES+=("[launch] no session for '$cmd'")
     return 1
   fi
-  tmux send-keys -t "$APP_PANE" "$cmd" Enter
-  if ! await_app "$marker" 20; then
+  rx block call -s "$QA_SESSION" resize '{"columns":220,"rows":50}' >/dev/null
+  if ! await_app 20; then
     echo "  FAIL [launch] no frame painted for: $cmd"
     FAIL=$((FAIL + 1)); FAILURES+=("[launch] no frame for '$cmd'")
     return 1
@@ -157,19 +164,29 @@ assert_not_contains() {
   fi
 }
 
-# Clipboard helpers. drop_buffers clears tmux's paste-buffer stack so a stale
-# buffer cannot satisfy the next assertion.
-drop_buffers() { while tmux delete-buffer 2>/dev/null; do :; done; }
+# Clipboard helpers. Rex keeps what a program in the terminal copied, with a number
+# that grows by one per copy. drop_buffers notes the present number, so that a copy
+# made earlier cannot satisfy the next assertion.
+CLIP_SEEN=0
+clip_json() { rx block call -s "$QA_SESSION" clipboard_read 2>/dev/null; }
+clip_field() { python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], ""), end="")
+except Exception: pass' "$1"; }
+clip_text() {
+  local json; json="$(clip_json)"
+  [ "$(printf '%s' "$json" | clip_field id)" != "$CLIP_SEEN" ] && printf '%s' "$json" | clip_field data
+}
+drop_buffers() { CLIP_SEEN="$(clip_json | clip_field id)"; CLIP_SEEN="${CLIP_SEEN:-0}"; }
 
 assert_buffer_contains() {
   local label="$1" pattern="$2"
-  if tmux show-buffer 2>/dev/null | grep -qF -- "$pattern"; then
+  if clip_text | grep -qF -- "$pattern"; then
     echo "  PASS [$label]"
     PASS=$((PASS + 1))
   else
-    echo "  FAIL [$label] — clipboard buffer missing: '$pattern'"
+    echo "  FAIL [$label] — clipboard missing: '$pattern'"
     FAIL=$((FAIL + 1))
-    FAILURES+=("[$label] clipboard buffer missing '$pattern'")
+    FAILURES+=("[$label] clipboard missing '$pattern'")
   fi
 }
 
@@ -178,13 +195,15 @@ assert_buffer_contains() {
 # writing into the repo working tree.
 clear_line() {
   local n="${1:-40}"
-  for _ in $(seq 1 "$n"); do tmux send-keys -t "$APP_PANE" BSpace; done
+  local keys=() i
+  for i in $(seq 1 "$n"); do keys+=(backspace); done
+  rx send-key -s "$QA_SESSION" "${keys[@]}"
   sleep 0.20
 }
 
 assert_file_lines() {
   local label="$1" file="$2" expected="$3" actual
-  actual="$(wc -l < "$file" 2>/dev/null || echo missing)"
+  actual="$(wc -l < "$file" 2>/dev/null | tr -d ' ' || echo missing)"
   if [ "$actual" = "$expected" ]; then
     echo "  PASS [$label]"
     PASS=$((PASS + 1))
@@ -301,9 +320,14 @@ echo "=== Suite B2: Mouse ==="
 
 # mouse BUTTON X Y: a press and release at 1-based cell X,Y, in the SGR encoding
 # the app asks the terminal for. Sent as input, exactly what a terminal would send.
-# Buttons: 0 left, 2 right, 64 wheel up, 65 wheel down.
+# Buttons: 0 left, 2 right, 64 wheel up, 65 wheel down. A wheel notch is a press
+# only: a terminal sends no release for it, and one would count as a second notch.
 mouse() {
-  tmux send-keys -t "$APP_PANE" -l -- "$(printf '\033[<%s;%s;%sM\033[<%s;%s;%sm' "$1" "$2" "$3" "$1" "$2" "$3")"
+  if [ "$1" -ge 64 ]; then
+    rx send -s "$QA_SESSION" -- "$(printf '\033[<%s;%s;%sM' "$1" "$2" "$3")"
+  else
+    rx send -s "$QA_SESSION" -- "$(printf '\033[<%s;%s;%sM\033[<%s;%s;%sm' "$1" "$2" "$3" "$1" "$2" "$3")"
+  fi
   sleep "${4:-0.20}"
 }
 
@@ -324,7 +348,7 @@ assert_contains "B2/click-cell" "Row 3/100 | Col 3/12"
 # Drag from that cell two rows down and one column right: a block of 3 × 2. `y`
 # copies it with the column names. Button 32 is the left button held while moving.
 drag() {
-  tmux send-keys -t "$APP_PANE" -l -- "$(printf '\033[<0;%s;%sM\033[<32;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$3" "$4" "$3" "$4")"
+  rx send -s "$QA_SESSION" -- "$(printf '\033[<0;%s;%sM\033[<32;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$3" "$4" "$3" "$4")"
   sleep 0.25
 }
 drag 36 6 52 8
@@ -845,7 +869,7 @@ send "=" 0.4
 assert_contains "L/wide-autofit" "col"
 
 # L8: rapid keystrokes
-tmux send-keys -t "$APP_PANE" "jjjjjjjjjjkkkkkkkkkk" ""
+send "jjjjjjjjjjkkkkkkkkkk" 0
 sleep 0.4
 assert_contains "L/rapid-keys" "col"
 
@@ -899,7 +923,7 @@ quit
 echo ""
 echo "=== Suite O: Clipboard copy ==="
 
-# O1: y copies the selected cell — confirmed on screen and in tmux's paste buffer.
+# O1: y copies the selected cell — confirmed on screen and in the terminal's clipboard.
 start_app "tests/fixtures/orders.csv"
 drop_buffers
 send "y" 0.25
@@ -915,17 +939,18 @@ drop_buffers
 send "Y" 0.25
 assert_contains        "O/row-status" "Copied row"
 assert_buffer_contains "O/row-buffer" "Bob Smith"
-if tmux show-buffer 2>/dev/null | grep -q "$(printf '\t')"; then
+if clip_text | grep -q "$(printf '\t')"; then
   echo "  PASS [O/row-tab-separated]"
   PASS=$((PASS + 1))
 else
-  echo "  FAIL [O/row-tab-separated] — no tab in clipboard buffer"
+  echo "  FAIL [O/row-tab-separated] — no tab in the clipboard"
   FAIL=$((FAIL + 1))
-  FAILURES+=("[O/row-tab-separated] no tab in clipboard buffer")
+  FAILURES+=("[O/row-tab-separated] no tab in the clipboard")
 fi
 
-# O4: both keys are discoverable in the help popup ("Other" section, two pages down).
+# O4: both keys are discoverable in the help popup ("Other" section, three pages down).
 send "?" 0.30
+pgdn
 pgdn
 pgdn
 assert_contains "O/help-cell" "Copy cell to clipboard"
@@ -1039,13 +1064,8 @@ echo ""
 echo "=== Suite Y: Theme picker ==="
 
 # Start clean — remove any persisted state from a prior run.
-STATE_FILE="${HOME}/.config/cuadro/state.toml"
+STATE_FILE="$CONFIG_DIR/state.toml"
 rm -f "$STATE_FILE"
-
-# Reset cwd to repo root in case earlier suites left it elsewhere.
-tmux send-keys -t "$APP_PANE" C-c; sleep 0.10
-tmux send-keys -t "$APP_PANE" C-u; sleep 0.05
-tmux send-keys -t "$APP_PANE" "cd $REPO_ROOT" Enter; sleep 0.20
 
 # Y1: T opens the picker; the popup lists Base16 themes
 start_app "tests/fixtures/orders.csv"
@@ -1112,7 +1132,7 @@ esc
 quit
 
 # Y7: a theme file in the themes directory is known by name, and Enter keeps it
-THEMES_DIR="${HOME}/.config/cuadro/themes"
+THEMES_DIR="$CONFIG_DIR/themes"
 mkdir -p "$THEMES_DIR"
 cp "$QA_TMP/qa-paper.toml" "$THEMES_DIR/qa-paper.toml"
 start_app "--theme qa-paper tests/fixtures/orders.csv"
@@ -1161,15 +1181,16 @@ echo "=== Suite CTL: cuadro ctl ==="
 ok()  { echo "  PASS [$1]"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL [$1] — $2"; FAIL=$((FAIL + 1)); FAILURES+=("[$1] $2"); }
 
-# The socket of the cuadro in the qa pane, named after its pid. Every call passes it
-# with --socket, so another cuadro running on this machine cannot answer instead.
+# The socket of the cuadro under test, named after its pid. The apps under test have a
+# home folder of their own, so the only socket there belongs to the one that is running.
 SOCK=""
 find_socket() {
-  local pid d
+  local found i
   SOCK=""
-  pid="$(pgrep -P "$(tmux display -p -t "$APP_PANE" '#{pane_pid}')" -x cuadro)" || return 1
-  for d in "${XDG_RUNTIME_DIR:-/nonexistent}" "${XDG_CACHE_HOME:-$HOME/.cache}" "$HOME/Library/Caches"; do
-    [ -S "$d/cuadro/$pid.sock" ] && SOCK="$d/cuadro/$pid.sock" && return 0
+  for i in $(seq 40); do
+    found="$(ls "$SOCKET_DIR"/[0-9]*.sock 2>/dev/null | head -1)"
+    [ -S "$found" ] && SOCK="$found" && return 0
+    sleep 0.05
   done
   return 1
 }
@@ -1301,7 +1322,7 @@ assert_tab "TAB8b/empty"      '!invalid_params'    rename '{"title":" "}'
 # TAB9: Q quits with every tab, and the named socket goes with it.
 send "Q" 0.20
 assert_exited "TAB9/Q-quits"
-ls "${XDG_RUNTIME_DIR:-/nonexistent}/cuadro/$TAB_NAME.sock" "${XDG_CACHE_HOME:-$HOME/.cache}/cuadro/$TAB_NAME.sock" "$HOME/Library/Caches/cuadro/$TAB_NAME.sock" >/dev/null 2>&1 \
+ls "$SOCKET_DIR/$TAB_NAME.sock" >/dev/null 2>&1 \
   && bad "TAB9/socket-removed" "$TAB_NAME.sock left behind" || ok "TAB9/socket-removed"
 
 "$BINARY" --skill | grep -qx "name: cuadro" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: cuadro' frontmatter"
@@ -1323,5 +1344,5 @@ if [ "${#FAILURES[@]}" -gt 0 ]; then
 fi
 
 echo ""
-echo "All checks passed. Safe to release."
+echo "All checks passed."
 exit 0

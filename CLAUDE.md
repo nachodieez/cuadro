@@ -50,18 +50,36 @@ Never add a co-author line to a commit.
 cargo build && bash qa.sh
 ```
 
-`qa.sh` creates a tmux session named `qa` (or reuses one if it exists) and drives the binary
-through all 7 modes, every keybinding, all file formats, edge cases (0-row views, wide.csv),
-and the null fixture (`tests/fixtures/orders_nulls.csv`). CI runs it on every PR and push.
+`qa.sh` drives the binary through Rex, the terminal cuadro is written for: every app under
+test runs in a Rex session of its own that no window shows (`rex new`, `rex send`,
+`rex send-key`, `rex capture`, and the block methods `resize` and `clipboard_read`), with a
+home folder of its own so the real themes, kept theme and sockets are untouched. It covers
+every mode, every keybinding, all file formats, edge cases (0-row views, wide.csv) and the
+null fixture (`tests/fixtures/orders_nulls.csv`). It needs a running Rex, so CI does not run
+it: run it before a commit that changes what is on screen. Nothing uses tmux.
 
 When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
 
 Start every app in a test with `start_app` (or `launch` for a full shell command such as a
-stdin pipe). Both respawn the pane and poll until the TUI has actually painted — never send
+stdin pipe). Both start a fresh session and poll until the TUI has actually painted — never send
 keys after a bare `sleep`, because cuadro ignores ctrl-c and every prompt that accepts
 typed text (search, filter, export) takes `q` as a character rather than as a
-quit, so a previous app can still own the screen and the assertions will read the wrong
-frame.
+quit. A wheel notch in a test is a press only (`mouse 65 …`): a release would count as a
+second notch.
+
+## Terminal
+
+cuadro targets current terminals, Rex first, and may rely on what they offer. No fallbacks
+for tmux or old terminals. Rex 1.0.1 answers these (probed with DECRQM and the protocols'
+own queries): Kitty keyboard protocol, Kitty graphics, synchronized output (2026),
+colour-scheme reports (2031, and `CSI ? 996 n`), SGR and pixel mouse (1006, 1016), focus
+events (1004), bracketed paste (2004), in-band resize (2048), cell size in pixels
+(`CSI 16 t`), OSC 52 copy.
+
+In use today: OSC 52 (copy), SGR mouse, synchronized output around every frame. Planned:
+Kitty graphics for charts, colour-scheme reports so the theme follows light and dark by
+itself, the Kitty keyboard protocol (Shift with arrows to select), bracketed paste (a
+pasted list as a filter), focus events (dim the cursor in a pane without focus).
 
 ## Architecture
 
