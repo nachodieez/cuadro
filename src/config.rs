@@ -25,6 +25,10 @@ pub const MAX_TEXT_BYTES: usize = 10 * 1024 * 1024;
 /// pleasant filename.
 pub const STDIN_LABEL: &str = "<stdin>";
 
+/// Largest block of cells `y` copies from a selection. The copy travels through the
+/// terminal as one escape sequence, and terminals drop one that is too long.
+pub const MAX_COPY_CELLS: usize = 200_000;
+
 /// How long the event loops wait for a key before answering waiting `datasight ctl`
 /// requests: an idle TUI wakes 20 times a second, and a request waits at most this long.
 pub const CTL_POLL: std::time::Duration = std::time::Duration::from_millis(50);

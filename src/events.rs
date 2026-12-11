@@ -19,20 +19,28 @@ pub fn run_app(
     // A mouse that only moves changes nothing, and with capture on the terminal
     // reports every cell it crosses: those events must not each cost a frame.
     let mut redraw = true;
+    // A fast drag reports many cells at once. Only the last one is worth a frame,
+    // or the selection trails behind the pointer.
+    let mut dragging = false;
     while !tabs.should_quit {
         let mut draw = |tabs: &mut Tabs| {
             terminal
                 .draw(|frame| tabs.render(frame, frame.area()))
                 .map(drop)
         };
-        if redraw {
+        if redraw && !(dragging && event::poll(std::time::Duration::ZERO)?) {
             draw(&mut tabs)?;
+            redraw = false;
         }
-        redraw = true;
+        dragging = false;
         // Answer `datasight ctl` while waiting for a key. A request can close the
         // viewer (`quit`, or `close_tab` on the last tab): then there is no key to wait for.
         while !tabs.should_quit && !event::poll(config::CTL_POLL)? {
             if crate::ctl::serve_tabs(&rx, &mut tabs) && !tabs.should_quit {
+                draw(&mut tabs)?;
+            }
+            // A drag held past an edge keeps scrolling.
+            if !tabs.should_quit && tabs.app().drag_tick() {
                 draw(&mut tabs)?;
             }
         }
@@ -52,11 +60,20 @@ pub fn run_app(
                     dispatch_viewer_key(tabs.app(), &key);
                     tabs.after_key();
                 }
+                redraw = true;
             }
             event::Event::Mouse(mouse) => {
-                redraw = tabs.handle_mouse(&mouse) || dispatch_viewer_mouse(tabs.app(), &mouse)
+                // A drag that started in the table stays the table's, also over the tabs.
+                let in_drag = tabs.app().drag_anchor.is_some()
+                    && matches!(
+                        mouse.kind,
+                        event::MouseEventKind::Drag(_) | event::MouseEventKind::Up(_)
+                    );
+                dragging = in_drag;
+                redraw |= (!in_drag && tabs.handle_mouse(&mouse))
+                    || dispatch_viewer_mouse(tabs.app(), &mouse);
             }
-            _ => {}
+            _ => redraw = true,
         }
     }
     Ok(())
@@ -80,6 +97,16 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
         Kind::ScrollUp if mouse.modifiers.contains(event::KeyModifiers::SHIFT) => Kind::ScrollLeft,
         kind => kind,
     };
+    // Holding the left button and moving selects a block of cells.
+    match kind {
+        Kind::Drag(MouseButton::Left) => return app.drag_to(x, y),
+        Kind::Up(MouseButton::Left) => {
+            app.end_drag();
+            return false;
+        }
+        Kind::Down(_) => app.end_drag(),
+        _ => {}
+    }
     if !matches!(
         kind,
         Kind::Down(_) | Kind::ScrollDown | Kind::ScrollUp | Kind::ScrollLeft | Kind::ScrollRight
@@ -105,9 +132,13 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
                 Some(TableHit::Cell(row, col)) => {
                     app.state.select(Some(row));
                     app.state.select_column(Some(col));
+                    // A click ends a selection; a drag from here starts one.
+                    app.selection_anchor = None;
+                    app.drag_anchor = Some((row, col));
                 }
                 // The header is where a spreadsheet keeps its filter button.
                 Some(TableHit::Header(col)) => {
+                    app.clear_selection();
                     app.state.select_column(Some(col));
                     open_unique_values(app);
                 }
@@ -115,6 +146,7 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
             },
             Kind::Down(MouseButton::Right) => match app.table_hit(x, y) {
                 Some(TableHit::Header(col)) => {
+                    app.clear_selection();
                     app.state.select_column(Some(col));
                     app.sort_by_column();
                 }
@@ -148,6 +180,7 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
         // Prompts take typed text only, and a chart has nothing to point at.
         _ => return false,
     }
+    app.show_selection_status();
     true
 }
 
@@ -157,7 +190,35 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
 pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
     // Transient messages live for exactly one keystroke.
     app.status = None;
+    app.end_drag();
 
+    // A selection lasts while the cursor moves and while it is copied. Any other key
+    // may change the rows or the columns under it, so it ends the selection.
+    if app.mode == Mode::Normal && !app.show_help {
+        use event::KeyCode as K;
+        let keeps = matches!(
+            key.code,
+            K::Down
+                | K::Up
+                | K::Left
+                | K::Right
+                | K::Tab
+                | K::BackTab
+                | K::PageDown
+                | K::PageUp
+                | K::Home
+                | K::End
+                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'v')
+        );
+        if !keeps {
+            app.clear_selection();
+        }
+    }
+    dispatch_viewer_key_in_mode(app, key);
+    app.show_selection_status();
+}
+
+fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
     match app.mode {
         Mode::Normal if app.show_help => match key.code {
             event::KeyCode::Char('j') | event::KeyCode::Down => {
@@ -194,6 +255,9 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::PageUp => app.scroll_up_rows(config::PAGE_SCROLL_AMOUNT),
             event::KeyCode::Home => app.select_first_row(),
             event::KeyCode::End => app.select_last_row(),
+            event::KeyCode::Char('v') => app.toggle_selection(),
+            event::KeyCode::Char('y') if app.selection().is_some() => app.copy_selection(false),
+            event::KeyCode::Char('Y') if app.selection().is_some() => app.copy_selection(true),
             event::KeyCode::Char('y') => app.copy_cell(),
             event::KeyCode::Char('Y') => app.copy_row(),
             event::KeyCode::Char('_') => autofit_column(app),
@@ -941,6 +1005,200 @@ mod tests {
         assert_eq!(app.unique_values.state.selected(), Some(1));
         assert!(mouse(&mut app, event::MouseEventKind::ScrollUp, 0, 0));
         assert_eq!(app.unique_values.state.selected(), Some(0));
+    }
+
+    fn drag(app: &mut App, x: u16, y: u16) -> bool {
+        mouse(
+            app,
+            event::MouseEventKind::Drag(event::MouseButton::Left),
+            x,
+            y,
+        )
+    }
+
+    /// Screen position of a cell of the frame `draw` made.
+    fn cell_xy(app: &App, row: usize, col: usize) -> (u16, u16) {
+        let layout = &app.table_layout;
+        (layout.columns[col].0, layout.area.y + 3 + row as u16)
+    }
+
+    #[test]
+    fn dragging_selects_a_block_and_y_copies_it_with_the_column_names() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        let (x0, y0) = cell_xy(&app, 1, 0);
+        let (x1, y1) = cell_xy(&app, 3, 1);
+        assert!(click(&mut app, x0, y0));
+        assert_eq!(app.selection(), None);
+        assert!(drag(&mut app, x1, y1));
+        assert_eq!(app.selection(), Some((1, 3, 0, 1)));
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("3 rows × 2 columns"));
+        // The same cell again changes nothing, so no redraw.
+        assert!(!drag(&mut app, x1, y1));
+        // Letting go keeps the selection; moving the pointer afterwards does not grow it.
+        assert!(!mouse(
+            &mut app,
+            event::MouseEventKind::Up(event::MouseButton::Left),
+            x1,
+            y1
+        ));
+        assert!(!drag(&mut app, x0, y0));
+        assert_eq!(app.selection(), Some((1, 3, 0, 1)));
+
+        type_keys(&mut app, "y");
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("Copied 3 rows × 2 columns"));
+        assert_eq!(
+            crate::clipboard::block_text(&app.view, 1..=3, 0..=1).unwrap(),
+            "dept\tsal\neng\t2\neng\t3\nhr\t4"
+        );
+        // A copy keeps the selection; a click ends it.
+        assert_eq!(app.selection(), Some((1, 3, 0, 1)));
+        assert!(click(&mut app, x0, y0));
+        assert_eq!(app.selection(), None);
+    }
+
+    #[test]
+    fn the_selected_block_is_shaded_and_nothing_else() {
+        let mut app = make_dept_app();
+        app.state.select(Some(1));
+        type_keys(&mut app, "vjl");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let sel = crate::ui::selection_color(app.theme);
+        let bg = |row: usize, col: usize| {
+            let (x, y) = cell_xy(&app, row, col);
+            terminal.backend().buffer()[(x, y)].bg
+        };
+        // Rows 1 to 2 of both columns; the cursor is at row 2 of the second column.
+        assert_eq!(bg(1, 0), sel);
+        assert_eq!(bg(1, 1), sel);
+        // The cursor's own row is shaded too, up to the cursor, drawn in the accent.
+        assert_eq!(bg(2, 0), sel);
+        assert_eq!(bg(2, 1), app.theme.accent);
+        // The gap between the two columns belongs to the block.
+        let gap = (app.table_layout.columns[0].1, cell_xy(&app, 1, 0).1);
+        assert_eq!(terminal.backend().buffer()[gap].bg, sel);
+        for col in 0..2 {
+            assert_ne!(bg(0, col), sel);
+            assert_ne!(bg(3, col), sel);
+        }
+    }
+
+    #[test]
+    fn a_drag_held_past_the_bottom_keeps_scrolling_without_the_pointer_moving() {
+        let df = df!("n" => (0..200i64).collect::<Vec<_>>()).unwrap();
+        let mut app = App::new(df, "long.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        draw(&mut app);
+        let (x0, y0) = cell_xy(&app, 2, 0);
+        click(&mut app, x0, y0);
+        // Inside the rows a tick does nothing.
+        drag(&mut app, x0, y0 + 2);
+        assert!(!app.drag_tick());
+        // Past the last row every tick takes one more row.
+        assert!(drag(&mut app, x0, 23));
+        let mut last = app.state.selected().unwrap();
+        for _ in 0..5 {
+            draw(&mut app);
+            assert!(app.drag_tick());
+            let now = app.state.selected().unwrap();
+            assert_eq!(now, last + 1);
+            last = now;
+        }
+        assert_eq!(app.selection(), Some((2, last, 0, 0)));
+        // Letting go stops it.
+        mouse(
+            &mut app,
+            event::MouseEventKind::Up(event::MouseButton::Left),
+            x0,
+            23,
+        );
+        assert!(!app.drag_tick());
+    }
+
+    #[test]
+    fn dragging_back_to_the_first_cell_leaves_no_selection() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        let (x0, y0) = cell_xy(&app, 1, 0);
+        let (x1, y1) = cell_xy(&app, 2, 1);
+        click(&mut app, x0, y0);
+        drag(&mut app, x1, y1);
+        assert!(drag(&mut app, x0, y0));
+        assert_eq!(app.selection(), None);
+        assert_eq!(app.state.selected(), Some(1));
+    }
+
+    #[test]
+    fn dragging_past_an_edge_stays_inside_the_table() {
+        let mut app = make_dept_app();
+        draw(&mut app);
+        let (x0, y0) = cell_xy(&app, 2, 0);
+        click(&mut app, x0, y0);
+        // Far below and to the right: the last row and the last column.
+        assert!(drag(&mut app, 79, 23));
+        assert_eq!(app.selection(), Some((2, 5, 0, 1)));
+        // Above the first row and left of the first column.
+        assert!(drag(&mut app, 0, 0));
+        assert_eq!(app.selection(), Some((0, 2, 0, 0)));
+    }
+
+    #[test]
+    fn v_selects_with_the_keys_and_other_keys_end_the_selection() {
+        let mut app = make_dept_app();
+        app.state.select(Some(0));
+        type_keys(&mut app, "vjjl");
+        assert_eq!(app.selection(), Some((0, 2, 0, 1)));
+        // Y copies every column of the selected rows.
+        app.state.select_column(Some(0));
+        type_keys(&mut app, "Y");
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("Copied 3 rows × 2 columns"));
+        // Sorting moves the rows, so the selection ends.
+        type_keys(&mut app, "s");
+        assert_eq!(app.selection(), None);
+        type_keys(&mut app, "vj");
+        assert!(app.selection().is_some());
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.selection(), None);
+        // A selection of one cell copies the value alone, without the column name.
+        type_keys(&mut app, "vy");
+        assert!(app.status.as_deref().unwrap().contains("Copied cell"));
+        press(&mut app, KeyCode::Esc);
+        // v a second time ends it too.
+        type_keys(&mut app, "vjv");
+        assert_eq!(app.selection(), None);
+        // Without a selection y and Y copy the cell and the row as before.
+        type_keys(&mut app, "y");
+        assert!(app.status.as_deref().unwrap().contains("Copied cell"));
+    }
+
+    #[test]
+    fn a_selection_too_large_is_not_copied() {
+        let n = crate::config::MAX_COPY_CELLS + 1;
+        let df = df!("a" => (0..n as i64).collect::<Vec<_>>()).unwrap();
+        let mut app = App::new(df, "big.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        type_keys(&mut app, "vGy");
+        assert!(app.status.as_deref().unwrap().contains("Too much to copy"));
     }
 
     #[test]

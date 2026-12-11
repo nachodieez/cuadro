@@ -39,6 +39,45 @@ pub fn row_text(df: &DataFrame, row: usize) -> Option<String> {
     Some(cells.join("\t"))
 }
 
+/// A block of cells with the column names on top: one line per row, tab-separated, so
+/// it pastes into a spreadsheet as a table. `rows` and `cols` are inclusive ranges.
+///
+/// A tab or a line break inside a cell would shift the cells after it, so each becomes
+/// a space.
+///
+/// Returns `None` if the block reaches outside the frame.
+pub fn block_text(
+    df: &DataFrame,
+    rows: std::ops::RangeInclusive<usize>,
+    cols: std::ops::RangeInclusive<usize>,
+) -> Option<String> {
+    let (first, last) = (*rows.start(), *rows.end());
+    if first > last || last >= df.height() || cols.start() > cols.end() {
+        return None;
+    }
+    let len = last - first + 1;
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let mut lines = vec![Vec::new(); len + 1];
+    for col in cols {
+        let column = df.get_columns().get(col)?;
+        lines[0].push(clean(column.name()));
+        // Cast the rows of the block only, once per column.
+        let s = column.as_materialized_series().slice(first as i64, len);
+        let str_s = s.cast(&DataType::String).ok()?;
+        let ca = str_s.str().ok()?;
+        for (i, line) in lines[1..].iter_mut().enumerate() {
+            line.push(clean(ca.get(i).unwrap_or_default()));
+        }
+    }
+    Some(
+        lines
+            .iter()
+            .map(|cells| cells.join("\t"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// Hand `text` to the terminal's clipboard via OSC 52.
 ///
 /// Writes straight to stdout rather than through ratatui's backend: OSC 52 is
@@ -131,6 +170,52 @@ mod tests {
         ]
         .unwrap();
         assert_eq!(row_text(&df, 0).as_deref(), Some("x\t\tz"));
+    }
+
+    #[test]
+    fn test_block_text_has_the_column_names_on_top() {
+        let df = frame();
+        let names: Vec<String> = df
+            .get_column_names()
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        let text = block_text(&df, 0..=1, 0..=1).unwrap();
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], format!("{}\t{}", names[0], names[1]));
+        assert_eq!(
+            lines[1],
+            format!(
+                "{}\t{}",
+                cell_text(&df, 0, 0).unwrap(),
+                cell_text(&df, 0, 1).unwrap()
+            )
+        );
+        assert_eq!(
+            lines[2],
+            format!(
+                "{}\t{}",
+                cell_text(&df, 1, 0).unwrap(),
+                cell_text(&df, 1, 1).unwrap()
+            )
+        );
+    }
+
+    #[test]
+    fn test_block_text_keeps_one_line_per_row() {
+        let df = df!("a" => ["x\ty", "p\nq"], "b" => [Some(1), None]).unwrap();
+        assert_eq!(
+            block_text(&df, 0..=1, 0..=1).unwrap(),
+            "a\tb\nx y\t1\np q\t"
+        );
+    }
+
+    #[test]
+    fn test_block_text_out_of_range() {
+        let df = frame();
+        assert!(block_text(&df, 0..=df.height(), 0..=0).is_none());
+        assert!(block_text(&df, 0..=0, 0..=df.width()).is_none());
     }
 
     #[test]

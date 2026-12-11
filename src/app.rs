@@ -225,6 +225,14 @@ pub struct App {
     pub columns_view: ColumnsViewState,
     pub viewport: ViewportState,
     pub table_layout: TableLayout,
+    /// The corner of the selected block opposite the cursor, `(row, column)`. `None`
+    /// when only the cursor's cell is selected. See [`App::selection`].
+    pub selection_anchor: Option<(usize, usize)>,
+    /// The cell the left button went down on, while it is held.
+    pub drag_anchor: Option<(usize, usize)>,
+    /// Where the pointer was last seen during a drag, for [`App::drag_tick`].
+    pub drag_pointer: Option<(u16, u16)>,
+    drag_ticks: u8,
     pub theme: &'static Theme,
     pub picker: Option<ThemePicker>,
     /// Transient one-line message shown in place of the shortcut bar.
@@ -495,6 +503,10 @@ impl App {
             columns_view: ColumnsViewState::default(),
             viewport: ViewportState::default(),
             table_layout: TableLayout::default(),
+            selection_anchor: None,
+            drag_anchor: None,
+            drag_pointer: None,
+            drag_ticks: 0,
             theme,
             picker: None,
             status: None,
@@ -896,6 +908,180 @@ impl App {
             Ok(()) => format!(" ✓ Copied row — {} columns ", self.view.width()),
             Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
         });
+    }
+
+    /// The selected block as `(first row, last row, first column, last column)`, all
+    /// inclusive: the rectangle between the anchor and the cursor, kept inside the view.
+    pub fn selection(&self) -> Option<(usize, usize, usize, usize)> {
+        let (anchor_row, anchor_col) = self.selection_anchor?;
+        let (row, col) = (self.state.selected()?, self.state.selected_column()?);
+        let (max_row, max_col) = (
+            self.view.height().checked_sub(1)?,
+            self.view.width().checked_sub(1)?,
+        );
+        let (anchor_row, row) = (anchor_row.min(max_row), row.min(max_row));
+        let (anchor_col, col) = (anchor_col.min(max_col), col.min(max_col));
+        Some((
+            anchor_row.min(row),
+            anchor_row.max(row),
+            anchor_col.min(col),
+            anchor_col.max(col),
+        ))
+    }
+
+    /// Starts a selection at the cursor, or ends the one in progress.
+    pub fn toggle_selection(&mut self) {
+        self.selection_anchor = match self.selection_anchor {
+            Some(_) => None,
+            None => self.state.selected().zip(self.state.selected_column()),
+        };
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection_anchor = None;
+        self.end_drag();
+    }
+
+    /// The button came up, or something else took over: the selection stays.
+    pub fn end_drag(&mut self) {
+        self.drag_anchor = None;
+        self.drag_pointer = None;
+    }
+
+    /// Called on every idle tick of the event loop. While the button is held with the
+    /// pointer past an edge of the rows or the columns, the selection keeps growing
+    /// that way without the pointer having to move: rows on every tick, columns on
+    /// every fourth, which is about as fast as the eye follows them. Returns whether
+    /// anything changed.
+    pub fn drag_tick(&mut self) -> bool {
+        let Some((x, y)) = self.drag_pointer else {
+            return false;
+        };
+        let layout = &self.table_layout;
+        let (Some(&(first_x, ..)), Some(&(_, last_end, _))) =
+            (layout.columns.first(), layout.columns.last())
+        else {
+            return false;
+        };
+        let first_row_y = layout.area.y + 3;
+        let outside_rows = y < first_row_y || y >= first_row_y + layout.rows as u16;
+        let outside_cols = x < first_x || x > last_end;
+        if !outside_rows && !outside_cols {
+            return false;
+        }
+        self.drag_ticks = self.drag_ticks.wrapping_add(1);
+        let x = if outside_cols && self.drag_ticks % 4 != 0 {
+            x.clamp(first_x, last_end)
+        } else {
+            x
+        };
+        let pointer = self.drag_pointer;
+        let changed = self.drag_to(x, y);
+        self.drag_pointer = pointer;
+        changed
+    }
+
+    /// Says what is selected and how to copy it, unless there is a message already.
+    pub fn show_selection_status(&mut self) {
+        if self.status.is_some() || self.mode != Mode::Normal {
+            return;
+        }
+        if let Some((r0, r1, c0, c1)) = self.selection() {
+            self.status = Some(format!(
+                " {} rows × {} columns selected · y copy · Y copy whole rows · Esc clear ",
+                r1 - r0 + 1,
+                c1 - c0 + 1
+            ));
+        }
+    }
+
+    /// Copies the selected block with the column names on top, or with `whole_rows`
+    /// every column of the selected rows, and reports the result in `status`.
+    pub fn copy_selection(&mut self, whole_rows: bool) {
+        let Some((r0, r1, mut c0, mut c1)) = self.selection() else {
+            return;
+        };
+        if whole_rows {
+            (c0, c1) = (0, self.view.width().saturating_sub(1));
+        }
+        let (rows, cols) = (r1 - r0 + 1, c1 - c0 + 1);
+        // One value is copied bare: a column name on top of it is only in the way.
+        if rows == 1 && cols == 1 {
+            return self.copy_cell();
+        }
+        if rows.saturating_mul(cols) > crate::config::MAX_COPY_CELLS {
+            self.status = Some(format!(
+                " ✗ Too much to copy ({} rows × {} columns) — press w to save a file ",
+                rows, cols
+            ));
+            return;
+        }
+        let Some(text) = crate::clipboard::block_text(&self.view, r0..=r1, c0..=c1) else {
+            return;
+        };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(
+                " ✓ Copied {} rows × {} columns with column names ",
+                rows, cols
+            ),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
+    /// Moves the cursor to the cell under a dragged pointer and selects the block from
+    /// the cell the button went down on. Past an edge of the table the cursor steps one
+    /// row or column that way, so a drag scrolls. Returns whether anything changed.
+    pub fn drag_to(&mut self, x: u16, y: u16) -> bool {
+        let Some(anchor) = self.drag_anchor else {
+            return false;
+        };
+        if self.mode != Mode::Normal || self.show_help {
+            return false;
+        }
+        self.drag_pointer = Some((x, y));
+        let layout = &self.table_layout;
+        let (Some(max_row), Some(max_col)) = (
+            self.view.height().checked_sub(1),
+            self.headers.len().checked_sub(1),
+        ) else {
+            return false;
+        };
+        let (Some(&(first_x, _, first_col)), Some(&(_, last_end, last_col))) =
+            (layout.columns.first(), layout.columns.last())
+        else {
+            return false;
+        };
+        let first_row_y = layout.area.y + 3;
+        let row = match y.checked_sub(first_row_y) {
+            None => self.viewport.row.saturating_sub(1),
+            Some(dy) => self.viewport.row + (dy as usize).min(layout.rows),
+        }
+        .min(max_row);
+        let col = if x < first_x {
+            first_col.saturating_sub(1)
+        } else if x > last_end {
+            last_col + 1
+        } else {
+            // The gap after a column counts as that column.
+            layout
+                .columns
+                .iter()
+                .find(|(_, to, _)| x <= *to)
+                .map_or(last_col, |&(_, _, col)| col)
+        }
+        .min(max_col);
+
+        let cursor = (self.state.selected(), self.state.selected_column());
+        let anchor = Some(anchor).filter(|&a| a != (row, col));
+        if cursor == (Some(row), Some(col)) && anchor == self.selection_anchor {
+            return false;
+        }
+        self.state.select(Some(row));
+        self.state.select_column(Some(col));
+        self.selection_anchor = anchor;
+        self.status = None;
+        self.show_selection_status();
+        true
     }
 
     /// Writes the current view to `path` as CSV and reports the result in `status`.

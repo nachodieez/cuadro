@@ -323,6 +323,22 @@ assert_contains "B2/wheel-up" "Row 4/100"
 mouse 0 36 6
 assert_contains "B2/click-cell" "Row 3/100 | Col 3/12"
 
+# Drag from that cell two rows down and one column right: a block of 3 × 2. `y`
+# copies it with the column names. Button 32 is the left button held while moving.
+drag() {
+  tmux send-keys -t "$APP_PANE" -l -- "$(printf '\033[<0;%s;%sM\033[<32;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$3" "$4" "$3" "$4")"
+  sleep 0.25
+}
+drag 36 6 52 8
+assert_contains "B2/drag-selects" "3 rows × 2 columns selected"
+send "y" 0.25
+assert_contains "B2/drag-copy" "Copied 3 rows × 2 columns with column names"
+esc
+send "vjl" 0.25
+assert_contains "B2/v-selects" "2 rows × 2 columns selected"
+esc
+mouse 0 36 6
+
 # Right-click a header sorts by that column.
 mouse 2 36 2
 assert_contains "B2/right-click-sort" "Sort: customer_id"

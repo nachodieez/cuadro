@@ -25,12 +25,13 @@ filtering, sorting and the popups below all use it.
 |---|---|
 | Wheel | Scroll three rows at a time. With <kbd>Shift</kbd>, or a sideways wheel: move a column |
 | Click a cell | Go to it |
+| Drag across cells | Select a block, to [copy it with the column names](copy-and-export.md#copy-a-block-of-cells) |
 | Click a column's name | Open its [unique values](finding-rows.md#unique-values-pick-from-a-list) to tick and filter |
 | Right-click a column's name | Sort by it, like <kbd>s</kbd> |
 
 The wheel also scrolls the help, the unique values list and the column inspector.
 
-While datasight uses the mouse, dragging no longer selects text the way it does in a
+While datasight uses the mouse, dragging selects cells, not text the way it does in a
 shell. Most terminals still select when you hold <kbd>Shift</kbd> (<kbd>Option</kbd>
 in some macOS terminals) while dragging. To give the mouse back to the terminal
 altogether, start with `--no-mouse`:

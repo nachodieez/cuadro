@@ -140,6 +140,8 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
+    let selection = app.selection();
+    let selection_bg = selection_color(theme);
     let rows: Vec<Row> = (0..slice_len)
         .map(|i| {
             let abs_row = app.viewport.row + i;
@@ -184,8 +186,16 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
                 .border_style(Style::default().fg(theme.border_idle))
                 .style(Style::default().bg(theme.bg)),
         )
-        .row_highlight_style(Style::default().bg(theme.bg_alt))
-        .column_highlight_style(Style::default().bg(theme.bg_sel))
+        // The shades of the cursor's row and column are drawn over the cells: with a
+        // selection they would wipe its colour from that row and blur its outline.
+        .row_highlight_style(match selection {
+            Some(_) => Style::default(),
+            None => Style::default().bg(theme.bg_alt),
+        })
+        .column_highlight_style(match selection {
+            Some(_) => Style::default(),
+            None => Style::default().bg(theme.bg_sel),
+        })
         .cell_highlight_style(
             Style::default()
                 .bg(theme.accent)
@@ -201,6 +211,43 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
     render_state.select(Some(selected.saturating_sub(app.viewport.row)));
     render_state.select_column(Some(selected_col.saturating_sub(app.viewport.col)));
     frame.render_stateful_widget(table, chunks[0], &mut render_state);
+
+    // The selected block is painted over the finished table as one rectangle, the gaps
+    // between its columns included, so it reads as a block and not as stripes. The
+    // cursor's cell keeps its own colour and marks the corner that moves.
+    if let Some((r0, r1, c0, c1)) = selection {
+        let layout = &app.table_layout;
+        let mut span = layout
+            .columns
+            .iter()
+            .filter(|(_, _, col)| (c0..=c1).contains(col));
+        if let Some(&(from, mut to, _)) = span.next() {
+            if let Some(&(_, last_to, _)) = span.next_back() {
+                to = last_to;
+            }
+            let cursor_x = layout
+                .columns
+                .iter()
+                .find(|(_, _, col)| *col == selected_col)
+                .map_or(0..0, |&(from, to, _)| from..to);
+            let buffer = frame.buffer_mut();
+            for i in 0..layout.rows {
+                let abs_row = app.viewport.row + i;
+                if !(r0..=r1).contains(&abs_row) {
+                    continue;
+                }
+                let y = layout.area.y + 3 + i as u16;
+                for x in from..to {
+                    if abs_row == selected && cursor_x.contains(&x) {
+                        continue;
+                    }
+                    if let Some(cell) = buffer.cell_mut((x, y)) {
+                        cell.set_bg(selection_bg);
+                    }
+                }
+            }
+        }
+    }
     frame.render_widget(bar, chunks[1]);
     frame.render_widget(Paragraph::new(shortcut_bar(app, theme)), chunks[2]);
 
@@ -220,6 +267,19 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         if let Some(ref picker) = app.picker {
             crate::theme_picker::render_picker(frame, area, picker, app.theme);
         }
+    }
+}
+
+/// Background of a selected block: the accent mixed into the background, so the block
+/// is one clear tint on plain and striped rows alike and the text keeps its colour.
+/// A theme without true colours falls back to its selection shade.
+pub(crate) fn selection_color(theme: &Theme) -> Color {
+    match (theme.accent, theme.bg) {
+        (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) => {
+            let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 7) / 10) as u8;
+            Color::Rgb(mix(ar, br), mix(ag, bg), mix(ab, bb))
+        }
+        _ => theme.bg_sel,
     }
 }
 
@@ -923,6 +983,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         section("Mouse"),
         key("Wheel", "Scroll rows (Shift: columns)"),
         key("Click", "Go to the cell"),
+        key("Drag", "Select a block of cells (y copies it)"),
         key("Click header", "Unique values of that column"),
         key("", "  click a value to tick it, then OK"),
         key("Right-click", "On a header: sort by that column"),
@@ -939,6 +1000,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("-/+", "Narrow / widen current column"),
         key("y", "Copy cell to clipboard"),
         key("Y", "Copy row to clipboard (tab-separated)"),
+        key("v", "Select a block: move to grow it, Esc ends it"),
+        key("", "  y copies the block with column names, Y whole rows"),
         key("e", "Toggle column stats popup"),
         key("?", "Toggle this help"),
         key("q", "Quit"),

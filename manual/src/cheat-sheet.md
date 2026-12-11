@@ -27,6 +27,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 | <kbd>_</kbd> | Fit this column (again: reset) |
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row |
+| <kbd>v</kbd> | Select a block of cells; then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
 | <kbd>w</kbd> | Save the view as CSV |
 | <kbd>T</kbd> | Change theme |
 | <kbd>?</kbd> | Help |
@@ -60,6 +61,7 @@ Every key on one page. Press <kbd>?</kbd> inside datasight for the same list.
 |---|---|
 | Wheel | Scroll rows. With <kbd>Shift</kbd>: columns |
 | Click a cell | Go to it |
+| Drag across cells | Select a block; <kbd>y</kbd> copies it with the column names |
 | Click a column's name | Unique values of that column |
 | Click a value, then **OK** | Tick it, then filter |
 | Right-click a column's name | Sort by it |
