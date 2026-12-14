@@ -662,6 +662,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         toggle_selected_unique_value(app)
                     }
                     event::KeyCode::Char('a') => app.toggle_all_unique_values(),
+                    event::KeyCode::Char('C') => app.copy_unique_values_as_sql(),
+                    event::KeyCode::Char('m') => app.cycle_unique_measure(),
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.unique_values.state.select_next()
                     }
@@ -2397,6 +2399,106 @@ mod tests {
         assert!(stats.percentiles.is_empty());
         press(&mut app, KeyCode::Esc);
         assert!(!app.show_stats);
+    }
+
+    #[test]
+    fn the_value_list_shows_each_value_share_of_the_rows() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let screen: String = (0..24)
+            .map(|y| {
+                (0..80)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        let eng = screen
+            .lines()
+            .find(|l| l.contains("eng") && l.contains('%'))
+            .unwrap();
+        assert!(eng.contains("3  50.0%"), "{eng}");
+        let ops = screen
+            .lines()
+            .find(|l| l.contains("ops") && l.contains('%'))
+            .unwrap();
+        assert!(ops.contains("1  16.7%"), "{ops}");
+        assert!(screen.contains("% rows"), "{screen}");
+    }
+
+    #[test]
+    fn capital_c_in_the_value_list_copies_the_ticked_values_as_sql() {
+        let mut app = make_dept_app();
+        // Nothing ticked: the value under the cursor.
+        type_keys(&mut app, "uC");
+        assert_eq!(app.mode, Mode::UniqueValues);
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 1 value of dept as a SQL list ")
+        );
+        type_keys(&mut app, " jj C");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 2 values of dept as a SQL list ")
+        );
+        assert_eq!(
+            app.unique_values_sql(),
+            Some(("('eng', 'ops')".to_string(), 2))
+        );
+    }
+
+    #[test]
+    fn m_in_the_value_list_sums_a_number_column_for_each_value() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "u ");
+        type_keys(&mut app, "m");
+        assert_eq!(app.unique_values.measure, Some(1));
+        let (sums, total) = app.unique_values.sums.clone().unwrap();
+        assert_eq!(
+            (sums["eng"], sums["hr"], sums["ops"], total),
+            (6.0, 9.0, 6.0, 21.0)
+        );
+        // The tick stays.
+        assert!(app.unique_values.checked.contains("eng"));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let screen: String = (0..24)
+            .map(|y| {
+                (0..80)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        assert!(screen.contains("Σ sal"), "{screen}");
+        let hr = screen
+            .lines()
+            .find(|l| l.contains("hr") && l.contains('%'))
+            .unwrap();
+        assert!(hr.contains("9  42.9%"), "{hr}");
+        // Again: the next number column; there is none, so no sum.
+        type_keys(&mut app, "m");
+        assert_eq!(app.unique_values.measure, None);
+        assert!(app.unique_values.sums.is_none());
+        // Over the rows the counts are over: a reopened list leaves out its own filter.
+        press(&mut app, KeyCode::Enter);
+        type_keys(&mut app, "um");
+        assert_eq!(app.unique_values.sums.as_ref().unwrap().1, 21.0);
+        assert_eq!(app.view.height(), 3);
     }
 
     #[test]

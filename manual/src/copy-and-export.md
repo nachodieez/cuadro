@@ -45,6 +45,7 @@ The rows you found are often the start of the next query. Two keys copy them in 
 |---|---|
 | <kbd>C</kbd> | The different values of the column under the cursor, in every row the filters leave, as a list for `IN`: `('North', 'South')`. With a [selected block](#copy-a-block-of-cells), the values of the block |
 | <kbd>W</kbd> | The filters as a `WHERE`, one condition per line |
+| <kbd>C</kbd> in the [value list](finding-rows.md#unique-values-pick-from-a-list) | The ticked values, or the one under the cursor |
 
 In the list each value comes once, in the order it is first met. Numbers are written
 bare and everything else in single quotes, with a quote inside a value doubled. Empty

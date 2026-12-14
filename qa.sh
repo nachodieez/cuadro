@@ -1601,6 +1601,30 @@ ls "$SOCKET_DIR/$TAB_NAME.sock" >/dev/null 2>&1 \
 
 "$BINARY" --skill | grep -qx "name: cuadro" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: cuadro' frontmatter"
 
+# ── Suite LIST: shares, sums and SQL in the value list ───────────────────────
+echo ""
+echo "=== Suite LIST: shares, sums and SQL in the value list ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+send "u" 0.30
+assert_contains "LIST/share-head" "% rows"
+assert_contains "LIST/share-south" "South  *27  *27.0%"
+# m sums the first number column that is not an id: quantity.
+send "m" 0.30
+assert_contains "LIST/sum-head" "Σ quantity"
+send "m" 0.30
+send "m" 0.30
+assert_contains "LIST/sum-third" "Σ total_amount"
+drop_buffers
+send " " 0.15
+send "j " 0.15
+send "C" 0.30
+assert_contains        "LIST/copy-status" "Copied 2 values of region as a SQL list"
+assert_buffer_contains "LIST/copy-text"   "('South', "
+esc
+quit
+
 # ── Suite CMP: compare two tabs ──────────────────────────────────────────────
 echo ""
 echo "=== Suite CMP: compare two tabs ==="

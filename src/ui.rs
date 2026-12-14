@@ -779,6 +779,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
                         ("j / k", "Navigate"),
                         ("Space", "Tick"),
                         ("a", "All"),
+                        ("m", "Sum a column"),
+                        ("C", "Copy as SQL"),
                         ("Enter", "Apply filter"),
                         ("Esc", "Close"),
                     ][..],
@@ -1303,6 +1305,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("u", "Unique values popup (searchable, Enter to filter)"),
         key(
             "",
+            "  with each value's share of the rows; m sums a column too",
+        ),
+        key("", "  C copies the ticked values as a SQL list"),
+        key(
+            "",
             "  Space ticks values, a ticks all: Enter keeps the ticked",
         ),
         key(
@@ -1363,12 +1370,68 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let count_w = uv
         .values
         .iter()
-        .map(|(_, c)| c.to_string().len())
+        .map(|(_, c)| crate::app::group_digits(&c.to_string()).len())
         .max()
         .unwrap_or(0)
         .max(5) as u16;
+    // Each value's share of the rows counted, as a spreadsheet's pivot shows it.
+    let share = |count: usize| match uv.total {
+        0 => String::new(),
+        total => {
+            let pct = 100.0 * count as f64 / total as f64;
+            if pct > 0.0 && pct < 0.1 {
+                "<0.1%".to_string()
+            } else {
+                format!("{pct:.1}%")
+            }
+        }
+    };
+    let share_w = 6u16;
+    // With a measure (`m`): its sum for each value and that sum's share of the whole.
+    let measure = uv.measure.and_then(|m| app.headers.get(m));
+    let measure_integer = uv
+        .measure
+        .and_then(|m| app.view.get_columns().get(m))
+        .is_some_and(|c| c.dtype().is_integer());
+    let sums = uv.sums.as_ref().filter(|_| measure.is_some());
+    let sum_of = |value: &str| {
+        sums.map(|(by_value, _)| {
+            stat_text(by_value.get(value).copied().or(Some(0.0)), measure_integer)
+        })
+        .unwrap_or_default()
+    };
+    let sum_share = |value: &str| match sums {
+        Some((by_value, total)) if *total != 0.0 => {
+            let pct = 100.0 * by_value.get(value).copied().unwrap_or(0.0) / total;
+            if pct > 0.0 && pct < 0.1 {
+                "<0.1%".to_string()
+            } else {
+                format!("{pct:.1}%")
+            }
+        }
+        _ => String::new(),
+    };
+    let sum_label = measure
+        .map(|m| fit_text(&format!("Σ {m}"), 24))
+        .unwrap_or_default();
+    let sum_w = match sums {
+        Some(_) => uv
+            .values
+            .iter()
+            .map(|(v, _)| sum_of(v).chars().count())
+            .chain([sum_label.chars().count()])
+            .max()
+            .unwrap_or(0)
+            .min(24) as u16,
+        None => 0,
+    };
+    let sum_cols = if sums.is_some() {
+        1 + sum_w + 1 + share_w
+    } else {
+        0
+    };
     let frame_area = frame.area();
-    let width = (3 + 1 + value_w + 1 + count_w + 2 + 2)
+    let width = (3 + 1 + value_w + 1 + count_w + 1 + share_w + sum_cols + 2 + 2)
         .max(title.chars().count() as u16 + 4)
         .max(UNIQUE_POPUP_MIN_WIDTH)
         .min(frame_area.width.saturating_sub(4));
@@ -1445,6 +1508,9 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         Cell::from(all_box).style(head),
         Cell::from(value_head).style(head),
         Cell::from(Line::from("Count").right_aligned()).style(head),
+        Cell::from(Line::from("% rows").right_aligned()).style(head),
+        Cell::from(Line::from(sum_label.clone()).right_aligned()).style(head),
+        Cell::from(Line::from(if sums.is_some() { "% Σ" } else { "" }).right_aligned()).style(head),
     ])
     .style(Style::default().bg(theme.bg_alt))
     .bottom_margin(1);
@@ -1469,7 +1535,15 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
                     Line::from(val.clone())
                 })
                 .style(Style::default().fg(theme.fg)),
-                Cell::from(Line::from(count.to_string()).right_aligned())
+                Cell::from(
+                    Line::from(crate::app::group_digits(&count.to_string())).right_aligned(),
+                )
+                .style(Style::default().fg(theme.fg_dim)),
+                Cell::from(Line::from(share(*count)).right_aligned())
+                    .style(Style::default().fg(theme.fg_dim)),
+                Cell::from(Line::from(sum_of(val)).right_aligned())
+                    .style(Style::default().fg(theme.fg)),
+                Cell::from(Line::from(sum_share(val)).right_aligned())
                     .style(Style::default().fg(theme.fg_dim)),
             ])
             .style(Style::default().bg(bg))
@@ -1482,6 +1556,9 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
             Constraint::Length(3),
             Constraint::Length(value_w),
             Constraint::Length(count_w),
+            Constraint::Length(share_w),
+            Constraint::Length(sum_w),
+            Constraint::Length(if sums.is_some() { share_w } else { 0 }),
             Constraint::Fill(1),
         ],
     )

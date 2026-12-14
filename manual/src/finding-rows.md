@@ -68,7 +68,9 @@ The cursor stays on the row it was on.
 ## Unique values: pick from a list
 
 <kbd>u</kbd> lists every distinct value in the current column, the most common first,
-with a count next to each. Move with <kbd>j</kbd> / <kbd>k</kbd> and press
+with a count next to each and its share of the rows (the rows the other filters
+leave). <kbd>m</kbd> adds the sum of a number column for each value and its share of the
+whole sum. Move with <kbd>j</kbd> / <kbd>k</kbd> and press
 <kbd>Enter</kbd> to filter the table to that value. <kbd>Esc</kbd> closes the list.
 
 On a column of [maps](maps.md), <kbd>u</kbd> lists the keys of the maps instead, since
@@ -85,6 +87,8 @@ ticks and <kbd>Enter</kbd> replaces the filter; tick every value and the filter 
 |---|---|
 | <kbd>Space</kbd> | Tick or untick the value |
 | <kbd>a</kbd> | Tick every value in the list. Again: untick them |
+| <kbd>m</kbd> | Sum a number column for each value, with each sum's share of the whole. Again: the next number column, then none |
+| <kbd>C</kbd> | Copy the ticked values, or the one under the cursor, as a SQL list |
 | <kbd>Enter</kbd> | Keep the ticked values. Nothing ticked: keep the value under the cursor |
 | <kbd>Esc</kbd> | Close without filtering |
 

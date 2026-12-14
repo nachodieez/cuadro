@@ -174,6 +174,12 @@ pub struct UniqueValuesState {
     /// The filter (column, query) this list was opened from: the column already had
     /// a list of values kept, so its values show ticked and `Enter` replaces it.
     pub replaces: Option<(String, String)>,
+    /// How many rows the counts are over, for each value's share of them.
+    pub total: usize,
+    /// A number column summed for each value (`m`), kept from one list to the next.
+    pub measure: Option<usize>,
+    /// The sum of the measure for each value, and over every row counted.
+    pub sums: Option<(HashMap<String, f64>, f64)>,
     /// Where the popup was drawn, recorded by [`crate::ui::ui`] for the mouse.
     pub layout: UniqueValuesLayout,
 }
@@ -489,8 +495,8 @@ fn checklist_values(query: &str) -> Option<(bool, Vec<String>)> {
 }
 
 /// Every distinct value of `column` in `df` with its count, the most common first,
-/// and whether the list was cut at [`config::MAX_UNIQUE`].
-fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool) {
+/// whether the list was cut at [`config::MAX_UNIQUE`], and how many rows were counted.
+fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool, usize) {
     let counts = (|| {
         let s = df.column(column).ok()?.as_materialized_series().clone();
         let str_s = s.cast(&DataType::String).ok()?;
@@ -513,7 +519,37 @@ fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool) {
     (
         counts.into_iter().take(config::MAX_UNIQUE).collect(),
         truncated,
+        df.height(),
     )
+}
+
+/// The sum of `measure` for the rows holding each value of `column` in `df` (an empty
+/// cell is `(null)`, as in the value list), and over every row. Empty measures add nothing.
+fn value_sums(df: &DataFrame, column: &str, measure: &str) -> (HashMap<String, f64>, f64) {
+    let (Ok(keys), Ok(amounts)) = (df.column(column), df.column(measure)) else {
+        return (HashMap::new(), 0.0);
+    };
+    let (Ok(keys), Ok(amounts)) = (
+        keys.as_materialized_series().cast(&DataType::String),
+        amounts.as_materialized_series().cast(&DataType::Float64),
+    ) else {
+        return (HashMap::new(), 0.0);
+    };
+    let (Ok(keys), Ok(amounts)) = (keys.str(), amounts.f64()) else {
+        return (HashMap::new(), 0.0);
+    };
+    let mut sums: HashMap<String, f64> = HashMap::new();
+    let mut total = 0.0;
+    for (key, amount) in keys.into_iter().zip(amounts) {
+        let Some(amount) = amount.filter(|a| !a.is_nan()) else {
+            continue;
+        };
+        *sums
+            .entry(key.unwrap_or("(null)").to_string())
+            .or_insert(0.0) += amount;
+        total += amount;
+    }
+    (sums, total)
 }
 
 /// The filter text that keeps (or with `negate`, drops) the rows holding one of `values`.
@@ -1690,6 +1726,107 @@ impl App {
         }
     }
 
+    /// `m` in the value list: sum the next number column for each value (then none),
+    /// over the same rows as the counts. The ticks and the cursor stay.
+    pub fn cycle_unique_measure(&mut self) {
+        let col = self.unique_values.col;
+        let numbers: Vec<usize> = self
+            .layout
+            .display()
+            .iter()
+            .copied()
+            .filter(|&c| c != col)
+            .filter(|&c| {
+                self.view.get_columns().get(c).is_some_and(|s| {
+                    s.dtype().is_primitive_numeric() || matches!(s.dtype(), DataType::Decimal(_, _))
+                })
+            })
+            .collect();
+        if numbers.is_empty() {
+            self.status = Some(" ✗ No number column to sum ".to_string());
+            return;
+        }
+        // An id is a number nobody sums: those come last.
+        let is_id = |c: &usize| {
+            let name = self.headers[*c].to_lowercase();
+            name == "id" || name.ends_with("_id") || name.ends_with(" id")
+        };
+        let (ids, mut numbers): (Vec<usize>, Vec<usize>) = numbers.into_iter().partition(is_id);
+        numbers.extend(ids);
+        let next = match self.unique_values.measure {
+            None => Some(numbers[0]),
+            Some(m) => numbers
+                .iter()
+                .position(|&c| c == m)
+                .and_then(|i| numbers.get(i + 1))
+                .copied(),
+        };
+        self.unique_values.measure = next;
+        let (Some(name), Some(measure)) = (
+            self.headers.get(col).cloned(),
+            next.and_then(|m| self.headers.get(m).cloned()),
+        ) else {
+            self.unique_values.sums = None;
+            return;
+        };
+        // Over the rows the counts are over: without the filter the list replaces.
+        let removed = self.unique_values.replaces.clone().and_then(|old| {
+            let at = self.filter.filters.iter().position(|f| *f == old)?;
+            Some((at, self.filter.filters.remove(at)))
+        });
+        let row = self.viewport.row;
+        if removed.is_some() {
+            self.update_filter();
+        }
+        self.unique_values.sums = Some(value_sums(&self.view, &name, &measure));
+        if let Some((at, filter)) = removed {
+            self.filter.filters.insert(at, filter);
+            self.update_filter();
+            self.viewport.row = row;
+        }
+    }
+
+    /// The ticked values of the value list, or the one under its cursor when none is
+    /// ticked, as a list for SQL's `IN`, in the order of the list. An empty cell is
+    /// left out. Returns the text and how many values it lists.
+    pub fn unique_values_sql(&self) -> Option<(String, usize)> {
+        let uv = &self.unique_values;
+        let picked: Vec<&str> = if uv.checked.is_empty() {
+            let at = uv.state.selected()?;
+            vec![uv.filtered.get(at)?.0.as_str()]
+        } else {
+            uv.values
+                .iter()
+                .map(|(v, _)| v.as_str())
+                .filter(|v| uv.checked.contains(*v))
+                .collect()
+        };
+        let name = self.headers.get(uv.col)?;
+        let dtype = self.view.column(name).ok()?.dtype().clone();
+        let bare = dtype.is_primitive_numeric()
+            || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean);
+        let values: Vec<String> = picked
+            .into_iter()
+            .filter(|v| *v != "(null)")
+            .map(|v| crate::sql::literal(v, bare))
+            .collect();
+        (!values.is_empty()).then(|| (format!("({})", values.join(", ")), values.len()))
+    }
+
+    /// `C` in the value list: copies [`App::unique_values_sql`].
+    pub fn copy_unique_values_as_sql(&mut self) {
+        let Some((text, count)) = self.unique_values_sql() else {
+            self.status = Some(" ✗ Nothing to copy: an empty cell has no SQL value ".into());
+            return;
+        };
+        let name = self.headers[self.unique_values.col].clone();
+        let values = if count == 1 { "value" } else { "values" };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(" ✓ Copied {count} {values} of {name} as a SQL list "),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
     /// Copies the filters as a SQL `WHERE`, and reports it in `status`. A filter on a
     /// column of the grouped table has no place there and is left out.
     pub fn copy_sql_where(&mut self) {
@@ -1917,7 +2054,7 @@ impl App {
             })
             .collect();
         } else {
-            let (counts, _) = value_counts(&self.view, col_name);
+            let (counts, _, _) = value_counts(&self.view, col_name);
             stats.top = counts.into_iter().find(|(v, _)| v != "(null)");
         }
         stats
@@ -2039,21 +2176,34 @@ impl App {
             .filters
             .iter()
             .rposition(|(c, q)| c == &name && checklist_values(q).is_some());
-        let (counts, truncated) = match kept {
+        let measure = self
+            .unique_values
+            .measure
+            .and_then(|m| self.headers.get(m).cloned())
+            .filter(|m| *m != name);
+        let ((counts, truncated, total), sums) = match kept {
             Some(i) => {
                 let row = self.viewport.row;
                 let removed = self.filter.filters.remove(i);
                 self.update_filter();
-                let counts = value_counts(&self.view, &name);
+                let counts = (
+                    value_counts(&self.view, &name),
+                    measure.map(|m| value_sums(&self.view, &name, &m)),
+                );
                 self.filter.filters.insert(i, removed.clone());
                 self.update_filter();
                 self.viewport.row = row;
                 self.unique_values.replaces = Some(removed);
                 counts
             }
-            None => value_counts(&self.view, &name),
+            None => (
+                value_counts(&self.view, &name),
+                measure.map(|m| value_sums(&self.view, &name, &m)),
+            ),
         };
         self.unique_values.truncated = truncated;
+        self.unique_values.total = total;
+        self.unique_values.sums = sums;
         self.unique_values.values = counts;
 
         if let Some((negate, named)) = self
