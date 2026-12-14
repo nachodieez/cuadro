@@ -1164,6 +1164,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("f", "Enter filter mode (current column)"),
         key("Enter", "Apply filter"),
         key("F", "Clear all filters"),
+        key("*", "Keep the rows with the value under the cursor"),
+        key("", "  with a selection: any value of the selected rows"),
         key("Esc", "Discard input"),
         key("", "  >, <, >=, <=, !=, = for numeric columns"),
         Line::raw(""),

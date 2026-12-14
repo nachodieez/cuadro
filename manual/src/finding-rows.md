@@ -44,6 +44,14 @@ Some details:
 Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 `> 500`, and you see northern orders over 500. <kbd>F</kbd> removes every filter.
 
+### Filter by the cell under the cursor
+
+<kbd>*</kbd> keeps the rows with the value under the cursor, as <kbd>*</kbd> in Vim finds
+the word under the cursor: on a `North` cell of `region` it adds the filter `= North`.
+On an empty cell it keeps the empty ones. With a [selected block](copy-and-export.md#copy-a-block-of-cells),
+it keeps the rows holding any of the values of the selected rows in the cursor's column.
+The cursor stays on the row it was on.
+
 ## Unique values: pick from a list
 
 <kbd>u</kbd> lists every distinct value in the current column, the most common first,

@@ -1271,6 +1271,18 @@ assert_buffer_contains "SQL/where-first"  "WHERE region = 'North'"
 assert_buffer_contains "SQL/where-second" "AND total_amount > 100"
 quit
 
+# ── Suite STAR: filter by the cell under the cursor ──────────────────────────
+echo ""
+echo "=== Suite STAR: filter by the cell under the cursor ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+send "jj" 0.20       # row 3: East
+send "*" 0.30
+assert_contains "STAR/filter"     "Filter region: = East"
+assert_contains "STAR/cursor-row" " Row 1/25 | Col 5/12"
+quit
+
 # ── Suite W: Wide tables ─────────────────────────────────────────────────────
 echo ""
 echo "=== Suite W: Wide tables ==="

@@ -1607,6 +1607,63 @@ impl App {
         });
     }
 
+    /// Keeps the rows whose value in the cursor's column is the one under the cursor
+    /// (`*`, as Vim's `*` finds the word under the cursor). With a selection, the rows
+    /// holding any of the values of the selected rows in that column. The cursor stays
+    /// on the row it was on, which is always one of the rows kept.
+    pub fn filter_by_cell(&mut self) {
+        let (Some(row), Some(col)) = (self.state.selected(), self.state.selected_column()) else {
+            return;
+        };
+        let rows = match self.selection() {
+            Some((r0, r1, _, _)) => r0..=r1,
+            None => row..=row,
+        };
+        let Some(cells) = self
+            .view
+            .get_columns()
+            .get(col)
+            .and_then(|c| c.as_materialized_series().cast(&DataType::String).ok())
+            .and_then(|s| {
+                s.str().ok().map(|ca| {
+                    ca.into_iter()
+                        .map(|v| v.map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+            })
+        else {
+            return;
+        };
+        let Some(picked) = cells.get(rows.clone()) else {
+            return;
+        };
+        let mut values: Vec<Option<String>> = Vec::new();
+        for v in picked {
+            if !values.contains(v) {
+                values.push(v.clone());
+            }
+        }
+        let query = match values.as_slice() {
+            [None] => "= (null)".to_string(),
+            // `= v` reads best; a value the filter text would read otherwise goes in a list.
+            [Some(v)] if !v.is_empty() && v.trim() == v && v != "(null)" => format!("= {v}"),
+            _ => {
+                let list: Vec<Option<&str>> = values.iter().map(|v| v.as_deref()).collect();
+                value_list_query(&list, false)
+            }
+        };
+        // Where the cursor's row lands: the rows before it that are kept.
+        let landing = cells[..row].iter().filter(|v| values.contains(v)).count();
+        let name = self.headers[col].clone();
+        match self.add_filter(&name, &query) {
+            Ok(()) => {
+                self.clear_selection();
+                self.state.select(Some(landing));
+            }
+            Err(e) => self.status = Some(format!(" ✗ {} ", e)),
+        }
+    }
+
     /// Copies the filters as a SQL `WHERE`, and reports it in `status`. A filter on a
     /// column of the grouped table has no place there and is left out.
     pub fn copy_sql_where(&mut self) {

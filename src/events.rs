@@ -277,7 +277,9 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 | K::PageUp
                 | K::Home
                 | K::End
-                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'C' | 'v' | '0' | '$')
+                | K::Char(
+                    'j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'C' | '*' | 'v' | '0' | '$'
+                )
         );
         if !keeps {
             // Esc backs out one step: a selection goes first, and the search stays.
@@ -354,6 +356,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('Y') => app.copy_row(),
             event::KeyCode::Char('C') => app.copy_sql_list(),
             event::KeyCode::Char('W') => app.copy_sql_where(),
+            event::KeyCode::Char('*') => app.filter_by_cell(),
             event::KeyCode::Char('_') => autofit_column(app),
             event::KeyCode::Char('-') => app.shrink_selected_column(),
             event::KeyCode::Char('+') => app.grow_selected_column(),
@@ -2137,6 +2140,53 @@ mod tests {
             Some(" ✓ Copied 3 values as a SQL list ")
         );
         assert!(app.selection().is_some());
+    }
+
+    #[test]
+    fn star_keeps_the_rows_with_the_value_under_the_cursor_and_the_cursor_stays_on_its_row() {
+        let mut app = make_dept_app();
+        // Row 4 is hr (sal 5): two hr rows, and the cursor lands on the second.
+        type_keys(&mut app, "jjjj*");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "= hr".to_string())]
+        );
+        assert_eq!(app.view.height(), 2);
+        assert_eq!(app.state.selected(), Some(1));
+        assert_eq!(app.cell_value(1, 1), Some(Some("5".to_string())));
+        // A number column: `= 5` is a number filter.
+        type_keys(&mut app, "l*");
+        assert_eq!(
+            app.filter.filters[1],
+            ("sal".to_string(), "= 5".to_string())
+        );
+        assert_eq!(app.view.height(), 1);
+        assert_eq!(app.state.selected(), Some(0));
+    }
+
+    #[test]
+    fn star_with_a_selection_keeps_every_value_of_the_selected_rows() {
+        let mut app = make_dept_app();
+        // Rows 2 to 3 are eng and hr.
+        type_keys(&mut app, "jjvj*");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"in ["eng","hr"]"#.to_string())]
+        );
+        assert_eq!(app.view.height(), 5);
+        assert!(app.selection().is_none());
+        // The cursor was on row 3 (hr), the fourth row kept.
+        assert_eq!(app.state.selected(), Some(3));
+    }
+
+    #[test]
+    fn star_on_an_empty_cell_keeps_the_empty_ones() {
+        let df = df!("a" => [Some("x"), None, Some("y"), None]).unwrap();
+        let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+        type_keys(&mut app, "jjj*");
+        assert_eq!(app.filter.filters[0].1, "= (null)");
+        assert_eq!(app.view.height(), 2);
+        assert_eq!(app.state.selected(), Some(1));
     }
 
     #[test]
