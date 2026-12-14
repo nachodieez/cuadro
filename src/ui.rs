@@ -301,14 +301,35 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         );
 
-    let (bar_text, bar_style) = get_bar(app, theme);
-    let bar = Paragraph::new(bar_text).style(bar_style);
+    let bar = match app.mode {
+        // The card has the keys, and the line still says where the table stands.
+        Mode::Normal | Mode::RowCard => Paragraph::new(normal_status(app, theme)),
+        _ => {
+            let (bar_text, bar_style) = get_bar(app, theme);
+            Paragraph::new(bar_text).style(bar_style)
+        }
+    };
 
     // Render with a temporary state. Column index is relative to the visible window.
     let mut render_state = ratatui::widgets::TableState::default();
     render_state.select(Some(selected.saturating_sub(app.viewport.row)));
     render_state.select_column(vis_cols.iter().position(|&c| c == selected_col));
     frame.render_stateful_widget(table, table_area, &mut render_state);
+
+    // The column's shade stops at the last row: below it the table is empty.
+    {
+        let layout = &app.table_layout;
+        let first_empty = layout.area.y + 3 + layout.rows as u16;
+        let inner_bottom = layout.area.bottom().saturating_sub(1);
+        let buffer = frame.buffer_mut();
+        for y in first_empty..inner_bottom {
+            for x in layout.area.x + 1..layout.area.right().saturating_sub(1) {
+                if let Some(cell) = buffer.cell_mut((x, y)) {
+                    cell.set_bg(theme.bg);
+                }
+            }
+        }
+    }
 
     // A line after the pinned columns, on the gap before the first scrolling one.
     if use_pins {
@@ -362,7 +383,10 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         }
     }
     frame.render_widget(bar, chunks[1]);
-    frame.render_widget(Paragraph::new(shortcut_bar(app, theme)), chunks[2]);
+    frame.render_widget(
+        Paragraph::new(shortcut_bar(app, theme, chunks[2].width)),
+        chunks[2],
+    );
 
     if app.show_stats {
         render_stats_popup(frame, app, theme);
@@ -510,7 +534,56 @@ fn render_help_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     frame.render_widget(popup, area);
 }
 
-fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
+/// The keys of the table: always the same ones in the same places, whatever is
+/// filtered, sorted or searched (the keys that clear those are named beside them in
+/// the status line). When the pane is too narrow, the least used keys are left out
+/// first (the number is the rank: lower goes first), and the rest keep their order.
+fn normal_bar<'a>(theme: &Theme, width: u16) -> Line<'a> {
+    const BASE: &[(&str, &str, u8)] = &[
+        ("/", "Search", 9),
+        ("f", "Filter", 9),
+        ("s", "Sort", 8),
+        ("b", "Group-by", 3),
+        ("p", "Plot", 2),
+        ("i", "Inspector", 4),
+        ("u", "Unique", 8),
+        ("y", "Copy", 7),
+        ("w", "Export", 5),
+        ("?", "Help", 10),
+        ("q", "Quit", 10),
+    ];
+
+    let key_style = Style::default()
+        .bg(theme.accent)
+        .fg(theme.bg)
+        .add_modifier(Modifier::BOLD);
+    let label = Style::default().bg(theme.bg_alt).fg(theme.fg_dim);
+    let gap = Style::default().bg(theme.bg_alt);
+    let item_width =
+        |(key, action): &(&str, &str)| key.chars().count() + action.chars().count() + 6;
+    let push = |spans: &mut Vec<Span<'a>>, (key, action): &(&str, &str)| {
+        spans.push(Span::styled(format!(" {} ", key), key_style));
+        spans.push(Span::styled(format!(" {} ", action), label));
+        spans.push(Span::styled("  ", gap));
+    };
+
+    let room = width as usize;
+    let mut kept: Vec<(&str, &str, u8)> = BASE.to_vec();
+    let total = |items: &[(&str, &str, u8)]| -> usize {
+        items.iter().map(|&(k, a, _)| item_width(&(k, a))).sum()
+    };
+    while total(&kept) > room && !kept.is_empty() {
+        let lowest = (0..kept.len()).min_by_key(|&i| kept[i].2).unwrap_or(0);
+        kept.remove(lowest);
+    }
+    let mut spans = Vec::new();
+    for &(key, action, _) in &kept {
+        push(&mut spans, &(key, action));
+    }
+    Line::from(spans).style(Style::default().bg(theme.bg_alt))
+}
+
+fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
     if let Some(ref status) = app.status {
         // '✗' marks a failure; anything else is a confirmation.
         let fg = if status.contains('✗') {
@@ -532,106 +605,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
     // Secondary = always-valid base shortcuts not already shown in primary.
     type Shortcuts = &'static [(&'static str, &'static str)];
     let (primary, secondary): (Shortcuts, Shortcuts) = match app.mode {
-        Mode::Normal if app.groupby.active => (
-            &[("B", "Clear group-by"), ("s", "Sort"), ("p", "Plot")],
-            &[
-                ("/", "Search"),
-                ("f", "Filter"),
-                ("b", "Group-by"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("w", "Export"),
-                ("T", "Theme"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-        ),
-        Mode::Normal if !app.groupby.keys.is_empty() => (
-            &[("b", "Toggle key"), ("a", "Cycle agg"), ("B", "Execute")],
-            &[
-                ("/", "Search"),
-                ("f", "Filter"),
-                ("s", "Sort"),
-                ("p", "Plot"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("w", "Export"),
-                ("T", "Theme"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-        ),
-        Mode::Normal if !app.search.results.is_empty() => (
-            &[
-                ("n", "Next match"),
-                ("N", "Prev match"),
-                ("/", "New search"),
-            ],
-            &[
-                ("f", "Filter"),
-                ("s", "Sort"),
-                ("b", "Group-by"),
-                ("p", "Plot"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("w", "Export"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-        ),
-        Mode::Normal if !app.filter.filters.is_empty() => (
-            &[("F", "Clear filters"), ("f", "Add filter")],
-            &[
-                ("/", "Search"),
-                ("s", "Sort"),
-                ("S", "Clear sorts"),
-                ("b", "Group-by"),
-                ("p", "Plot"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("w", "Export"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-        ),
-        Mode::Normal if !app.sort.sorts.is_empty() => (
-            &[("S", "Clear sorts"), ("s", "Add/cycle sort")],
-            &[
-                ("/", "Search"),
-                ("f", "Filter"),
-                ("b", "Group-by"),
-                ("p", "Plot"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("w", "Export"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-        ),
-        Mode::Normal => (
-            &[
-                ("/", "Search"),
-                ("f", "Filter"),
-                ("s", "Sort"),
-                ("b", "Group-by"),
-                ("p", "Plot"),
-                ("i", "Inspector"),
-                ("u", "Unique"),
-                ("y", "Copy"),
-                ("w", "Export"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ],
-            &[],
-        ),
-        Mode::Search => (
-            &[
-                ("Enter", "Jump"),
-                ("n / N", "Next / Prev"),
-                ("Esc", "Cancel"),
-            ],
-            &[],
-        ),
+        Mode::Normal => return normal_bar(theme, width),
+        Mode::Search => (&[("Enter", "Jump"), ("Esc", "Cancel")], &[]),
         Mode::Filter => (&[("Enter", "Confirm"), ("Esc", "Cancel")], &[]),
         Mode::Export => (&[("Enter", "Write"), ("Esc", "Cancel")], &[]),
         Mode::PlotPickY => (
@@ -655,16 +630,24 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
             &[("j / k", "Navigate"), ("Enter", "Keep"), ("Esc", "Cancel")],
             &[],
         ),
+        Mode::MapKeys if app.map_keys.as_ref().is_some_and(|k| k.searching) => (
+            &[("Tab", "Tick"), ("Enter", "Keep"), ("Esc", "Clear")][..],
+            &[][..],
+        ),
         Mode::MapKeys => (
             &[
                 ("Enter", "Values of the key"),
                 ("c", "As a column"),
                 ("Space", "Tick"),
+                ("a", "All"),
                 ("/", "Narrow"),
                 ("Esc", "Close"),
-            ],
-            &[],
+            ][..],
+            &[][..],
         ),
+        Mode::RowCard if app.row_card.as_ref().is_some_and(|c| c.searching) => {
+            (&[("Enter", "Keep"), ("Esc", "Clear")][..], &[][..])
+        }
         Mode::RowCard => (
             &[
                 ("j / k", "Move"),
@@ -674,19 +657,37 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
                 ("y", "Copy"),
                 ("Esc", "Table"),
                 ("K", "Close"),
-            ],
-            &[],
+            ][..],
+            &[][..],
         ),
-        Mode::ValueView => (
-            &[
-                ("j / k", "Move"),
-                ("/", "Narrow"),
-                ("y", "Copy this"),
-                ("Y", "Copy all"),
-                ("Esc", "Close"),
-            ],
-            &[],
-        ),
+        Mode::ValueView => match app.value_view.as_ref() {
+            Some(v) if v.searching => (&[("Enter", "Keep"), ("Esc", "Clear")][..], &[][..]),
+            Some(v) if v.map => (
+                &[
+                    ("j / k", "Move"),
+                    ("/", "Narrow"),
+                    ("y", "Copy this"),
+                    ("Y", "Copy all"),
+                    ("c", "As a column"),
+                    ("Esc", "Close"),
+                ][..],
+                &[][..],
+            ),
+            Some(v) if v.structured => (
+                &[
+                    ("j / k", "Move"),
+                    ("/", "Narrow"),
+                    ("y", "Copy this"),
+                    ("Y", "Copy all"),
+                    ("Esc", "Close"),
+                ][..],
+                &[][..],
+            ),
+            _ => (
+                &[("j / k", "Scroll"), ("y", "Copy"), ("Esc", "Close")][..],
+                &[][..],
+            ),
+        },
         Mode::ColumnsView => {
             if app.columns_view.searching {
                 (
@@ -694,6 +695,7 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
                         ("type", "Search"),
                         ("↑ ↓", "Navigate"),
                         ("Enter", "Jump to column"),
+                        ("Tab", "Hide or show"),
                         ("Esc", "Exit search"),
                     ][..],
                     &[][..],
@@ -704,6 +706,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
                         ("/", "Search"),
                         ("j / k", "Navigate"),
                         ("Enter", "Jump to column"),
+                        ("Space", "Hide or show"),
+                        ("!", "Pin"),
                         ("Esc / i", "Close"),
                     ][..],
                     &[][..],
@@ -769,6 +773,137 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
     }
 
     Line::from(spans).style(Style::default().bg(theme.bg_alt))
+}
+
+/// The table's status line, in one shape whatever is active: where the cursor is
+/// first, always in the same place, then what shapes the view (group-by, search,
+/// filters, sort), each in its own colour. The file is named in the table's title and
+/// the keys in the bar below, so neither is repeated here.
+fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
+    let base = Style::default().bg(theme.bg_alt);
+    let dim = base.fg(theme.fg_dim);
+    let sep = base.fg(theme.border_idle);
+    let row = app
+        .state
+        .selected()
+        .map_or(0, |i| i.saturating_add(1).min(app.view.height()));
+    let mut spans = vec![Span::styled(
+        format!(
+            " Row {}/{} | {}",
+            row,
+            app.view.height(),
+            app.column_counter()
+        ),
+        dim,
+    )];
+    // A part, and the key that undoes it, dimmed after it.
+    let mut part = |text: String, fg: Color, keys: &str| {
+        spans.push(Span::styled(" | ", sep));
+        spans.push(Span::styled(text, base.fg(fg)));
+        if !keys.is_empty() {
+            spans.push(Span::styled(format!(" · {}", keys), dim));
+        }
+    };
+
+    if app.groupby.active {
+        let keys = app
+            .groupby
+            .saved_headers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| app.groupby.keys.contains(i))
+            .map(|(_, h)| h.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut aggs: Vec<(usize, &AggFunc)> =
+            app.groupby.aggs.iter().map(|(i, f)| (*i, f)).collect();
+        aggs.sort_by_key(|(i, _)| *i);
+        let aggs = aggs
+            .iter()
+            .map(|(i, func)| {
+                let sym = match func {
+                    AggFunc::Sum => "Σ",
+                    AggFunc::Mean => "μ",
+                    AggFunc::Count => "#",
+                    AggFunc::Min => "↓",
+                    AggFunc::Max => "↑",
+                };
+                format!("{}[{}]", app.groupby.saved_headers[*i], sym)
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        part(
+            format!("◆ Grouped by {} · {}", keys, aggs),
+            theme.warn,
+            "B clears",
+        );
+    } else if !app.groupby.keys.is_empty() {
+        let keys = app
+            .groupby
+            .keys
+            .iter()
+            .map(|&i| app.headers[i].as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        part(
+            format!("Group by {}", keys),
+            theme.warn,
+            "b toggles a key · a picks the summary · B runs",
+        );
+    }
+    if !app.search.results.is_empty() {
+        part(
+            format!(
+                "Search {}/{} \"{}\"",
+                app.search.cursor + 1,
+                app.search.results.len(),
+                app.search.query
+            ),
+            theme.info,
+            "n / N next and previous · Esc ends",
+        );
+    }
+    if !app.filter.filters.is_empty() {
+        let filters = app
+            .filter
+            .filters
+            .iter()
+            .map(|(col, q)| format!("{}: {}", col, crate::app::filter_label(q)))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        part(format!("Filter {}", filters), theme.info, "F clears");
+    }
+    if let Some(ref err) = app.sort.error {
+        part(format!("Sort error: {}", err), theme.error, "S clears");
+    } else if !app.sort.sorts.is_empty() {
+        let sorts = app
+            .sort
+            .sorts
+            .iter()
+            .map(|(col, dir)| {
+                let name = app.headers.get(*col).map_or("?", |h| h.as_str());
+                let arrow = if matches!(dir, SortDirection::Descending) {
+                    "▼"
+                } else {
+                    "▲"
+                };
+                format!("{}{}", name, arrow)
+            })
+            .collect::<Vec<_>>()
+            .join(" → ");
+        part(format!("Sort: {}", sorts), theme.info, "S clears");
+    }
+
+    Line::from(spans).style(base)
+}
+
+/// The column the filter being typed applies to.
+fn filter_column(app: &App) -> &str {
+    app.filter
+        .col
+        .or_else(|| app.state.selected_column())
+        .and_then(|c| app.headers.get(c))
+        .map_or("", |h| h.as_str())
 }
 
 fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
@@ -847,10 +982,7 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                 .add_modifier(Modifier::BOLD),
         ),
         Mode::ThemePicker => (
-            format!(
-                " Theme: {}  |  j/k navigate  |  Enter keep  |  Esc cancel ",
-                app.theme.name
-            ),
+            format!(" Theme: {} ", app.theme.name),
             Style::default()
                 .bg(theme.accent)
                 .fg(theme.bg)
@@ -862,17 +994,7 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .headers
                     .get(app.unique_values.col)
                     .map_or("", |s| s.as_str());
-                if app.unique_values.searching {
-                    format!(
-                        " Unique values: {}  |  type to search  |  ↑/↓ navigate  |  Tab tick  |  Enter filter  |  Esc exit search ",
-                        col
-                    )
-                } else {
-                    format!(
-                        " Unique values: {}  |  / search  |  j/k navigate  |  Space tick  |  a all  |  Enter filter  |  Esc close ",
-                        col
-                    )
-                }
+                format!(" Values of {} ", col)
             },
             Style::default()
                 .bg(theme.info)
@@ -880,27 +1002,47 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                 .add_modifier(Modifier::BOLD),
         ),
         Mode::ColumnsView => (
-            if app.columns_view.searching {
-                " Columns  |  type to search  |  ↑/↓ move  |  Enter go to column  |  Tab hide or show  |  Esc exit search ".to_string()
-            } else {
-                " Columns  |  / search  |  j/k move  |  Enter go to column  |  Space hide or show  |  ! pin  |  Esc close ".to_string()
-            },
+            format!(" Columns · {} ", app.column_counter()),
             Style::default()
                 .bg(theme.success)
                 .fg(theme.bg)
                 .add_modifier(Modifier::BOLD),
         ),
-        Mode::Search => (
-            format!(" /{}_ ", app.search.query),
-            Style::default()
-                .bg(theme.warn)
-                .fg(theme.bg)
-                .add_modifier(Modifier::BOLD),
-        ),
+        // The search looks in the cursor's column: say which, and how many rows match,
+        // while typing, so Enter on no match is not a silent nothing.
+        Mode::Search => {
+            let column = app
+                .state
+                .selected_column()
+                .and_then(|c| app.headers.get(c))
+                .map_or("", |h| h.as_str());
+            let found = match app.search.results.len() {
+                _ if app.search.query.is_empty() => String::new(),
+                0 => "no match".to_string(),
+                1 => "1 row".to_string(),
+                n => format!("{} rows", n),
+            };
+            (
+                format!(" /{}_   in {}   {} ", app.search.query, column, found),
+                Style::default()
+                    .bg(if found == "no match" {
+                        theme.error
+                    } else {
+                        theme.warn
+                    })
+                    .fg(theme.bg)
+                    .add_modifier(Modifier::BOLD),
+            )
+        }
         Mode::Filter => {
             if let Some(ref err) = app.filter.error {
                 (
-                    format!(" f {}_ — {} ", app.filter.query, err),
+                    format!(
+                        " Filter {}: {}_ — {} ",
+                        filter_column(app),
+                        app.filter.query,
+                        err
+                    ),
                     Style::default()
                         .bg(theme.error)
                         .fg(theme.bg)
@@ -908,7 +1050,11 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                 )
             } else {
                 (
-                    format!(" f {}_ (>,<,>=,<=,!=,= for numbers) ", app.filter.query),
+                    format!(
+                        " Filter {}: {}_   (a text, or > < >= <= = != and a number) ",
+                        filter_column(app),
+                        app.filter.query
+                    ),
                     Style::default()
                         .bg(theme.info)
                         .fg(theme.bg)
@@ -946,138 +1092,8 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .add_modifier(Modifier::BOLD),
             )
         }
-        // The card has the keys, and the bar still says where the table stands.
-        Mode::Normal | Mode::RowCard => {
-            let (text, fg) = if app.groupby.active {
-                let key_names = app
-                    .groupby
-                    .saved_headers
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| app.groupby.keys.contains(i))
-                    .map(|(_, h)| h.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let mut agg_entries: Vec<(usize, &AggFunc)> =
-                    app.groupby.aggs.iter().map(|(i, f)| (*i, f)).collect();
-                agg_entries.sort_by_key(|(i, _)| *i);
-                let agg_summary = agg_entries
-                    .iter()
-                    .map(|(i, func)| {
-                        let sym = match func {
-                            AggFunc::Sum => "Σ",
-                            AggFunc::Mean => "μ",
-                            AggFunc::Count => "#",
-                            AggFunc::Min => "↓",
-                            AggFunc::Max => "↑",
-                        };
-                        format!("{}[{}]", app.groupby.saved_headers[*i], sym)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                (
-                    format!(
-                        " ◆ GROUPED  By: {} | Agg: {} | {} rows ",
-                        key_names,
-                        agg_summary,
-                        app.view.height()
-                    ),
-                    theme.warn,
-                )
-            } else if !app.groupby.keys.is_empty() {
-                let key_names = app
-                    .groupby
-                    .keys
-                    .iter()
-                    .map(|&i| app.headers[i].as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (
-                    format!(" GroupBy: {} | press B to execute ", key_names),
-                    theme.warn,
-                )
-            } else if !app.search.results.is_empty() {
-                (
-                    format!(
-                        " [{}/{}]  {} ",
-                        app.search.cursor + 1,
-                        app.search.results.len(),
-                        app.search.query
-                    ),
-                    theme.info,
-                )
-            } else if !app.filter.filters.is_empty() {
-                let filter_summary = app
-                    .filter
-                    .filters
-                    .iter()
-                    .map(|(col, q)| format!("[{}: {}]", col, crate::app::filter_label(q)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                (
-                    format!(
-                        " {} | Row {}/{} | {} | {} ",
-                        filter_summary,
-                        app.state
-                            .selected()
-                            .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
-                        app.view.height(),
-                        app.column_counter(),
-                        app.file_path
-                    ),
-                    theme.info,
-                )
-            } else if !app.sort.sorts.is_empty() {
-                if let Some(ref err) = app.sort.error {
-                    (format!(" Sort error: {} ", err), theme.error)
-                } else {
-                    let sort_summary = app
-                        .sort
-                        .sorts
-                        .iter()
-                        .map(|(col, dir)| {
-                            let name = app.headers.get(*col).map_or("?", |h| h.as_str());
-                            let arrow = if matches!(dir, SortDirection::Descending) {
-                                "▼"
-                            } else {
-                                "▲"
-                            };
-                            format!("{}{}", name, arrow)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" → ");
-                    (
-                        format!(
-                            " Sort: {} | Row {}/{} | {} | {} ",
-                            sort_summary,
-                            app.state
-                                .selected()
-                                .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
-                            app.view.height(),
-                            app.column_counter(),
-                            app.file_path
-                        ),
-                        theme.info,
-                    )
-                }
-            } else if let Some(ref err) = app.sort.error {
-                (format!(" Sort error: {} ", err), theme.error)
-            } else {
-                (
-                    format!(
-                        " Row {}/{} | {} | {}  ? help ",
-                        app.state
-                            .selected()
-                            .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
-                        app.view.height(),
-                        app.column_counter(),
-                        app.file_path
-                    ),
-                    theme.fg_dim,
-                )
-            };
-            (text, Style::default().bg(theme.bg_alt).fg(fg))
-        }
+        // Drawn by `normal_status`.
+        Mode::Normal | Mode::RowCard => (String::new(), Style::default().bg(theme.bg_alt)),
     }
 }
 
@@ -1213,7 +1229,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         ),
         key("i", "Column Inspector (schema + stats)"),
         key("_", "Autofit column width (again: reset)"),
-        key("=", "Autofit all columns, up to 40 cells each"),
+        key("=", "Fit all columns again, up to 40 cells (done on open)"),
         key("-/+", "Narrow / widen current column"),
         key("y", "Copy cell to clipboard"),
         key("Y", "Copy row to clipboard (tab-separated)"),
@@ -1228,13 +1244,14 @@ fn help_text(theme: &Theme) -> Text<'static> {
 }
 
 fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
-    let area = centered_rect(52, 70, frame.area());
-    frame.render_widget(Clear, area);
-
     let col_name = app
         .headers
         .get(app.unique_values.col)
         .map_or("", |s| s.as_str());
+    let numeric = app
+        .view
+        .column(col_name)
+        .is_ok_and(|c| is_numeric(c.dtype()));
     let truncated_note = if app.unique_values.truncated {
         " [top 500]"
     } else {
@@ -1246,6 +1263,40 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         app.unique_values.filtered.len(),
         truncated_note
     );
+
+    // As wide as what it holds: the longest value and count, or the title, within the
+    // frame; as tall as its rows, up to most of the frame. Measured on every value, not
+    // only the narrowed ones, so the popup keeps its size while typing a search.
+    let uv = &app.unique_values;
+    let value_w = uv
+        .values
+        .iter()
+        .map(|(v, _)| v.chars().count())
+        .max()
+        .unwrap_or(0)
+        .clamp(5, 60) as u16;
+    let count_w = uv
+        .values
+        .iter()
+        .map(|(_, c)| c.to_string().len())
+        .max()
+        .unwrap_or(0)
+        .max(5) as u16;
+    let frame_area = frame.area();
+    let width = (3 + 1 + value_w + 1 + count_w + 2 + 2)
+        .max(title.chars().count() as u16 + 4)
+        .max(UNIQUE_POPUP_MIN_WIDTH)
+        .min(frame_area.width.saturating_sub(4));
+    let height = (uv.values.len() as u16 + 2 + 2 + 1 + 2)
+        .max(12)
+        .min(frame_area.height * 4 / 5);
+    let area = Rect::new(
+        frame_area.x + (frame_area.width.saturating_sub(width)) / 2,
+        frame_area.y + (frame_area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
 
     let outer = Block::default()
         .title(title)
@@ -1300,10 +1351,15 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         _ => CHECKBOX_SOME,
     };
     let head = Style::default().fg(theme.info).add_modifier(Modifier::BOLD);
+    let value_head = if numeric {
+        Line::from("Value").right_aligned()
+    } else {
+        Line::from("Value")
+    };
     let header = Row::new([
         Cell::from(all_box).style(head),
-        Cell::from("Value").style(head),
-        Cell::from("Count").style(head),
+        Cell::from(value_head).style(head),
+        Cell::from(Line::from("Count").right_aligned()).style(head),
     ])
     .style(Style::default().bg(theme.bg_alt))
     .bottom_margin(1);
@@ -1322,8 +1378,14 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
             };
             Row::new([
                 Cell::from(mark).style(Style::default().fg(mark_fg)),
-                Cell::from(val.clone()).style(Style::default().fg(theme.fg)),
-                Cell::from(count.to_string()).style(Style::default().fg(theme.fg_dim)),
+                Cell::from(if numeric {
+                    Line::from(val.clone()).right_aligned()
+                } else {
+                    Line::from(val.clone())
+                })
+                .style(Style::default().fg(theme.fg)),
+                Cell::from(Line::from(count.to_string()).right_aligned())
+                    .style(Style::default().fg(theme.fg_dim)),
             ])
             .style(Style::default().bg(bg))
         })
@@ -1333,10 +1395,12 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         rows,
         [
             Constraint::Length(3),
-            Constraint::Min(10),
-            Constraint::Length(8),
+            Constraint::Length(value_w),
+            Constraint::Length(count_w),
+            Constraint::Fill(1),
         ],
     )
+    .column_spacing(1)
     .header(header)
     .row_highlight_style(
         Style::default()
@@ -1354,7 +1418,7 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         .add_modifier(Modifier::BOLD);
     let total_checked = checked.len();
     let note = match total_checked {
-        0 => "  nothing ticked: keeps the selected value".to_string(),
+        0 => String::new(),
         n => format!("  {} ticked", n),
     };
     let buttons = Line::from(vec![
@@ -1426,47 +1490,65 @@ fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_are
     let (bar_text, bar_style) = get_bar(app, theme);
     frame.render_widget(Paragraph::new(bar_text).style(bar_style), chunks[2]);
 
-    let header = Row::new([
-        Cell::from("Column").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Type").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Count").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Nulls").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Unique").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Sum").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Min").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Max").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Mean").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-        Cell::from("Median").style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD)),
-    ])
+    let head = Style::default().fg(theme.info).add_modifier(Modifier::BOLD);
+    let header = Row::new(PROFILE_HEADERS.iter().enumerate().map(|(i, &name)| {
+        // Number columns of the list have their heading at the right, over the digits.
+        let line = if PROFILE_RIGHT[i] {
+            Line::from(name).right_aligned()
+        } else {
+            Line::from(name)
+        };
+        Cell::from(line).style(head)
+    }))
     .style(Style::default().bg(theme.bg_alt))
     .bottom_margin(1);
 
     let layout = &app.layout;
-    let rows: Vec<Row> = app
+    // Every cell as text first, so each column can be as wide as what it holds.
+    let texts: Vec<(usize, [String; 10])> = app
         .columns_view
         .filtered
         .iter()
-        .enumerate()
-        .filter_map(|(i, &idx)| {
+        .filter_map(|&idx| {
             app.columns_view
                 .profile
                 .get(idx)
-                .map(|p| profile_row(p, i, theme, column_mark(layout, idx)))
+                .map(|p| (idx, profile_texts(p, column_mark(layout, idx))))
         })
         .collect();
-
-    let widths = [
-        Constraint::Min(16),
-        Constraint::Length(12),
-        Constraint::Length(8),
-        Constraint::Length(8),
-        Constraint::Length(9),
-        Constraint::Length(14),
-        Constraint::Length(14),
-        Constraint::Length(14),
-        Constraint::Length(10),
-        Constraint::Length(10),
-    ];
+    let caps = [40, 14, 10, 10, 10, 20, 22, 22, 18, 18];
+    let mut widths_n = [0usize; 10];
+    for (i, name) in PROFILE_HEADERS.iter().enumerate() {
+        widths_n[i] = name.chars().count();
+    }
+    for (_, cells) in &texts {
+        for (i, text) in cells.iter().enumerate() {
+            widths_n[i] = widths_n[i].max(text.chars().count()).min(caps[i]);
+        }
+    }
+    // Too wide for the pane: min and max give way first, then the other statistics,
+    // so the column names stay whole.
+    let room = (chunks[1].width as usize).saturating_sub(2 + widths_n.len());
+    for (col, floor) in [(6, 8), (7, 8), (5, 8), (8, 8), (9, 8), (0, 12)] {
+        let total: usize = widths_n.iter().sum();
+        if total <= room {
+            break;
+        }
+        widths_n[col] = widths_n[col].saturating_sub(total - room).max(floor);
+    }
+    let rows: Vec<Row> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, (idx, cells))| {
+            let p = &app.columns_view.profile[*idx];
+            profile_row(p, cells, &widths_n, i, theme)
+        })
+        .collect();
+    let widths: Vec<Constraint> = widths_n
+        .iter()
+        .map(|&w| Constraint::Length(w as u16))
+        .chain([Constraint::Fill(1)])
+        .collect();
 
     let title = format!(
         " Column Inspector — {} ({}/{} matched) ",
@@ -1511,38 +1593,78 @@ fn column_mark(layout: &crate::app::ColumnLayout, col: usize) -> &'static str {
     }
 }
 
-fn profile_row<'a>(p: &'a ColumnProfile, idx: usize, theme: &Theme, mark: &str) -> Row<'a> {
+const PROFILE_HEADERS: [&str; 10] = [
+    "Column", "Type", "Count", "Nulls", "Unique", "Sum", "Min", "Max", "Mean", "Median",
+];
+/// Which columns of the list hold numbers, right-aligned so the digits line up. Min
+/// and max are right-aligned only on the rows of number columns.
+const PROFILE_RIGHT: [bool; 10] = [
+    false, false, true, true, true, true, false, false, true, true,
+];
+
+/// A statistic as it reads best: thousands grouped, no decimals on a whole number of
+/// a whole-number column, two decimals otherwise.
+fn stat_text(value: Option<f64>, integer: bool) -> String {
+    match value {
+        None => "—".to_string(),
+        Some(v) if integer && v.fract() == 0.0 => crate::app::group_digits(&format!("{:.0}", v)),
+        Some(v) => crate::app::group_digits(&format!("{:.2}", v)),
+    }
+}
+
+/// The ten cells of a column's line in the list, as text.
+fn profile_texts(p: &ColumnProfile, mark: &str) -> [String; 10] {
+    let group = |n: usize| crate::app::group_digits(&n.to_string());
+    [
+        format!("{}{}", p.name, mark),
+        p.dtype.clone(),
+        group(p.count),
+        group(p.null_count),
+        group(p.unique),
+        stat_text(p.sum, p.integer),
+        p.min.clone(),
+        p.max.clone(),
+        stat_text(p.mean, false),
+        stat_text(p.median, p.integer),
+    ]
+}
+
+fn profile_row<'a>(
+    p: &ColumnProfile,
+    cells: &[String; 10],
+    widths: &[usize; 10],
+    idx: usize,
+    theme: &Theme,
+) -> Row<'a> {
     let bg = if idx % 2 == 0 { theme.bg } else { theme.bg_alt };
-    let null_style = if p.null_count > 0 {
-        Style::default().fg(theme.error)
-    } else {
-        Style::default().fg(theme.fg)
+    let fg = |i: usize| match i {
+        0 if cells[0].ends_with("(hidden)") => theme.fg_muted,
+        3 if p.null_count > 0 => theme.error,
+        1 | 6 | 7 => theme.fg_dim,
+        5 | 8 | 9 => theme.accent,
+        _ => theme.fg,
     };
-    Row::new([
-        Cell::from(Line::from(vec![
-            Span::styled(
-                p.name.clone(),
-                Style::default().fg(if mark.contains("hidden") {
-                    theme.fg_muted
-                } else {
-                    theme.fg
-                }),
-            ),
-            Span::styled(mark.to_string(), Style::default().fg(theme.warn)),
-        ])),
-        Cell::from(p.dtype.clone()).style(Style::default().fg(theme.fg_dim)),
-        Cell::from(p.count.to_string()).style(Style::default().fg(theme.fg)),
-        Cell::from(p.null_count.to_string()).style(null_style),
-        Cell::from(p.unique.to_string()).style(Style::default().fg(theme.fg)),
-        Cell::from(p.sum.map_or("—".to_string(), |v| format!("{:.2}", v)))
-            .style(Style::default().fg(theme.accent)),
-        Cell::from(p.min.clone()).style(Style::default().fg(theme.fg_dim)),
-        Cell::from(p.max.clone()).style(Style::default().fg(theme.fg_dim)),
-        Cell::from(p.mean.map_or("—".to_string(), |v| format!("{:.2}", v)))
-            .style(Style::default().fg(theme.accent)),
-        Cell::from(p.median.map_or("—".to_string(), |v| format!("{:.2}", v)))
-            .style(Style::default().fg(theme.accent)),
-    ])
+    Row::new(cells.iter().enumerate().map(|(i, text)| {
+        let text = fit_text(text, widths[i]);
+        let right = PROFILE_RIGHT[i] || (p.numeric && (i == 6 || i == 7));
+        let line = if i == 0 {
+            // The name, then its mark (hidden, pinned) in another colour.
+            let cut = text
+                .char_indices()
+                .nth(p.name.chars().count())
+                .map_or(text.len(), |(b, _)| b);
+            let (name, mark) = text.split_at(cut);
+            Line::from(vec![
+                Span::styled(name.to_string(), Style::default().fg(fg(0))),
+                Span::styled(mark.to_string(), Style::default().fg(theme.warn)),
+            ])
+        } else if right {
+            Line::from(text).right_aligned()
+        } else {
+            Line::from(text)
+        };
+        Cell::from(line).style(Style::default().fg(fg(i)))
+    }))
     .style(Style::default().bg(bg))
 }
 
@@ -2293,6 +2415,9 @@ fn extract_plot_data(app: &App, x_idx: usize, y_idx: usize) -> (Vec<(f64, f64)>,
         _ => (vec![], false),
     }
 }
+
+/// The narrowest the value list gets: its buttons and their note fit.
+const UNIQUE_POPUP_MIN_WIDTH: u16 = 34;
 
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
     let vertical = Layout::vertical([

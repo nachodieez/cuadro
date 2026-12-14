@@ -280,7 +280,12 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'v' | '0' | '$')
         );
         if !keeps {
+            // Esc backs out one step: a selection goes first, and the search stays.
+            let had_selection = app.selection().is_some();
             app.clear_selection();
+            if had_selection && key.code == K::Esc {
+                return;
+            }
         }
     }
     dispatch_viewer_key_in_mode(app, key);
@@ -310,6 +315,10 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
         },
         Mode::Normal => match key.code {
             event::KeyCode::Char('q') => app.should_quit = true,
+            // Esc ends a search, as it ends a search highlight in the editor.
+            event::KeyCode::Esc if !app.search.results.is_empty() => {
+                from_search_to_normal_mode(app)
+            }
             event::KeyCode::Down => app.select_next_row(),
             event::KeyCode::Up => app.select_previous_row(),
             event::KeyCode::Left | event::KeyCode::BackTab => app.select_previous_column(),

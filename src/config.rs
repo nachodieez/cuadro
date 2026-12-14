@@ -11,9 +11,11 @@ pub const PAGE_SCROLL_AMOUNT: u16 = 20;
 /// The column after the last whole one is drawn, cut at the pane's edge, when at least
 /// this many cells are left for it.
 pub const MIN_PARTIAL_COLUMN_WIDTH: u16 = 4;
-/// Fitting every column at once (`=`, and what an editor asks for when a result opens)
-/// stops here, so one huge column, such as a map, cannot take the whole screen. Fitting
-/// a single column (`_`) is not limited by this.
+/// Rows measured when every column is fitted at once (on open and with `=`).
+pub const FIT_ALL_SAMPLE_ROWS: usize = 5_000;
+/// Fitting every column at once (on open and with `=`) stops here, so one huge column,
+/// such as a map, cannot take the whole screen. Fitting a single column (`_`) is not
+/// limited by this.
 pub const FIT_ALL_MAX_WIDTH: u16 = 40;
 /// Two clicks on the same cell within this time are a double click.
 pub const DOUBLE_CLICK_MS: u128 = 400;

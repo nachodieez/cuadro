@@ -64,7 +64,7 @@ Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pas
 Tabs (the plain viewer; every method here returns the list that `tabs` returns):
   tabs                                  the open tabs: index, title, file, pinned, rows,
                                         and which one is active. Indexes start at 0
-  open           {"path":"/tmp/r.csv","title":"orders","at":"14:55:02","fit":true}
+  open           {"path":"/tmp/r.csv","title":"orders","at":"14:55:02"}
                                         show a file (absolute path) in the viewer. It
                                         replaces the newest tab that is not pinned, or
                                         opens a new tab when there is none or the user
@@ -167,8 +167,6 @@ struct OpenParams {
     path: String,
     title: Option<String>,
     at: Option<String>,
-    #[serde(default)]
-    fit: bool,
 }
 
 #[derive(Deserialize)]
@@ -313,9 +311,8 @@ fn open(tabs: &mut Tabs, p: OpenParams) -> Result<(), Error> {
     let df = crate::load_dataframe(&p.path, None)
         .map_err(|e| err("failed", format!("cannot open {}: {e}", p.path)))?;
     let mut app = App::new(df, p.path.clone(), tabs.theme());
-    if p.fit {
-        app.autofit_all_columns();
-    }
+    // Every table opens fitted (a `fit` field from older callers is ignored).
+    app.autofit_all_columns();
     let title = p.title.unwrap_or_else(|| crate::tabs::title_of(&p.path));
     tabs.open(app, title, p.at)
         .map(drop)

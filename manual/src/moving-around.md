@@ -17,6 +17,14 @@
 Most keys act on the **current column**, the one under the cursor. Searching,
 filtering, sorting and the popups below all use it.
 
+## The two lines at the bottom
+
+The first line says where the cursor is, `Row 3/61 | Col 2/3`, and then what shapes
+the view: the group-by, the search, the filters and the sort, each with the key that
+undoes it (`Filter region: = EU · F clears`). The second line lists the keys. In the
+table it is always the same line, whatever is filtered or sorted; a narrow pane leaves
+out the least used keys first. In a popup it lists the popup's keys.
+
 ## Mouse
 
 | Mouse | Does |
@@ -43,7 +51,7 @@ cuadro --no-mouse sales.csv
 
 | Key | Does |
 |---|---|
-| <kbd>=</kbd> | Fit every column to its content |
+| <kbd>=</kbd> | Fit every column to its content again (done when a table opens) |
 | <kbd>_</kbd> | Fit the current column. Press again to put it back |
 | <kbd>-</kbd> / <kbd>+</kbd> | Make the current column narrower / wider |
 

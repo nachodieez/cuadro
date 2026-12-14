@@ -344,8 +344,15 @@ assert_contains "B2/wheel-down" "Row 7/100"
 mouse 64 10 10
 assert_contains "B2/wheel-up" "Row 4/100"
 
-# Click a cell: columns are 15 wide and one apart, rows start on screen line 4.
-mouse 0 36 6
+# col_x NAME: the screen column of the second letter of NAME in the header line, to
+# click inside that column whatever width the fit on open gave it.
+col_x() { cap | sed -n 2p | python3 -c 'import sys; print(sys.stdin.read().index(sys.argv[1]) + 2)' "$1"; }
+CUST_X="$(col_x customer_id)"
+NAME_X="$(col_x customer_name)"
+REGION_X="$(col_x region)"
+
+# Click a cell: rows start on screen line 4.
+mouse 0 "$CUST_X" 6
 assert_contains "B2/click-cell" "Row 3/100 | Col 3/12"
 
 # Drag from that cell two rows down and one column right: a block of 3 × 2. `y`
@@ -354,7 +361,7 @@ drag() {
   rx send -s "$QA_SESSION" -- "$(printf '\033[<0;%s;%sM\033[<32;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$3" "$4" "$3" "$4")"
   sleep 0.25
 }
-drag 36 6 52 8
+drag "$CUST_X" 6 "$NAME_X" 8
 assert_contains "B2/drag-selects" "3 rows × 2 columns selected · count 6"
 send "y" 0.25
 assert_contains "B2/drag-copy" "Copied 3 rows × 2 columns with column names"
@@ -362,15 +369,15 @@ esc
 send "vjl" 0.25
 assert_contains "B2/v-selects" "2 rows × 2 columns selected"
 esc
-mouse 0 36 6
+mouse 0 "$CUST_X" 6
 
 # Right-click a header sorts by that column.
-mouse 2 36 2
+mouse 2 "$CUST_X" 2
 assert_contains "B2/right-click-sort" "Sort: customer_id"
 send "S" 0.20
 
 # Click a header: the unique values of that column, ready to tick.
-mouse 0 70 2
+mouse 0 "$REGION_X" 2
 assert_contains "B2/header-opens-values" "Unique: region"
 # click_row LABEL TEXT: click the popup row showing TEXT. The row is found on
 # screen; the column is the middle of the pane, which the centred popup covers.
@@ -398,7 +405,7 @@ assert_contains "B2/ticks-rows"   "/48 |"
 send "F" 0.25
 
 # A click outside the list closes it without filtering.
-mouse 0 70 2
+mouse 0 "$REGION_X" 2
 assert_contains "B2/values-open-again" "Unique: region"
 mouse 0 3 20
 assert_not_contains "B2/outside-closes" "Unique: region"
@@ -1195,6 +1202,47 @@ fi
 # Reset theme state so the next QA run (and the dev's normal use) starts fresh.
 rm -f "$STATE_FILE"
 
+# ── Suite FEEL: nothing jumps ────────────────────────────────────────────────
+echo ""
+echo "=== Suite FEEL: nothing jumps ==="
+
+start_app "tests/fixtures/orders.csv"
+# The key bar is the same line with and without a filter, a sort or a search.
+BAR_PLAIN="$(cap | grep -F 'Search' | tail -1)"
+send "u" 0.30
+send " " 0.15
+enter 0.30
+BAR_FILTERED="$(cap | grep -F 'Search' | tail -1)"
+send "s" 0.25
+BAR_SORTED="$(cap | grep -F 'Search' | tail -1)"
+if [ -n "$BAR_PLAIN" ] && [ "$BAR_PLAIN" = "$BAR_FILTERED" ] && [ "$BAR_PLAIN" = "$BAR_SORTED" ]; then
+  echo "  PASS [FEEL/key-bar-stays]"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL [FEEL/key-bar-stays] — the key bar changed with a filter or a sort"
+  FAIL=$((FAIL + 1))
+  FAILURES+=("[FEEL/key-bar-stays] key bar changed")
+fi
+# The status line starts with where the cursor is, then what shapes the view, with the key that clears it.
+assert_contains     "FEEL/status-row-first" " Row 1/[0-9]* | Col 1/12 | Filter order_id"
+assert_contains     "FEEL/status-clear-key" "F clears"
+assert_contains     "FEEL/status-sort-too"  "Sort: order_id"
+assert_not_contains "FEEL/no-help-twice"    "? help"
+send "F" 0.20
+send "S" 0.20
+# A search says where it looks and when nothing matches; Esc then ends it.
+send "/zzz" 0.30
+assert_contains "FEEL/search-no-match" "in order_id   no match"
+esc
+send "/10" 0.30
+enter 0.25
+assert_contains "FEEL/search-kept" 'Search 1/'
+esc
+assert_not_contains "FEEL/esc-ends-search" 'Search 1/'
+# Columns open fitted: a short column is not 15 cells wide.
+assert_contains "FEEL/fit-on-open" "order_id order_date"
+quit
+
 # ── Suite W: Wide tables ─────────────────────────────────────────────────────
 echo ""
 echo "=== Suite W: Wide tables ==="
@@ -1224,11 +1272,16 @@ assert_contains "W/shown-again" "Col 2/16"
 # W4: ! pins a column: it stays at the left while $ goes to the last column.
 send "!" 0.25
 assert_contains "W/pin-status" "Pinned name"
+# In a narrower pane, so the table is wider than it and has to scroll.
+rx block call -s "$QA_SESSION" resize '{"columns":120,"rows":50}' >/dev/null
+sleep 0.3
 send "\$" 0.30
 assert_contains "W/pin-last-column" "Col 16/16"
 assert_contains "W/pin-stays"       "user_01"
 assert_contains "W/pin-line"        "user_01 *│"
 assert_not_contains "W/pin-scrolled" "7919,"
+rx block call -s "$QA_SESSION" resize '{"columns":220,"rows":50}' >/dev/null
+sleep 0.3
 send "0" 0.25
 assert_contains "W/first-column" "Col 1/16"
 send "!" 0.25
@@ -1270,7 +1323,7 @@ echo "=== Suite MAP: Maps ==="
 start_app "tests/fixtures/maps.csv"
 
 # MAP1: a map cell reads as pairs, not as JSON.
-assert_contains     "MAP/cell-pairs"   "plan: free · "
+assert_contains     "MAP/cell-pairs"   "plan: free · count: 80 · mode: light"
 assert_not_contains "MAP/cell-no-json" '{"plan"'
 
 # MAP2: fitting every column stops at 40 cells, so the map and the note are cut.
@@ -1432,7 +1485,7 @@ assert_tab "TAB6/setup" '"active":1' open "{\"path\":\"$ORDERS\",\"title\":\"liv
 send "f"
 send "Nor"
 assert_tab "TAB6/open-while-typing" '"active":1' open "{\"path\":\"$SMALL\",\"title\":\"late\"}"
-assert_contains "TAB6/prompt-kept" "f Nor"
+assert_contains "TAB6/prompt-kept" ": Nor_"
 assert_contains "TAB6/third-label" "live   late"
 esc
 

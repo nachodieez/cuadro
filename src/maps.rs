@@ -548,16 +548,14 @@ impl KeyList {
         };
         frame.render_widget(table, table_area);
 
+        // State only: the keys are in the key bar below.
         let hint = if self.searching {
-            format!(" / {}_   Tab ticks · Enter keeps · Esc clears ", self.query)
+            format!(" / {}_ ", self.query)
         } else {
-            let ticked = match self.ticked.len() {
+            match self.ticked.len() {
                 0 => String::new(),
-                n => format!("{n} ticked · "),
-            };
-            format!(
-                " {ticked}Enter values of this key · c as a column · Space tick · a all · / narrow · Esc close "
-            )
+                n => format!(" {n} ticked "),
+            }
         };
         let hint_area = Rect {
             x: popup.x + 1,

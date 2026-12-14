@@ -29,8 +29,9 @@ Good to know:
 
 ## Fitting columns
 
-<kbd>=</kbd> fits every column to its content, up to 40 cells each, so one column with
-huge values cannot take the whole screen. A value that is cut ends in `…`. <kbd>_</kbd>
+A table opens with every column fitted to its name and its values, up to 40 cells each,
+so one column with huge values cannot take the whole screen. <kbd>=</kbd> fits them again
+the same way. A value that is cut ends in `…`. <kbd>_</kbd>
 fits the column under the cursor whole, as wide as the screen allows.
 
 When a few cells are left after the last whole column, the next one is drawn too, cut at

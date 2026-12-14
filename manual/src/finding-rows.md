@@ -7,8 +7,10 @@ to keep in a list.
 ## Search: jump to a match
 
 Press <kbd>/</kbd>, type, and press <kbd>Enter</kbd> to jump to the first row in the
-current column that contains it. Case doesn't matter. <kbd>n</kbd> goes to the next
-match and <kbd>N</kbd> to the previous one. <kbd>Esc</kbd> clears the search.
+current column that contains it. Case doesn't matter. While you type, the prompt names
+the column it looks in and how many rows match, or says `no match`. <kbd>n</kbd> goes
+to the next match and <kbd>N</kbd> to the previous one. <kbd>Esc</kbd> ends the search
+(with a block selected, the first <kbd>Esc</kbd> clears the block and the search stays).
 
 ## Filter: keep only matching rows
 

@@ -17,6 +17,39 @@ change against these rules:
   storage, no editor inside the tool.
 - Instant and calm: opens at once, colours from the theme.
 
+## Feel
+
+How cuadro feels matters as much as what it does. A feature that works but feels
+clumsy is not finished, and it does not ship. Find these problems yourself, before the
+owner does: look at the screen, do not stop at the tests.
+
+Rules:
+
+- Nothing jumps. A filter, a sort, a search or a tick never moves, recolours or reorders
+  what was already on screen: the bars keep one shape, the cursor stays where the user
+  put it, and things added for a state go at the end.
+- One thing, one place. No key or fact is said twice on screen (the key bar names the
+  keys; the status line says where the table stands and what shapes it).
+- Sized to the content. Columns fit their values and names when a table opens; popups
+  are as wide as what they hold; numbers are right-aligned everywhere, popups included.
+- Every action shows its effect at once and can be seen again: what is ticked, filtered
+  or sorted stays visible and reopens as it was left.
+- Spreadsheet first touch: Space ticks in place, a click goes where it lands, a drag
+  selects, Esc backs out one step without losing work.
+- Empty space stays empty: no shading or colour runs past the last row or column.
+
+The check, for every change that touches the screen, before it counts as done:
+
+1. Start it in a hidden Rex session (as `qa.sh` does) at a common pane size, such as
+   150×30 and 100×25, on a made-up file shaped like real results (10 to 60 rows, a
+   date, small numbers, a text column; a wide one with maps for wide features).
+2. Do the everyday path by hand: move, `u` and tick, `Enter`, `u` again, sort, search,
+   select, copy, clear. Capture the screen after each step (`rex capture`; with
+   `--format=html` the colours can be checked too) and compare it with the step before.
+   Anything that moved, changed colour or appeared twice for no reason is a bug.
+3. Fix what feels wrong, add a `qa.sh` case that pins the fix, then report what was
+   found and fixed along with the feature.
+
 ## Setup
 
 After cloning, activate the git hook (`pre-commit`: fmt + clippy):

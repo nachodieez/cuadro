@@ -259,11 +259,13 @@ impl RowCard {
             .collect();
         frame.render_widget(Paragraph::new(lines), self.list);
 
+        // State only: the keys are in the key bar below.
         let hint = if self.searching {
-            format!(" / {}_   Enter keeps · Esc clears ", self.query)
+            format!(" / {}_ ", self.query)
+        } else if !self.query.is_empty() {
+            format!(" /{} ", self.query)
         } else if focused {
-            " j/k · / narrow · Enter go to column · l open value · y copy · Esc table · K close "
-                .to_string()
+            String::new()
         } else {
             " K closes the card ".to_string()
         };

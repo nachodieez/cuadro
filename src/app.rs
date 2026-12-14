@@ -29,6 +29,10 @@ pub struct ColumnProfile {
     pub max: String,
     pub mean: Option<f64>,
     pub median: Option<f64>,
+    /// A number column: its sum, mean and median are given and its values right-aligned.
+    pub numeric: bool,
+    /// Whole numbers: a sum or a median is shown without decimals when it has none.
+    pub integer: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -207,7 +211,7 @@ impl SelectionStats {
 }
 
 /// `-1234567.5` → `-1,234,567.5`: commas between groups of three digits before the point.
-fn group_digits(number: &str) -> String {
+pub(crate) fn group_digits(number: &str) -> String {
     let (sign, rest) = match number.strip_prefix('-') {
         Some(rest) => ("-", rest),
         None => ("", number),
@@ -965,13 +969,24 @@ impl App {
     }
 
     fn compute_column_width(&self, col_idx: usize) -> u16 {
+        self.compute_column_width_in(col_idx, None)
+    }
+
+    /// The width that shows the column's name and its values, measured on the first
+    /// `rows` rows when given (fitting a whole table must stay instant on a big file).
+    fn compute_column_width_in(&self, col_idx: usize, rows: Option<usize>) -> u16 {
         let header_width = self.header_label(col_idx).chars().count() as u16;
         let max_data = self
             .view
             .column(&self.headers[col_idx])
             .ok()
             .and_then(|col| {
-                let cast = col.as_materialized_series().cast(&DataType::String).ok()?;
+                let series = col.as_materialized_series();
+                let series = match rows {
+                    Some(n) => series.head(Some(n)),
+                    None => series.clone(),
+                };
+                let cast = series.cast(&DataType::String).ok()?;
                 cast.str()
                     .ok()?
                     .into_iter()
@@ -1629,12 +1644,14 @@ impl App {
         });
     }
 
-    /// Fits every column to its content, up to [`config::FIT_ALL_MAX_WIDTH`]: a column
-    /// with huge values is cut there, and the value viewer shows the rest.
+    /// Fits every column to its name and values, up to [`config::FIT_ALL_MAX_WIDTH`]:
+    /// a column with huge values is cut there, and the value viewer shows the rest.
+    /// Measured on the first [`config::FIT_ALL_SAMPLE_ROWS`] rows. A table is fitted
+    /// this way when it opens, so it never draws once cut and then again fitted.
     pub fn autofit_all_columns(&mut self) {
         for col_idx in 0..self.headers.len() {
             self.column_widths[col_idx] = self
-                .compute_column_width(col_idx)
+                .compute_column_width_in(col_idx, Some(config::FIT_ALL_SAMPLE_ROWS))
                 .min(config::FIT_ALL_MAX_WIDTH);
         }
     }
@@ -2034,20 +2051,27 @@ impl App {
                 let count = col.len();
                 let null_count = col.null_count();
                 let unique = col.as_materialized_series().n_unique().unwrap_or(0);
+                // The value as the table shows it: text without quotes, a date as a date.
                 let min = col
                     .min_reduce()
                     .ok()
-                    .map(|s| s.value().to_string())
+                    .map(|s| s.value().str_value().to_string())
                     .unwrap_or_default();
                 let max = col
                     .max_reduce()
                     .ok()
-                    .map(|s| s.value().to_string())
+                    .map(|s| s.value().str_value().to_string())
                     .unwrap_or_default();
+                let dt = col.dtype();
+                let numeric = dt.is_primitive_numeric() || matches!(dt, DataType::Decimal(_, _));
+                let integer = dt.is_integer();
                 let s = col.as_materialized_series();
-                let sum = s.sum::<f64>().ok();
-                let mean = s.mean();
-                let median = s.median();
+                // A date has a mean as a count of days: not something to read, so numbers only.
+                let (sum, mean, median) = if numeric {
+                    (s.sum::<f64>().ok(), s.mean(), s.median())
+                } else {
+                    (None, None, None)
+                };
                 ColumnProfile {
                     name,
                     dtype,
@@ -2059,6 +2083,8 @@ impl App {
                     max,
                     mean,
                     median,
+                    numeric,
+                    integer,
                 }
             })
             .collect();

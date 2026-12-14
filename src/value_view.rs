@@ -446,22 +446,13 @@ impl ValueView {
             .collect();
         frame.render_widget(Paragraph::new(visible), self.list);
 
+        // State only: the keys are in the key bar below.
         let hint = if self.searching {
-            format!(" / {}_   Enter keeps · Esc clears ", self.query)
-        } else if self.structured {
-            let narrowed = if self.query.is_empty() {
-                String::new()
-            } else {
-                format!("/{} · ", self.query)
-            };
-            {
-                let column = if self.map { " · c as a column" } else { "" };
-                format!(
-                    " {narrowed}j/k move · / narrow · y copy this value · Y copy all{column} · Esc close "
-                )
-            }
+            format!(" / {}_ ", self.query)
+        } else if !self.query.is_empty() {
+            format!(" /{} ", self.query)
         } else {
-            " j/k scroll · y copy · Esc close ".to_string()
+            String::new()
         };
         let hint_area = Rect {
             x: popup.x + 1,
