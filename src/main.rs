@@ -94,13 +94,32 @@ fn parse_delimiter(s: &str) -> Result<u8, String> {
     }
 }
 
-fn csv_options(delimiter: u8) -> CsvReadOptions {
+/// Lines starting with `#` before the header: a note such as `# weekly report` on top of an exported file.
+/// They are skipped, or the note would be read as a header of one column.
+fn leading_comment_lines(head: &[u8]) -> usize {
+    head.split(|&b| b == b'\n')
+        .take_while(|line| line.first() == Some(&b'#'))
+        .count()
+}
+
+/// The first bytes of a file, enough to see the notes above its header.
+fn file_head(file_path: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(file_path)?
+        .take(64 * 1024)
+        .read_to_end(&mut head)?;
+    Ok(head)
+}
+
+fn csv_options(delimiter: u8, head: &[u8]) -> CsvReadOptions {
     // Date detection is handled by `try_parse_date_columns` post-load so the
     // ambiguity guard (MM/DD vs DD/MM) applies consistently.
     // 10_000-row sample catches sparse columns whose first non-null value
     // appears beyond the default 100-row window, without the 50x+ startup
     // cost of None (full-file scan) on large CSVs.
     CsvReadOptions::default()
+        .with_skip_lines(leading_comment_lines(head))
         .with_infer_schema_length(Some(10_000))
         .with_parse_options(CsvParseOptions::default().with_separator(delimiter))
 }
@@ -114,7 +133,7 @@ pub(crate) fn parse_buf(
             .with_json_format(JsonFormat::Json)
             .finish()?,
         StdinFormat::Ndjson => JsonLineReader::new(std::io::Cursor::new(buf)).finish()?,
-        StdinFormat::Csv => csv_options(delimiter.unwrap_or(b','))
+        StdinFormat::Csv => csv_options(delimiter.unwrap_or(b','), &buf)
             .into_reader_with_file_handle(std::io::Cursor::new(buf))
             .finish()?,
     };
@@ -130,11 +149,12 @@ pub(crate) fn load_dataframe(
         .and_then(|e| e.to_str())
         .unwrap_or("");
 
+    let head = || file_head(file_path);
     let df = match ext {
-        "csv" => csv_options(delimiter.unwrap_or(b','))
+        "csv" => csv_options(delimiter.unwrap_or(b','), &head()?)
             .try_into_reader_with_file_path(Some(file_path.into()))?
             .finish()?,
-        "tsv" => csv_options(delimiter.unwrap_or(b'\t'))
+        "tsv" => csv_options(delimiter.unwrap_or(b'\t'), &head()?)
             .try_into_reader_with_file_path(Some(file_path.into()))?
             .finish()?,
         "parquet" => ParquetReader::new(std::fs::File::open(file_path)?).finish()?,
@@ -147,7 +167,7 @@ pub(crate) fn load_dataframe(
         "" => return parse_buf(std::fs::read(file_path)?, delimiter),
         _ => {
             if let Some(sep) = delimiter {
-                csv_options(sep)
+                csv_options(sep, &head()?)
                     .try_into_reader_with_file_path(Some(file_path.into()))?
                     .finish()?
             } else {
@@ -439,6 +459,30 @@ fn open_socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_above_the_header_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("cuadro-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("noted.csv");
+        std::fs::write(
+            &path,
+            "# weekly report\n# made up\na,b,c\r\n1,x,2.5\r\n3,y,4\r\n",
+        )
+        .unwrap();
+        let df = load_dataframe(path.to_str().unwrap(), None).unwrap();
+        assert_eq!(df.get_column_names(), ["a", "b", "c"]);
+        assert_eq!(df.height(), 2);
+        let df = parse_buf(std::fs::read(&path).unwrap(), None).unwrap();
+        assert_eq!(df.width(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_lines_on_top_count_as_notes() {
+        assert_eq!(leading_comment_lines(b"# a\n# b\nx,y\n#1,2\n"), 2);
+        assert_eq!(leading_comment_lines(b"x,y\n# not a note\n"), 0);
+    }
 
     // --- parse_delimiter ---
 
