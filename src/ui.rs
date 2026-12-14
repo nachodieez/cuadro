@@ -1048,15 +1048,38 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                         .fg(theme.bg)
                         .add_modifier(Modifier::BOLD),
                 )
-            } else {
+            } else if app.filter.query.is_empty() {
                 (
                     format!(
-                        " Filter {}: {}_   (a text, or > < >= <= = != and a number) ",
+                        " Filter {}: _   (a text, or > < >= <= = != and a number; or paste a list) ",
                         filter_column(app),
-                        app.filter.query
                     ),
                     Style::default()
                         .bg(theme.info)
+                        .fg(theme.bg)
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                // How many rows the filter keeps, as it is typed: the table under the
+                // prompt already shows them. A long pasted list is counted, not spelled out.
+                let found = match app.view.height() {
+                    0 => "no match".to_string(),
+                    1 => "1 row".to_string(),
+                    n => format!("{} rows", crate::app::group_digits(&n.to_string())),
+                };
+                (
+                    format!(
+                        " Filter {}: {}_   {} ",
+                        filter_column(app),
+                        crate::app::filter_label(&app.filter.query),
+                        found
+                    ),
+                    Style::default()
+                        .bg(if found == "no match" {
+                            theme.error
+                        } else {
+                            theme.info
+                        })
                         .fg(theme.bg)
                         .add_modifier(Modifier::BOLD),
                 )
@@ -1166,6 +1189,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("F", "Clear all filters"),
         key("*", "Keep the rows with the value under the cursor"),
         key("", "  with a selection: any value of the selected rows"),
+        key(
+            "paste",
+            "A list (one per line, or ('a', 'b')): filter by it",
+        ),
         key("Esc", "Discard input"),
         key("", "  >, <, >=, <=, !=, = for numeric columns"),
         Line::raw(""),

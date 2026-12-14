@@ -1283,6 +1283,24 @@ assert_contains "STAR/filter"     "Filter region: = East"
 assert_contains "STAR/cursor-row" " Row 1/25 | Col 5/12"
 quit
 
+# ── Suite PASTE: a pasted list filters the column ────────────────────────────
+echo ""
+echo "=== Suite PASTE: a pasted list filters the column ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+# A paste is marked by the terminal (bracketed paste): it arrives as text, not keys.
+send $'\e[200~North\rSouth\rq\e[201~' 0.40
+assert_contains "PASTE/prompt"   'Filter region: in \["North","South","q"\]_   52 rows'
+enter 0.30
+assert_contains "PASTE/kept"     'Filter region: in \["North","South","q"\]'
+send "F" 0.25
+send $'\e[200~(\'East\', \'West\')\e[201~' 0.40
+assert_contains "PASTE/sql-list" 'Filter region: in \["East","West"\]_   48 rows'
+esc
+assert_contains "PASTE/esc-drops" " Row 1/100 | Col 5/12"
+quit
+
 # ── Suite W: Wide tables ─────────────────────────────────────────────────────
 echo ""
 echo "=== Suite W: Wide tables ==="

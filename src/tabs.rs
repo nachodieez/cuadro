@@ -212,6 +212,11 @@ impl Tabs {
         true
     }
 
+    /// Whether the rename prompt is open: it takes every key.
+    pub fn renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
     /// The keys that belong to the tabs. They act only over the plain table, so every
     /// prompt, popup and picker keeps its own keys. Returns whether the key was one.
     pub fn handle_key(&mut self, key: &event::KeyEvent) -> bool {

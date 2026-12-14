@@ -14,8 +14,9 @@ to the next match and <kbd>N</kbd> to the previous one. <kbd>Esc</kbd> ends the 
 
 ## Filter: keep only matching rows
 
-Press <kbd>f</kbd> on a column and type a condition. The table updates as you type.
-<kbd>Enter</kbd> keeps the filter and <kbd>Esc</kbd> throws it away.
+Press <kbd>f</kbd> on a column and type a condition. The table updates as you type,
+and the prompt says how many rows are left. <kbd>Enter</kbd> keeps the filter and
+<kbd>Esc</kbd> throws it away.
 
 | You type | Keeps rows where the column… |
 |---|---|
@@ -43,6 +44,18 @@ Some details:
 
 Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 `> 500`, and you see northern orders over 500. <kbd>F</kbd> removes every filter.
+
+### Paste a list
+
+To keep the rows of a list you have elsewhere (from a spreadsheet, a query or a
+message), copy the list and paste it into cuadro: on the table, a paste opens the
+filter on the cursor's column with the list in it. The list can be one value per
+line, values separated by tabs, or a SQL list such as `('a', 'b')`, which is what
+<kbd>C</kbd> copies. Quotes around the values are taken off. The prompt shows how many
+values came and how many rows they keep; <kbd>Enter</kbd> keeps the filter.
+
+A paste is never read as keys, so pasting on the table cannot run a command. In a
+prompt that takes text, such as the search, the first line of the paste is typed.
 
 ### Filter by the cell under the cursor
 

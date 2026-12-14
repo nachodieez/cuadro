@@ -16,6 +16,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>f</kbd> | Filter the current column |
 | <kbd>F</kbd> | Clear all filters |
 | <kbd>*</kbd> | Keep the rows with the value under the cursor (with a selection: any value of the selected rows) |
+| Paste | Filter the column by a pasted list (one per line, or `('a', 'b')`); <kbd>Enter</kbd> keeps it |
 | <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
 | <kbd>S</kbd> | Clear all sorts |

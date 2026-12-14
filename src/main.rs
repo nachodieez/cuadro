@@ -410,28 +410,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
     app.status = warning;
     let tabs = tabs::Tabs::new(app, tab_title, cli.at);
-    with_mouse(!cli.no_mouse, || {
+    with_input_modes(!cli.no_mouse, || {
         ratatui::run(|terminal| run_app(terminal, tabs, rx))
     })
 }
 
-/// Run the TUI with the terminal reporting mouse events, and stop the reporting
-/// afterwards however the TUI ends. A terminal left in that state prints escape
-/// codes into the shell on every click, so a panic has to undo it too:
-/// `ratatui::run` installs its own hook in front of this one, which restores the
-/// screen and then calls it.
-fn with_mouse<T>(enabled: bool, tui: impl FnOnce() -> T) -> T {
-    use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
-    if !enabled {
-        return tui();
-    }
-    let stop = || drop(crossterm::execute!(std::io::stdout(), DisableMouseCapture));
+/// Run the TUI with the terminal reporting mouse events (when `mouse`) and marking
+/// pasted text, and stop both afterwards however the TUI ends. A terminal left in that
+/// state prints escape codes into the shell on every click or paste, so a panic has to
+/// undo it too: `ratatui::run` installs its own hook in front of this one, which
+/// restores the screen and then calls it.
+///
+/// A marked paste arrives as one piece of text, never as keys: pasting a list into the
+/// table cannot run its letters as commands (`q` would quit).
+fn with_input_modes<T>(mouse: bool, tui: impl FnOnce() -> T) -> T {
+    use crossterm::event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    };
+    let stop = move || {
+        let mut out = std::io::stdout();
+        let _ = crossterm::execute!(out, DisableBracketedPaste);
+        if mouse {
+            let _ = crossterm::execute!(out, DisableMouseCapture);
+        }
+    };
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         stop();
         previous(info);
     }));
-    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+    if mouse {
+        let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    }
     let result = tui();
     stop();
     result

@@ -80,10 +80,101 @@ pub fn run_app(
                 redraw |= (!in_drag && tabs.handle_mouse(&mouse))
                     || dispatch_viewer_mouse(tabs.app(), &mouse);
             }
+            event::Event::Paste(text) => {
+                paste(&mut tabs, &text);
+                redraw = true;
+            }
             _ => redraw = true,
         }
     }
     Ok(())
+}
+
+/// The values of a pasted list: one per line (a column copied from a spreadsheet or
+/// an editor), one per tab (a row copied from a spreadsheet), or a SQL list such as
+/// `('a', 'b')` (what `C` copies). Quotes around a value and a comma after it are taken
+/// off. `None` for text that is not a list of two or more values (a SQL list of one is
+/// a list).
+pub(crate) fn pasted_list(text: &str) -> Option<Vec<String>> {
+    // A terminal sends a pasted line break as a carriage return.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim();
+    let unquote = |v: &str| -> String {
+        let v = v.trim().trim_end_matches(',').trim();
+        for q in ['\'', '"'] {
+            if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+                return v[1..v.len() - 1].replace(&format!("{q}{q}"), &q.to_string());
+            }
+        }
+        v.to_string()
+    };
+    if let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        // Split on the commas outside quotes.
+        let (mut items, mut item, mut quote) = (Vec::new(), String::new(), None);
+        for c in inner.chars() {
+            match (c, quote) {
+                ('\'' | '"', None) => quote = Some(c),
+                (c, Some(q)) if c == q => quote = None,
+                (',', None) => {
+                    items.push(std::mem::take(&mut item));
+                    continue;
+                }
+                _ => {}
+            }
+            item.push(c);
+        }
+        items.push(item);
+        let values: Vec<String> = items
+            .iter()
+            .map(|v| unquote(v))
+            .filter(|v| !v.is_empty())
+            .collect();
+        return (!values.is_empty()).then_some(values);
+    }
+    let separator = if text.contains('\n') {
+        '\n'
+    } else if text.contains('\t') {
+        '\t'
+    } else {
+        return None;
+    };
+    let values: Vec<String> = text
+        .split(separator)
+        .map(unquote)
+        .filter(|v| !v.is_empty())
+        .collect();
+    (values.len() >= 2).then_some(values)
+}
+
+/// Pasted text. On the table, a paste opens the filter on the cursor's column with it,
+/// so nothing pasted is ever read as keys. In the filter prompt a list becomes an
+/// `in [...]` filter (`Enter` keeps it, `Esc` drops it); in any other prompt the first
+/// line is typed. A popup that takes no text ignores it.
+pub(crate) fn paste(tabs: &mut crate::tabs::Tabs, text: &str) {
+    let renaming = tabs.renaming();
+    let app = tabs.app();
+    if !renaming && app.mode == Mode::Normal && !app.show_help && !app.df.is_empty() {
+        enter_filter_mode(app);
+    }
+    if !renaming && app.mode == Mode::Filter {
+        if let Some(values) = pasted_list(text) {
+            let list: Vec<Option<&str>> = values.iter().map(|v| Some(v.as_str())).collect();
+            app.filter.query = crate::app::value_list_query(&list, false);
+            app.update_filter();
+            return;
+        }
+    }
+    if !renaming && !app.is_typing() {
+        return;
+    }
+    let line = text.trim().split(['\r', '\n']).next().unwrap_or("");
+    for c in line.chars().filter(|c| !c.is_control()) {
+        let key = event::KeyEvent::new(event::KeyCode::Char(c), event::KeyModifiers::NONE);
+        if !tabs.handle_key(&key) {
+            dispatch_viewer_key(tabs.app(), &key);
+            tabs.after_key();
+        }
+    }
 }
 
 /// Dispatch a mouse event to the viewer App. Returns whether it did anything, so
@@ -2187,6 +2278,55 @@ mod tests {
         assert_eq!(app.filter.filters[0].1, "= (null)");
         assert_eq!(app.view.height(), 2);
         assert_eq!(app.state.selected(), Some(1));
+    }
+
+    #[test]
+    fn a_pasted_list_is_read_from_lines_tabs_or_a_sql_list() {
+        let v = |items: &[&str]| Some(items.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(pasted_list("eng\nhr\n\nops\n"), v(&["eng", "hr", "ops"]));
+        assert_eq!(pasted_list("'eng',\r\n'hr'"), v(&["eng", "hr"]));
+        assert_eq!(pasted_list("eng\thr"), v(&["eng", "hr"]));
+        // A terminal sends line breaks as carriage returns.
+        assert_eq!(pasted_list("eng\rhr"), v(&["eng", "hr"]));
+        assert_eq!(
+            pasted_list("('eng', 'o''neil', 'a,b', 7)"),
+            v(&["eng", "o'neil", "a,b", "7"])
+        );
+        assert_eq!(pasted_list("('eng')"), v(&["eng"]));
+        // One line of text is text, not a list.
+        assert_eq!(pasted_list("North"), None);
+        assert_eq!(pasted_list("eng\n"), None);
+    }
+
+    #[test]
+    fn a_paste_on_the_table_opens_the_filter_with_the_list_and_never_runs_keys() {
+        let mut tabs = crate::tabs::Tabs::new(make_dept_app(), "t".to_string(), None);
+        // q would quit if it were read as a key.
+        paste(&mut tabs, "hr\nops\nq");
+        let app = tabs.app();
+        assert!(!app.should_quit);
+        assert_eq!(app.mode, Mode::Filter);
+        assert_eq!(app.filter.query, r#"in ["hr","ops","q"]"#);
+        // The table already shows what the filter keeps; Enter keeps it.
+        assert_eq!(app.view.height(), 3);
+        press(app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"in ["hr","ops","q"]"#.to_string())]
+        );
+        // One line of text pasted in a prompt is typed there.
+        type_keys(tabs.app(), "/");
+        paste(&mut tabs, "op");
+        assert_eq!(tabs.app().search.query, "op");
+    }
+
+    #[test]
+    fn a_paste_over_a_popup_that_takes_no_text_does_nothing() {
+        let mut tabs = crate::tabs::Tabs::new(make_dept_app(), "t".to_string(), None);
+        type_keys(tabs.app(), "u");
+        paste(&mut tabs, "q\nq");
+        assert_eq!(tabs.app().mode, Mode::UniqueValues);
+        assert!(!tabs.app().should_quit);
     }
 
     #[test]
