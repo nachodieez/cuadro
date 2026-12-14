@@ -380,6 +380,9 @@ pub struct App {
     /// The button went down a second time on the same cell: letting it go there opens
     /// the value, and dragging away from it selects, as after any press.
     pub double_click_pending: bool,
+    /// Columns made from a key of a map: name → (map column, key). The filters on them
+    /// are written as the map's element when copied as SQL.
+    pub key_columns: HashMap<String, (String, String)>,
     /// Transient one-line message shown in place of the shortcut bar.
     /// Cleared by [`crate::events::dispatch_viewer_key`] on the next keystroke.
     pub status: Option<String>,
@@ -392,7 +395,7 @@ pub struct App {
 /// Returns `(op, rest)` where `op` is one of `">="`, `"<="`, `"!="`, `">"`, `"<"`, `"="`,
 /// or `""` (no operator found), and `rest` is the trimmed remainder of the string.
 /// Two-character operators are checked before their single-character prefixes.
-fn parse_operator(query: &str) -> (&'static str, &str) {
+pub(crate) fn parse_operator(query: &str) -> (&'static str, &str) {
     let q = query.trim();
     if let Some(r) = q.strip_prefix(">=") {
         return (">=", r.trim());
@@ -421,12 +424,12 @@ fn parse_operator(query: &str) -> (&'static str, &str) {
 /// space at either end — survives being stored and shown as text. `null` in the
 /// list is an empty cell. `not in` keeps empty cells unless `null` is listed,
 /// which is what unticking values in the checklist means.
-struct ValueList {
-    negate: bool,
-    values: Vec<Option<String>>,
+pub(crate) struct ValueList {
+    pub negate: bool,
+    pub values: Vec<Option<String>>,
 }
 
-fn parse_value_list(query: &str) -> Option<ValueList> {
+pub(crate) fn parse_value_list(query: &str) -> Option<ValueList> {
     let q = query.trim();
     let (negate, rest) = match q.strip_prefix("not in") {
         Some(rest) => (true, rest),
@@ -709,6 +712,7 @@ impl App {
             map_keys: None,
             last_click: None,
             double_click_pending: false,
+            key_columns: HashMap::new(),
             status: None,
             export_path: String::new(),
         };
@@ -1294,6 +1298,7 @@ impl App {
             .ok()?
             .clone();
         let column = crate::maps::key_column(&name, key, text.into_iter());
+        self.key_columns.insert(name, (map_name, key.to_string()));
         Some(self.add_column(column, map_col))
     }
 
@@ -1549,6 +1554,96 @@ impl App {
                 " ✓ Copied {} rows × {} columns with column names ",
                 rows, cols
             ),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
+    /// Copies the different values of the selected block, or of the cursor's column in
+    /// every row of the view, as a list for SQL's `IN`, and reports it in `status`.
+    pub fn copy_sql_list(&mut self) {
+        let (rows, columns) = match self.selection() {
+            Some((r0, r1, _, _)) => (r0..=r1, self.selection_columns()),
+            None => {
+                let (Some(col), Some(last)) = (
+                    self.state.selected_column(),
+                    self.view.height().checked_sub(1),
+                ) else {
+                    return;
+                };
+                (0..=last, vec![col])
+            }
+        };
+        let cells = (rows.end() - rows.start() + 1).saturating_mul(columns.len());
+        if cells > crate::config::MAX_COPY_CELLS {
+            self.status = Some(format!(
+                " ✗ Too much to copy ({} cells) — filter the rows first ",
+                group_digits(&cells.to_string())
+            ));
+            return;
+        }
+        let Some((text, count, empty)) = crate::clipboard::sql_list(&self.view, rows, &columns)
+        else {
+            return;
+        };
+        if count == 0 {
+            self.status = Some(" ✗ Nothing to copy: every cell is empty ".to_string());
+            return;
+        }
+        let of = match columns.as_slice() {
+            [col] => format!(" of {}", self.headers[*col]),
+            _ => String::new(),
+        };
+        let values = if count == 1 { "value" } else { "values" };
+        let left_out = match empty {
+            0 => String::new(),
+            n => format!(", {} empty left out", group_digits(&n.to_string())),
+        };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(
+                " ✓ Copied {} {values}{of} as a SQL list{left_out} ",
+                group_digits(&count.to_string())
+            ),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
+    /// Copies the filters as a SQL `WHERE`, and reports it in `status`. A filter on a
+    /// column of the grouped table has no place there and is left out.
+    pub fn copy_sql_where(&mut self) {
+        if self.filter.filters.is_empty() {
+            self.status = Some(" ✗ No filters to copy: f adds one ".to_string());
+            return;
+        }
+        let kind_of = |name: &str| {
+            let dtype = self.df.column(name).ok()?.dtype().clone();
+            Some(
+                if dtype.is_primitive_numeric()
+                    || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean)
+                {
+                    crate::sql::Kind::Number
+                } else {
+                    crate::sql::Kind::Text
+                },
+            )
+        };
+        let (text, left_out) =
+            crate::sql::where_clause(&self.filter.filters, kind_of, &self.key_columns);
+        let copied = self.filter.filters.len() - left_out;
+        if copied == 0 {
+            self.status =
+                Some(" ✗ The filters are on the grouped table: none fits a WHERE ".to_string());
+            return;
+        }
+        let what = match copied {
+            1 => "the filter".to_string(),
+            n => format!("the {n} filters"),
+        };
+        let left_out = match left_out {
+            0 => String::new(),
+            n => format!(" ({n} on the grouped table left out)"),
+        };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(" ✓ Copied {what} as a SQL WHERE{left_out} "),
             Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
         });
     }

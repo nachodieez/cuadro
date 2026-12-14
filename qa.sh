@@ -975,11 +975,12 @@ else
   FAILURES+=("[O/row-tab-separated] no tab in the clipboard")
 fi
 
-# O4: both keys are discoverable in the help popup ("Other" section, three pages down).
+# O4: both keys are discoverable in the help popup ("Other" section, a few pages down).
 send "?" 0.30
-pgdn
-pgdn
-pgdn
+for _ in 1 2 3 4 5 6; do
+  cap | grep -qF "Copy cell to clipboard" && break
+  pgdn
+done
 assert_contains "O/help-cell" "Copy cell to clipboard"
 assert_contains "O/help-row"  "Copy row to clipboard"
 esc
@@ -1241,6 +1242,33 @@ esc
 assert_not_contains "FEEL/esc-ends-search" 'Search 1/'
 # Columns open fitted: a short column is not 15 cells wide.
 assert_contains "FEEL/fit-on-open" "order_id order_date"
+quit
+
+# ── Suite SQL: copy for the next query ───────────────────────────────────────
+echo ""
+echo "=== Suite SQL: copy for the next query ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+drop_buffers
+send "C" 0.30
+assert_contains        "SQL/list-status" "Copied 4 values of region as a SQL list"
+assert_buffer_contains "SQL/list-text"   "('"
+assert_buffer_contains "SQL/list-quoted" "'North'"
+send "W" 0.25
+assert_contains "SQL/where-none" "No filters to copy"
+send "f" 0.20
+send "= North" 0.20
+enter 0.30
+send "lllll" 0.20    # total_amount
+send "f" 0.20
+send "> 100" 0.20
+enter 0.30
+drop_buffers
+send "W" 0.30
+assert_contains        "SQL/where-status" "Copied the 2 filters as a SQL WHERE"
+assert_buffer_contains "SQL/where-first"  "WHERE region = 'North'"
+assert_buffer_contains "SQL/where-second" "AND total_amount > 100"
 quit
 
 # ── Suite W: Wide tables ─────────────────────────────────────────────────────

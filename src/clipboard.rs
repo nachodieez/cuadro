@@ -86,6 +86,52 @@ pub fn block_text(
     )
 }
 
+/// The different values of the columns `cols` in the rows `rows`, as a list for SQL's
+/// `IN`: `('a', 'b', 'c')`. Numbers and true/false go bare, everything else in single
+/// quotes (a quote inside a value is doubled). Each value comes once, in the order it is
+/// first met; empty cells are left out.
+///
+/// Returns the text, how many values it lists and how many empty cells were left out,
+/// or `None` if the block reaches outside the frame.
+pub fn sql_list(
+    df: &DataFrame,
+    rows: std::ops::RangeInclusive<usize>,
+    cols: &[usize],
+) -> Option<(String, usize, usize)> {
+    let (first, last) = (*rows.start(), *rows.end());
+    if first > last || last >= df.height() || cols.is_empty() {
+        return None;
+    }
+    let len = last - first + 1;
+    let mut seen = std::collections::HashSet::new();
+    let mut values = Vec::new();
+    let mut empty = 0;
+    for &col in cols {
+        let column = df.get_columns().get(col)?;
+        let dtype = column.dtype();
+        let bare = dtype.is_primitive_numeric()
+            || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean);
+        let s = column.as_materialized_series().slice(first as i64, len);
+        let str_s = s.cast(&DataType::String).ok()?;
+        for value in str_s.str().ok()?.into_iter() {
+            let Some(value) = value else {
+                empty += 1;
+                continue;
+            };
+            let text = if bare {
+                value.to_string()
+            } else {
+                format!("'{}'", value.replace('\'', "''"))
+            };
+            if seen.insert(text.clone()) {
+                values.push(text);
+            }
+        }
+    }
+    let count = values.len();
+    Some((format!("({})", values.join(", ")), count, empty))
+}
+
 /// Hand `text` to the terminal's clipboard via OSC 52.
 ///
 /// Writes straight to stdout rather than through ratatui's backend: OSC 52 is
@@ -224,6 +270,26 @@ mod tests {
         let df = frame();
         assert!(block_text(&df, 0..=df.height(), 0..=0).is_none());
         assert!(block_text(&df, 0..=0, 0..=df.width()).is_none());
+    }
+
+    #[test]
+    fn a_sql_list_has_each_value_once_numbers_bare_and_no_empty_cells() {
+        let df = df![
+            "name" => [Some("o'neil"), Some("bob"), None, Some("bob")],
+            "qty"  => [Some(1i64), Some(2), Some(1), None],
+        ]
+        .unwrap();
+        assert_eq!(
+            sql_list(&df, 0..=3, &[0]),
+            Some(("('o''neil', 'bob')".to_string(), 2, 1))
+        );
+        assert_eq!(
+            sql_list(&df, 0..=3, &[1]),
+            Some(("(1, 2)".to_string(), 2, 1))
+        );
+        // Two columns: the values of both, in the order met.
+        assert_eq!(sql_list(&df, 1..=1, &[0, 1]).unwrap().0, "('bob', 2)");
+        assert_eq!(sql_list(&df, 2..=4, &[0]), None);
     }
 
     #[test]

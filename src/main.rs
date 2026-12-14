@@ -6,6 +6,7 @@ mod events;
 mod export;
 mod maps;
 mod row_card;
+mod sql;
 mod tabs;
 mod theme;
 mod theme_picker;

@@ -37,6 +37,34 @@ Your terminal does the copying, so it works over SSH too. cuadro is written for
 current terminals such as Rex, Ghostty, kitty and WezTerm, which all do this. In a
 terminal that does not, nothing happens and there is no error.
 
+## Copy for a SQL query
+
+The rows you found are often the start of the next query. Two keys copy them in SQL:
+
+| Key | Copies |
+|---|---|
+| <kbd>C</kbd> | The different values of the column under the cursor, in every row the filters leave, as a list for `IN`: `('North', 'South')`. With a [selected block](#copy-a-block-of-cells), the values of the block |
+| <kbd>W</kbd> | The filters as a `WHERE`, one condition per line |
+
+In the list each value comes once, in the order it is first met. Numbers are written
+bare and everything else in single quotes, with a quote inside a value doubled. Empty
+cells are left out, and the bottom line says how many.
+
+The `WHERE` keeps the same rows as the filters on screen:
+
+```sql
+WHERE region IN ('North', 'South')
+  AND total_amount > 100
+  AND regexp_like(customer_name, '^J')
+```
+
+A filter typed as text (a pattern) becomes `regexp_like`. A filter on a list of
+values keeps the empty cells the same way cuadro does: `not in` keeps them, so the
+condition says `OR region IS NULL`. A filter on a column made from a
+[key of a map](maps.md) is written as the map's element, `attrs['plan']`. A filter on a
+column of the grouped table has no place in a `WHERE` and is left out; the bottom line
+says so.
+
 ## Save the view as CSV
 
 Press <kbd>w</kbd>. You'll be asked for a file name, already filled in for you:

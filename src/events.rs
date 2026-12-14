@@ -277,7 +277,7 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 | K::PageUp
                 | K::Home
                 | K::End
-                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'v' | '0' | '$')
+                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'C' | 'v' | '0' | '$')
         );
         if !keeps {
             // Esc backs out one step: a selection goes first, and the search stays.
@@ -352,6 +352,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('Y') if app.selection().is_some() => app.copy_selection(true),
             event::KeyCode::Char('y') => app.copy_cell(),
             event::KeyCode::Char('Y') => app.copy_row(),
+            event::KeyCode::Char('C') => app.copy_sql_list(),
+            event::KeyCode::Char('W') => app.copy_sql_where(),
             event::KeyCode::Char('_') => autofit_column(app),
             event::KeyCode::Char('-') => app.shrink_selected_column(),
             event::KeyCode::Char('+') => app.grow_selected_column(),
@@ -2108,6 +2110,51 @@ mod tests {
         // `_` on the column fits it to what the pane can show.
         type_keys(&mut app, "_");
         assert!(app.column_widths[1] > crate::config::FIT_ALL_MAX_WIDTH);
+    }
+
+    #[test]
+    fn capital_c_copies_the_column_or_the_block_as_a_sql_list() {
+        let mut app = make_dept_app();
+        // No selection: every row of the column, each value once.
+        type_keys(&mut app, "C");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 3 values of dept as a SQL list ")
+        );
+        // Only the rows the filters leave.
+        app.add_filter("sal", "> 4").unwrap();
+        type_keys(&mut app, "C");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 2 values of dept as a SQL list ")
+        );
+        press(&mut app, KeyCode::Esc);
+        type_keys(&mut app, "F");
+        // A block: its values, and the selection stays.
+        type_keys(&mut app, "vjlC");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 3 values as a SQL list ")
+        );
+        assert!(app.selection().is_some());
+    }
+
+    #[test]
+    fn capital_w_copies_the_filters_as_a_where() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "W");
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("No filters to copy"));
+        app.add_filter("dept", r#"in ["eng","hr"]"#).unwrap();
+        app.add_filter("sal", "> 1").unwrap();
+        type_keys(&mut app, "W");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied the 2 filters as a SQL WHERE ")
+        );
     }
 
     #[test]

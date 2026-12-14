@@ -32,6 +32,8 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>_</kbd> | Fit this column (again: reset) |
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row (the columns that are shown) |
+| <kbd>C</kbd> | Copy the column's different values as a SQL list, `('a', 'b')`; with a selection, the values of the block |
+| <kbd>W</kbd> | Copy the filters as a SQL `WHERE` |
 | <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
 | <kbd>w</kbd> | Save the view as CSV (the columns that are shown) |
 | <kbd>T</kbd> | Change theme |
