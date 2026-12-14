@@ -20,7 +20,22 @@ Press <kbd>T</kbd>. Move with <kbd>j</kbd> / <kbd>k</kbd> and the screen changes
 go. <kbd>Enter</kbd> keeps the theme for next time too. <kbd>Esc</kbd> puts back the
 one you had.
 
+## Light and dark
+
+cuadro follows your system's light or dark mode, as most apps do: it keeps one theme
+for each, and when the system switches, cuadro switches too, while it is open. A theme
+kept with <kbd>T</kbd> is kept for the mode the screen is in, so pick your light theme
+once in light mode and your dark theme once in dark mode.
+
+Until you keep one, light mode uses `latte` and dark mode `mocha`. A program that starts
+cuadro, such as an editor, can give its own with `--light-theme` and `--dark-theme`;
+a theme you kept with <kbd>T</kbd> still comes first.
+
+cuadro reads the mode on macOS. Elsewhere, set `CUADRO_APPEARANCE=light` or `dark`.
+
 ## Set one from the command line
+
+A theme given by name stays, whatever the mode:
 
 ```bash
 cuadro --theme nord sales.csv

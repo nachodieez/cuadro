@@ -36,6 +36,13 @@ struct Cli {
     /// one of your own from the themes directory, or the path of a theme file (.toml)
     #[arg(long, global = true)]
     theme: Option<String>,
+    /// Without --theme, cuadro follows the system's light or dark setting: the theme for
+    /// light mode, unless one was kept with T (default latte)
+    #[arg(long, global = true, value_name = "THEME")]
+    light_theme: Option<String>,
+    /// The theme for dark mode, unless one was kept with T (default mocha)
+    #[arg(long, global = true, value_name = "THEME")]
+    dark_theme: Option<String>,
     /// Leave the mouse to the terminal (text selection) instead of scrolling and clicking in the table
     #[arg(long, global = true)]
     no_mouse: bool,
@@ -346,9 +353,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(ctl::run_client(&method, params.as_deref(), socket));
     }
 
+    // A theme asked for by name stays; otherwise the theme follows the system's light or
+    // dark setting, where cuadro can read it. Either way a theme picked with `T` is kept
+    // for the mode the screen is in.
+    let appearance = theme::system_appearance();
+    let mut follow = None;
     let theme: &'static theme::Theme = {
         let env_theme = std::env::var("CUADRO_THEME").ok();
-        let state_theme = theme::state_path().and_then(|p| theme::read_state_theme_at(&p));
+        let state = theme::state_path()
+            .map(|p| theme::read_state_at(&p))
+            .unwrap_or_default();
+        let named = cli.theme.is_some() || env_theme.is_some();
+        let state_theme = state.theme.clone();
         // Custom themes join the list before anything is looked up in it.
         let resolved = theme::collect_custom_themes(
             theme::themes_dir().as_deref(),
@@ -360,7 +376,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("warning: {}", warning);
             }
             theme::install_custom_themes(custom.themes);
-            theme::resolve_theme(custom.cli.as_deref(), custom.env, state_theme)
+            match appearance.filter(|_| !named) {
+                Some(now) => {
+                    let (light, dark) = theme::follow_pair(
+                        &state,
+                        cli.light_theme.as_deref(),
+                        cli.dark_theme.as_deref(),
+                    )?;
+                    let pair = theme::Follow::new(light, dark, now);
+                    let theme = pair.theme();
+                    follow = Some(pair);
+                    Ok(theme)
+                }
+                None => theme::resolve_theme(custom.cli.as_deref(), custom.env, state_theme),
+            }
         });
         match resolved {
             Ok(t) => t,
@@ -409,7 +438,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.autofit_all_columns();
     let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
     app.status = warning;
-    let tabs = tabs::Tabs::new(app, tab_title, cli.at);
+    app.appearance = appearance;
+    let mut tabs = tabs::Tabs::new(app, tab_title, cli.at);
+    if let Some(follow) = follow {
+        tabs.follow_appearance(follow);
+    }
     with_input_modes(!cli.no_mouse, || {
         ratatui::run(|terminal| run_app(terminal, tabs, rx))
     })

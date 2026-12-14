@@ -1224,7 +1224,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Esc / p", "Close chart"),
         Line::raw(""),
         section("Theme"),
-        key("T", "Open theme picker"),
+        key(
+            "T",
+            "Open theme picker (Enter keeps it for light or dark mode)",
+        ),
         key("j / k", "Navigate themes (live preview)"),
         key("Enter", "Keep selected theme (saved to disk)"),
         key("Esc", "Cancel — restore previous theme"),

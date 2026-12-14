@@ -46,6 +46,10 @@ pub fn run_app(
             if crate::ctl::serve_tabs(&rx, &mut tabs) && !tabs.should_quit {
                 draw(&mut tabs)?;
             }
+            // The system went light or dark: the theme follows.
+            if tabs.check_appearance() {
+                draw(&mut tabs)?;
+            }
             // A drag held past an edge keeps scrolling.
             if !tabs.should_quit && tabs.app().drag_tick() {
                 draw(&mut tabs)?;
@@ -501,12 +505,23 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         app.theme = picker.move_up();
                     }
                     event::KeyCode::Enter => {
+                        // Kept for the light or the dark screen, whichever is on, when
+                        // cuadro follows them.
                         if let Some(path) = crate::theme::state_path() {
-                            if let Err(e) =
-                                crate::theme::write_state_theme_at(&path, app.theme.name)
-                            {
+                            if let Err(e) = crate::theme::write_state_theme_at(
+                                &path,
+                                app.theme.name,
+                                app.appearance,
+                            ) {
                                 eprintln!("warning: could not save theme to {:?}: {}", path, e);
                             }
+                        }
+                        if let Some(appearance) = app.appearance {
+                            app.status = Some(format!(
+                                " ✓ {} is the theme for {} mode ",
+                                app.theme.display_name,
+                                appearance.label()
+                            ));
                         }
                         app.picker = None;
                         app.mode = Mode::Normal;

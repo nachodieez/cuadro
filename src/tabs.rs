@@ -61,6 +61,8 @@ pub struct Tabs {
     /// The name being typed for the active tab, while `R` has its prompt open.
     rename: Option<String>,
     pub should_quit: bool,
+    /// The themes for the light and the dark screen, when cuadro follows the system.
+    pub follow: Option<crate::theme::Follow>,
 }
 
 /// The name of a file without its folders, for a tab that was given no title.
@@ -86,7 +88,38 @@ impl Tabs {
             strip_row: None,
             rename: None,
             should_quit: false,
+            follow: None,
         }
+    }
+
+    /// Follow the system's light or dark setting with these themes.
+    pub fn follow_appearance(&mut self, follow: crate::theme::Follow) {
+        let (theme, now) = (follow.theme(), follow.now);
+        for tab in &mut self.tabs {
+            tab.app.theme = theme;
+            tab.app.appearance = Some(now);
+        }
+        self.follow = Some(follow);
+    }
+
+    /// Look at the system's light or dark setting now and then, and switch every tab
+    /// to the theme for it when it changed. Returns whether it did.
+    pub fn check_appearance(&mut self) -> bool {
+        let Some(follow) = self.follow.as_mut() else {
+            return false;
+        };
+        let Some(theme) = follow.check(
+            crate::config::APPEARANCE_CHECK,
+            crate::theme::system_appearance,
+        ) else {
+            return false;
+        };
+        let now = follow.now;
+        for tab in &mut self.tabs {
+            tab.app.theme = theme;
+            tab.app.appearance = Some(now);
+        }
+        true
     }
 
     pub fn len(&self) -> usize {
@@ -143,6 +176,7 @@ impl Tabs {
         at: Option<String>,
     ) -> Result<usize, String> {
         app.theme = self.theme();
+        app.appearance = self.tabs[self.active].app.appearance;
         let typing = self.is_typing();
         let live = self.tabs.iter().rposition(|t| !t.pinned);
         let tab = Tab {
@@ -279,6 +313,9 @@ impl Tabs {
         let theme = self.theme();
         for tab in &mut self.tabs {
             tab.app.theme = theme;
+        }
+        if let Some(follow) = self.follow.as_mut() {
+            follow.keep(theme);
         }
         if !self.tabs[self.active].app.should_quit {
             return;

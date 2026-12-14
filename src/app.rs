@@ -383,6 +383,9 @@ pub struct App {
     /// Columns made from a key of a map: name → (map column, key). The filters on them
     /// are written as the map's element when copied as SQL.
     pub key_columns: HashMap<String, (String, String)>,
+    /// Light or dark screen, when cuadro follows the system: a theme picked with `T` is
+    /// kept for it.
+    pub appearance: Option<crate::theme::Appearance>,
     /// Transient one-line message shown in place of the shortcut bar.
     /// Cleared by [`crate::events::dispatch_viewer_key`] on the next keystroke.
     pub status: Option<String>,
@@ -713,6 +716,7 @@ impl App {
             last_click: None,
             double_click_pending: false,
             key_columns: HashMap::new(),
+            appearance: None,
             status: None,
             export_path: String::new(),
         };

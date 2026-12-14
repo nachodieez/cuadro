@@ -89,7 +89,10 @@ test runs in a Rex session of its own that no window shows (`rex new`, `rex send
 home folder of its own so the real themes, kept theme and sockets are untouched. It covers
 every mode, every keybinding, all file formats, edge cases (0-row views, wide.csv) and the
 null fixture (`tests/fixtures/orders_nulls.csv`). It needs a running Rex, so CI does not run
-it: run it before a commit that changes what is on screen. Nothing uses tmux.
+it: run it before a commit that changes what is on screen. Nothing uses tmux. Every session gets
+`CUADRO_APPEARANCE=dark` (`QA_APPEARANCE` changes it), so the theme does not depend on the
+machine's light or dark mode. A paste is sent as the terminal sends it, between
+`\e[200~` and `\e[201~`, with line breaks as `\r`.
 
 When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
 

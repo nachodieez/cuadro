@@ -457,31 +457,186 @@ pub fn collect_custom_themes(
     Ok(found)
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-struct StateFile {
-    theme: String,
+/// What `T` kept: one theme for the screen in light mode and one for dark mode. `theme`
+/// is the single theme of older versions, and of systems where cuadro cannot tell.
+#[derive(serde::Deserialize, serde::Serialize, Default, Debug, PartialEq)]
+pub struct StateFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_light: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_dark: Option<String>,
 }
 
 pub fn state_path() -> Option<PathBuf> {
     dirs::config_dir().map(|p| p.join("cuadro").join("state.toml"))
 }
 
-pub fn read_state_theme_at(path: &Path) -> Option<String> {
-    let contents = std::fs::read_to_string(path).ok()?;
-    let parsed: StateFile = toml::from_str(&contents).ok()?;
-    Some(parsed.theme)
+pub fn read_state_at(path: &Path) -> StateFile {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|contents| toml::from_str(&contents).ok())
+        .unwrap_or_default()
 }
 
-/// Persist the chosen theme name to `state.toml`.
-pub fn write_state_theme_at(path: &Path, name: &str) -> std::io::Result<()> {
+/// Keep the theme picked with `T`: for the light or the dark screen when cuadro
+/// follows them, else as the one theme. What was kept for the other is left alone.
+pub fn write_state_theme_at(
+    path: &Path,
+    name: &str,
+    appearance: Option<Appearance>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let state = StateFile {
-        theme: name.to_string(),
+    let mut state = read_state_at(path);
+    let slot = match appearance {
+        Some(Appearance::Light) => &mut state.theme_light,
+        Some(Appearance::Dark) => &mut state.theme_dark,
+        None => &mut state.theme,
     };
+    *slot = Some(name.to_string());
     let s = toml::to_string(&state).map_err(std::io::Error::other)?;
     std::fs::write(path, s)
+}
+
+/// Whether the screen is light or dark: the system's setting (macOS), which the
+/// terminal follows too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appearance {
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        }
+    }
+}
+
+/// The system's light or dark setting, or `None` where cuadro cannot read one.
+/// `CUADRO_APPEARANCE=light` (or `dark`) sets it, for a system cuadro cannot read.
+pub fn system_appearance() -> Option<Appearance> {
+    match std::env::var("CUADRO_APPEARANCE").ok().as_deref() {
+        Some("light") => return Some(Appearance::Light),
+        Some("dark") => return Some(Appearance::Dark),
+        _ => {}
+    }
+    if cfg!(target_os = "macos") {
+        // The key is there in dark mode only; in light mode the command fails.
+        let out = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let dark = String::from_utf8_lossy(&out.stdout).trim() == "Dark";
+        return Some(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+    }
+    None
+}
+
+/// Whether a theme is a light one, by how bright its background is.
+pub fn is_light(theme: &Theme) -> bool {
+    match theme.bg {
+        Color::Rgb(r, g, b) => 0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64 > 128.0,
+        _ => false,
+    }
+}
+
+/// A theme for each appearance, and which one is on screen. cuadro follows the system
+/// with it when no theme was asked for by name (`--theme`, `CUADRO_THEME`).
+#[derive(Debug)]
+pub struct Follow {
+    pub light: &'static Theme,
+    pub dark: &'static Theme,
+    pub now: Appearance,
+    checked: std::time::Instant,
+}
+
+impl Follow {
+    pub fn new(light: &'static Theme, dark: &'static Theme, now: Appearance) -> Self {
+        Follow {
+            light,
+            dark,
+            now,
+            checked: std::time::Instant::now(),
+        }
+    }
+
+    /// The theme for the appearance on screen.
+    pub fn theme(&self) -> &'static Theme {
+        match self.now {
+            Appearance::Light => self.light,
+            Appearance::Dark => self.dark,
+        }
+    }
+
+    /// A theme picked for the appearance on screen: it becomes that appearance's.
+    pub fn keep(&mut self, theme: &'static Theme) {
+        match self.now {
+            Appearance::Light => self.light = theme,
+            Appearance::Dark => self.dark = theme,
+        }
+    }
+
+    /// Read the appearance again when `every` has passed since the last look, and
+    /// return the theme to switch to when it changed.
+    pub fn check(
+        &mut self,
+        every: std::time::Duration,
+        read: impl FnOnce() -> Option<Appearance>,
+    ) -> Option<&'static Theme> {
+        if self.checked.elapsed() < every {
+            return None;
+        }
+        self.checked = std::time::Instant::now();
+        match read() {
+            Some(now) if now != self.now => {
+                self.now = now;
+                Some(self.theme())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The two themes to follow the system with. For each: the one kept with `T`, else the
+/// one given (`--light-theme`, `--dark-theme`), else the single theme of older versions
+/// when it suits, else `latte` and the default.
+pub fn follow_pair(
+    state: &StateFile,
+    light: Option<&str>,
+    dark: Option<&str>,
+) -> Result<(&'static Theme, &'static Theme), String> {
+    let named = |name: &str| {
+        theme_by_name(name)
+            .ok_or_else(|| format!("unknown theme: {} (try: {})", name, theme_names_csv()))
+    };
+    let old = state.theme.as_deref().and_then(theme_by_name);
+    let pick = |kept: &Option<String>, given: Option<&str>, want_light: bool, fallback: &str| {
+        if let Some(t) = kept.as_deref().and_then(theme_by_name) {
+            return Ok(t);
+        }
+        if let Some(name) = given {
+            return named(name);
+        }
+        if let Some(t) = old.filter(|t| is_light(t) == want_light) {
+            return Ok(t);
+        }
+        named(fallback)
+    };
+    Ok((
+        pick(&state.theme_light, light, true, "latte")?,
+        pick(&state.theme_dark, dark, false, default_theme().name)?,
+    ))
 }
 
 pub fn resolve_theme(
@@ -777,7 +932,7 @@ base0F = "#ce5d97"
     fn read_state_returns_none_for_missing_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.toml");
-        assert!(read_state_theme_at(&path).is_none());
+        assert!(read_state_at(&path).theme.is_none());
     }
 
     #[test]
@@ -785,24 +940,89 @@ base0F = "#ce5d97"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.toml");
         std::fs::write(&path, "this is not valid toml ::: !!!").unwrap();
-        assert!(read_state_theme_at(&path).is_none());
+        assert!(read_state_at(&path).theme.is_none());
     }
 
     #[test]
     fn write_then_read_state_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.toml");
-        write_state_theme_at(&path, "nord").unwrap();
-        assert_eq!(read_state_theme_at(&path).as_deref(), Some("nord"));
+        write_state_theme_at(&path, "nord", None).unwrap();
+        assert_eq!(read_state_at(&path).theme.as_deref(), Some("nord"));
+    }
+
+    #[test]
+    fn a_theme_kept_for_light_or_dark_leaves_the_other_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        // An older file with the one theme.
+        std::fs::write(&path, "theme = \"nord\"\n").unwrap();
+        write_state_theme_at(&path, "latte", Some(Appearance::Light)).unwrap();
+        write_state_theme_at(&path, "dracula", Some(Appearance::Dark)).unwrap();
+        let state = read_state_at(&path);
+        assert_eq!(state.theme.as_deref(), Some("nord"));
+        assert_eq!(state.theme_light.as_deref(), Some("latte"));
+        assert_eq!(state.theme_dark.as_deref(), Some("dracula"));
+    }
+
+    #[test]
+    fn the_pair_prefers_what_t_kept_then_what_was_given_then_the_old_theme() {
+        let none = StateFile::default();
+        let (l, d) = follow_pair(&none, None, None).unwrap();
+        assert_eq!((l.name, d.name), ("latte", "mocha"));
+        let (l, d) = follow_pair(&none, Some("latte"), Some("nord")).unwrap();
+        assert_eq!((l.name, d.name), ("latte", "nord"));
+        // The single theme of an older version is used where it suits: nord is dark.
+        let old = StateFile {
+            theme: Some("nord".into()),
+            ..StateFile::default()
+        };
+        let (l, d) = follow_pair(&old, None, None).unwrap();
+        assert_eq!((l.name, d.name), ("latte", "nord"));
+        let kept = StateFile {
+            theme_dark: Some("dracula".into()),
+            ..StateFile::default()
+        };
+        let (_, d) = follow_pair(&kept, None, Some("nord")).unwrap();
+        assert_eq!(d.name, "dracula");
+        assert!(follow_pair(&none, Some("nope"), None).is_err());
+        assert!(is_light(theme_by_name("latte").unwrap()));
+        assert!(!is_light(theme_by_name("mocha").unwrap()));
+    }
+
+    #[test]
+    fn following_switches_when_the_appearance_changes_and_keeps_a_picked_theme() {
+        let (light, dark) = (
+            theme_by_name("latte").unwrap(),
+            theme_by_name("mocha").unwrap(),
+        );
+        let mut follow = Follow::new(light, dark, Appearance::Dark);
+        let now = std::time::Duration::ZERO;
+        assert!(follow.check(now, || Some(Appearance::Dark)).is_none());
+        assert_eq!(
+            follow
+                .check(now, || Some(Appearance::Light))
+                .map(|t| t.name),
+            Some("latte")
+        );
+        // Not read again before the time has passed.
+        assert!(follow
+            .check(std::time::Duration::from_secs(60), || Some(
+                Appearance::Dark
+            ))
+            .is_none());
+        follow.keep(theme_by_name("nord").unwrap());
+        assert_eq!(follow.light.name, "nord");
+        assert_eq!(follow.dark.name, "mocha");
     }
 
     #[test]
     fn write_state_creates_parent_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("dir").join("state.toml");
-        write_state_theme_at(&path, "dracula").unwrap();
+        write_state_theme_at(&path, "dracula", None).unwrap();
         assert!(path.exists());
-        assert_eq!(read_state_theme_at(&path).as_deref(), Some("dracula"));
+        assert_eq!(read_state_at(&path).theme.as_deref(), Some("dracula"));
     }
 
     #[test]

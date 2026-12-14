@@ -38,7 +38,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>W</kbd> | Copy the filters as a SQL `WHERE` |
 | <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
 | <kbd>w</kbd> | Save the view as CSV (the columns that are shown) |
-| <kbd>T</kbd> | Change theme |
+| <kbd>T</kbd> | Change theme; <kbd>Enter</kbd> keeps it for light or dark mode, which cuadro follows |
 | <kbd>?</kbd> | Help |
 | <kbd>q</kbd> | Quit. With several tabs: close this tab |
 

@@ -115,7 +115,7 @@ await_app() {
 launch() {
   local cmd="$1"
   [ -n "$QA_SESSION" ] && rx kill "$QA_SESSION" >/dev/null 2>&1
-  QA_SESSION="$(rx new "$QA_LABEL" --cwd "$REPO_ROOT" --shell none --keep-open --env "HOME=$HOME" -- bash -c "sleep 0.3; $cmd")"
+  QA_SESSION="$(rx new "$QA_LABEL" --cwd "$REPO_ROOT" --shell none --keep-open --env "HOME=$HOME" --env "CUADRO_APPEARANCE=${QA_APPEARANCE:-dark}" -- bash -c "sleep 0.3; $cmd")"
   if [ -z "$QA_SESSION" ]; then
     echo "  FAIL [launch] Rex made no session for: $cmd"
     FAIL=$((FAIL + 1)); FAILURES+=("[launch] no session for '$cmd'")
@@ -1123,8 +1123,8 @@ enter 0.30
 assert_contains "Y3/picker-closed" "order_id"
 quit
 
-# Y4: State file exists and contains a theme name
-if [ -f "$STATE_FILE" ] && grep -q '^theme *=' "$STATE_FILE"; then
+# Y4: State file exists and holds the theme for dark mode (the qa screen is dark)
+if [ -f "$STATE_FILE" ] && grep -q '^theme_dark *=' "$STATE_FILE"; then
   echo "  PASS [Y4/state-persisted]"
   PASS=$((PASS + 1))
 else
@@ -1169,11 +1169,11 @@ send "T" 0.60
 assert_contains "Y7/dir-theme-current" "Theme: qa-paper"
 enter 0.30
 quit
-if grep -q '^theme *= *"qa-paper"' "$STATE_FILE" 2>/dev/null; then
+if grep -q '^theme_dark *= *"qa-paper"' "$STATE_FILE" 2>/dev/null; then
   echo "  PASS [Y7/dir-theme-kept]"
   PASS=$((PASS + 1))
 else
-  echo "  FAIL [Y7/dir-theme-kept] — expected theme = \"qa-paper\" in $STATE_FILE"
+  echo "  FAIL [Y7/dir-theme-kept] — expected theme_dark = \"qa-paper\" in $STATE_FILE"
   FAIL=$((FAIL + 1))
   FAILURES+=("[Y7/dir-theme-kept] custom theme not persisted")
 fi
@@ -1186,6 +1186,22 @@ esc
 quit
 rm -f "$THEMES_DIR/qa-paper.toml"
 rmdir "$THEMES_DIR" 2>/dev/null || true
+
+# Y10: on a light screen cuadro takes the theme for light mode (latte while none is kept)
+QA_APPEARANCE=light start_app "tests/fixtures/orders.csv"
+send "T" 0.60
+assert_contains "Y10/light-theme" "Theme: latte"
+enter 0.30
+assert_contains "Y10/kept-for-light" "is the theme for light mode"
+quit
+if grep -q '^theme_light *= *"latte"' "$STATE_FILE" 2>/dev/null; then
+  echo "  PASS [Y10/light-kept-in-file]"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL [Y10/light-kept-in-file] — expected theme_light = \"latte\" in $STATE_FILE"
+  FAIL=$((FAIL + 1))
+  FAILURES+=("[Y10/light-kept-in-file] light theme not kept")
+fi
 
 # Y9: a theme file with a colour missing is refused by name, before the TUI starts
 grep -v '^base0C' "$QA_TMP/qa-paper.toml" > "$QA_TMP/qa-broken.toml"

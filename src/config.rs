@@ -17,6 +17,8 @@ pub const FIT_ALL_SAMPLE_ROWS: usize = 5_000;
 /// such as a map, cannot take the whole screen. Fitting a single column (`_`) is not
 /// limited by this.
 pub const FIT_ALL_MAX_WIDTH: u16 = 40;
+/// How often the system's light or dark setting is read, to follow it.
+pub const APPEARANCE_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 /// Two clicks on the same cell within this time are a double click.
 pub const DOUBLE_CLICK_MS: u128 = 400;
 /// Rows one notch of the mouse wheel moves.
