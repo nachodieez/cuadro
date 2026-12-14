@@ -1289,6 +1289,12 @@ send "W" 0.30
 assert_contains        "SQL/where-status" "Copied the 2 filters as a SQL WHERE"
 assert_buffer_contains "SQL/where-first"  "WHERE region = 'North'"
 assert_buffer_contains "SQL/where-second" "AND total_amount > 100"
+# M: the view as a Markdown table, number columns to the right.
+drop_buffers
+send "M" 0.30
+assert_contains        "SQL/md-status" "as a Markdown table"
+assert_buffer_contains "SQL/md-head"   "| order_id | order_date |"
+assert_buffer_contains "SQL/md-rule"   "| ---: | --- |"
 quit
 
 # ── Suite STAR: filter by the cell under the cursor ──────────────────────────

@@ -37,6 +37,21 @@ Your terminal does the copying, so it works over SSH too. cuadro is written for
 current terminals such as Rex, Ghostty, kitty and WezTerm, which all do this. In a
 terminal that does not, nothing happens and there is no error.
 
+## Copy as a Markdown table
+
+<kbd>M</kbd> copies the table as Markdown, ready for a note or a message: the column
+names on top and one line per row, with number columns aligned to the right. With a
+[selected block](#copy-a-block-of-cells) it copies the block; without one, every row of
+the view with the columns that are shown. More than 500 rows is too long for a note:
+select the rows you want, or filter first.
+
+```markdown
+| region | total_amount |
+| --- | ---: |
+| North | 1200.0 |
+| South | 300.0 |
+```
+
 ## Copy for a SQL query
 
 The rows you found are often the start of the next query. Two keys copy them in SQL:

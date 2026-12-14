@@ -132,6 +132,44 @@ pub fn sql_list(
     Some((format!("({})", values.join(", ")), count, empty))
 }
 
+/// A block of cells as a Markdown table, for a note or a message: the column names
+/// on top, number columns aligned to the right. A `|` inside a cell is escaped and a
+/// line break becomes a space, so every cell stays in its column.
+///
+/// Returns `None` if the block reaches outside the frame.
+pub fn markdown_table(
+    df: &DataFrame,
+    rows: std::ops::RangeInclusive<usize>,
+    cols: &[usize],
+) -> Option<String> {
+    let (first, last) = (*rows.start(), *rows.end());
+    if first > last || last >= df.height() || cols.is_empty() {
+        return None;
+    }
+    let len = last - first + 1;
+    let clean = |s: &str| s.replace(['\n', '\r', '\t'], " ").replace('|', "\\|");
+    let mut header = Vec::new();
+    let mut rule = Vec::new();
+    let mut lines = vec![Vec::new(); len];
+    for &col in cols {
+        let column = df.get_columns().get(col)?;
+        let dtype = column.dtype();
+        let numeric = dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _));
+        header.push(clean(column.name()));
+        rule.push(if numeric { "---:" } else { "---" });
+        let s = column.as_materialized_series().slice(first as i64, len);
+        let str_s = s.cast(&DataType::String).ok()?;
+        let ca = str_s.str().ok()?;
+        for (i, line) in lines.iter_mut().enumerate() {
+            line.push(clean(ca.get(i).unwrap_or_default()));
+        }
+    }
+    let row = |cells: &[String]| format!("| {} |", cells.join(" | "));
+    let mut out = vec![row(&header), format!("| {} |", rule.join(" | "))];
+    out.extend(lines.iter().map(|cells| row(cells)));
+    Some(out.join("\n"))
+}
+
 /// Hand `text` to the terminal's clipboard via OSC 52.
 ///
 /// Writes straight to stdout rather than through ratatui's backend: OSC 52 is
@@ -290,6 +328,20 @@ mod tests {
         // Two columns: the values of both, in the order met.
         assert_eq!(sql_list(&df, 1..=1, &[0, 1]).unwrap().0, "('bob', 2)");
         assert_eq!(sql_list(&df, 2..=4, &[0]), None);
+    }
+
+    #[test]
+    fn a_markdown_table_has_names_a_rule_and_numbers_to_the_right() {
+        let df = df![
+            "name" => [Some("a|b"), None],
+            "qty"  => [1i64, 22],
+        ]
+        .unwrap();
+        assert_eq!(
+            markdown_table(&df, 0..=1, &[0, 1]).unwrap(),
+            "| name | qty |\n| --- | ---: |\n| a\\|b | 1 |\n|  | 22 |"
+        );
+        assert_eq!(markdown_table(&df, 0..=2, &[0]), None);
     }
 
     #[test]

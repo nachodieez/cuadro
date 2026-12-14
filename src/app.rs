@@ -1669,6 +1669,44 @@ impl App {
         });
     }
 
+    /// Copies the selected block, or with no selection the whole view (the columns that
+    /// are shown), as a Markdown table for a note or a message, and reports it in `status`.
+    pub fn copy_markdown(&mut self) {
+        let (rows, columns) = match self.selection() {
+            Some((r0, r1, _, _)) => (r0..=r1, self.selection_columns()),
+            None => match self.view.height().checked_sub(1) {
+                Some(last) => (0..=last, self.layout.display().to_vec()),
+                None => return,
+            },
+        };
+        let n_rows = rows.end() - rows.start() + 1;
+        if n_rows > crate::config::MAX_MARKDOWN_ROWS {
+            self.status = Some(format!(
+                " ✗ {} rows is too long for a note: select the rows to copy (v) or filter first ",
+                group_digits(&n_rows.to_string())
+            ));
+            return;
+        }
+        let Some(text) = crate::clipboard::markdown_table(&self.view, rows, &columns) else {
+            return;
+        };
+        let plural = |n: usize, one: &str| {
+            format!(
+                "{} {one}{}",
+                group_digits(&n.to_string()),
+                if n == 1 { "" } else { "s" }
+            )
+        };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(
+                " ✓ Copied {} × {} as a Markdown table ",
+                plural(n_rows, "row"),
+                plural(columns.len(), "column")
+            ),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
     /// Keeps the rows whose value in the cursor's column is the one under the cursor
     /// (`*`, as Vim's `*` finds the word under the cursor). With a selection, the rows
     /// holding any of the values of the selected rows in that column. The cursor stays

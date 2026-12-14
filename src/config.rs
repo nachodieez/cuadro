@@ -36,6 +36,8 @@ pub const STDIN_LABEL: &str = "<stdin>";
 /// Largest block of cells `y` copies from a selection. The copy travels through the
 /// terminal as one escape sequence, and terminals drop one that is too long.
 pub const MAX_COPY_CELLS: usize = 200_000;
+/// A Markdown table longer than this is not something to paste into a note.
+pub const MAX_MARKDOWN_ROWS: usize = 500;
 
 /// How long the event loops wait for a key before answering waiting `cuadro ctl`
 /// requests: an idle TUI wakes 20 times a second, and a request waits at most this long.

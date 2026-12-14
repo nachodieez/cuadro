@@ -376,7 +376,19 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 | K::Home
                 | K::End
                 | K::Char(
-                    'j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'C' | '*' | 'v' | '0' | '$'
+                    'j' | 'k'
+                        | 'h'
+                        | 'l'
+                        | 'g'
+                        | 'G'
+                        | 'y'
+                        | 'Y'
+                        | 'C'
+                        | 'M'
+                        | '*'
+                        | 'v'
+                        | '0'
+                        | '$'
                 )
         );
         if !keeps {
@@ -456,6 +468,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('Y') => app.copy_row(),
             event::KeyCode::Char('C') => app.copy_sql_list(),
             event::KeyCode::Char('W') => app.copy_sql_where(),
+            event::KeyCode::Char('M') => app.copy_markdown(),
             event::KeyCode::Char('*') => app.filter_by_cell(),
             event::KeyCode::Char('_') => autofit_column(app),
             event::KeyCode::Char('-') => app.shrink_selected_column(),
@@ -2499,6 +2512,22 @@ mod tests {
         type_keys(&mut app, "um");
         assert_eq!(app.unique_values.sums.as_ref().unwrap().1, 21.0);
         assert_eq!(app.view.height(), 3);
+    }
+
+    #[test]
+    fn capital_m_copies_the_view_or_the_block_as_markdown() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "M");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 6 rows × 2 columns as a Markdown table ")
+        );
+        type_keys(&mut app, "vjM");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 2 rows × 1 column as a Markdown table ")
+        );
+        assert!(app.selection().is_some());
     }
 
     #[test]

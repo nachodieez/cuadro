@@ -36,6 +36,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row (the columns that are shown) |
 | <kbd>C</kbd> | Copy the column's different values as a SQL list, `('a', 'b')`; with a selection, the values of the block |
 | <kbd>W</kbd> | Copy the filters as a SQL `WHERE` |
+| <kbd>M</kbd> | Copy the view (or the selection) as a Markdown table |
 | <kbd>C</kbd> in the value list | Copy the ticked values (or the one under the cursor) as a SQL list |
 | <kbd>m</kbd> in the value list | Sum a number column for each value, with its share of the whole |
 | <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
