@@ -52,7 +52,11 @@ On a column of [maps](maps.md), <kbd>u</kbd> lists the keys of the maps instead,
 every whole map is different.
 
 To keep several values, tick them first: <kbd>Space</kbd> ticks the value under the
-cursor and moves down, and <kbd>Enter</kbd> then keeps every ticked value.
+cursor (the cursor stays on it), and <kbd>Enter</kbd> then keeps every ticked value.
+
+Open the list again on a column you filtered this way and it shows every value
+again, with the ones you kept ticked, as a spreadsheet's filter box does. Change the
+ticks and <kbd>Enter</kbd> replaces the filter; tick every value and the filter goes.
 
 | Key | Does |
 |---|---|

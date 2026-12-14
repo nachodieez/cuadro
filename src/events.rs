@@ -898,30 +898,34 @@ fn open_unique_values(app: &mut App) {
     app.mode = Mode::UniqueValues;
 }
 
-/// Tick the value under the cursor and step down, so a run of values is a run of presses.
+/// Tick or untick the value under the cursor. The cursor stays on it.
 fn toggle_selected_unique_value(app: &mut App) {
     if let Some(idx) = app.unique_values.state.selected() {
         app.toggle_unique_value(idx);
-        if idx + 1 < app.unique_values.filtered.len() {
-            app.unique_values.state.select(Some(idx + 1));
-        }
     }
 }
 
 fn apply_unique_value_filter(app: &mut App) {
-    match app.unique_values_query() {
-        Some(filter) => {
-            if let Some(col_name) = app.headers.get(app.unique_values.col).cloned() {
-                // `filter.error` only renders in Filter mode, so report on the status bar.
-                if let Err(e) = app.add_filter(&col_name, &filter) {
-                    app.status = Some(format!(" ✗ {} ", e));
-                }
+    let query = app.unique_values_query();
+    let replaces = app.unique_values.replaces.take();
+    if let Some(col_name) = app.headers.get(app.unique_values.col).cloned() {
+        let result = match (&replaces, &query) {
+            (Some(old), _) => app.replace_filter(old, &col_name, query.as_deref()),
+            (None, Some(q)) => app.add_filter(&col_name, q),
+            (None, None) => Ok(()),
+        };
+        // `filter.error` only renders in Filter mode, so report on the status bar.
+        app.status = match result {
+            Err(e) => Some(format!(" ✗ {} ", e)),
+            Ok(()) if query.is_none() && replaces.is_some() => Some(format!(
+                " Every value is ticked: the filter on {} is gone ",
+                col_name
+            )),
+            Ok(()) if query.is_none() && !app.unique_values.checked.is_empty() => {
+                Some(" Every value is ticked: nothing to filter ".to_string())
             }
-        }
-        None if !app.unique_values.checked.is_empty() => {
-            app.status = Some(" Every value is ticked: nothing to filter ".to_string());
-        }
-        None => {}
+            Ok(()) => app.status.take(),
+        };
     }
     app.unique_values.searching = false;
     app.mode = Mode::Normal;
@@ -1018,8 +1022,10 @@ mod tests {
     #[test]
     fn space_ticks_values_and_enter_keeps_them() {
         let mut app = make_dept_app();
-        // eng, hr, ops: tick eng, skip hr, tick ops.
-        type_keys(&mut app, "u j ");
+        // eng, hr, ops: tick eng, skip hr, tick ops. Space leaves the cursor where it is.
+        type_keys(&mut app, "u ");
+        assert_eq!(app.unique_values.state.selected(), Some(0));
+        type_keys(&mut app, "jj ");
         assert_eq!(app.unique_values.checked.len(), 2);
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.mode, Mode::Normal);
@@ -1051,6 +1057,68 @@ mod tests {
         assert!(app.status.as_deref().unwrap().contains("nothing to filter"));
         // All but one: the filter names the one left out.
         type_keys(&mut app, "ua ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "!= eng".to_string())]
+        );
+    }
+
+    #[test]
+    fn reopening_the_list_shows_the_kept_values_ticked_and_enter_replaces_the_filter() {
+        let mut app = make_dept_app();
+        app.add_filter("sal", "> 1").unwrap();
+        // eng (2 left after sal > 1), hr 2, ops 1: keep eng and ops.
+        type_keys(&mut app, "u jj ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.height(), 3);
+        // Reopened: every value the other filter leaves, the kept ones ticked.
+        type_keys(&mut app, "u");
+        let uv = &app.unique_values;
+        assert_eq!(uv.values.len(), 3);
+        assert_eq!(uv.values[0], ("eng".to_string(), 2));
+        let ticked: std::collections::HashSet<&str> =
+            uv.checked.iter().map(|s| s.as_str()).collect();
+        assert_eq!(ticked, std::collections::HashSet::from(["eng", "ops"]));
+        assert_eq!(uv.state.selected(), Some(0));
+        // The table under the list is as it was.
+        assert_eq!(app.view.height(), 3);
+        // Esc changes nothing.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.filter.filters.len(), 2);
+        // Tick hr, untick ops: the filter is replaced, not added to.
+        type_keys(&mut app, "uj j ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [
+                ("sal".to_string(), "> 1".to_string()),
+                ("dept".to_string(), r#"in ["eng","hr"]"#.to_string())
+            ]
+        );
+        assert_eq!(app.view.height(), 4);
+        // Every value ticked: the filter on the column goes.
+        type_keys(&mut app, "ujj ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.filter.filters, [("sal".to_string(), "> 1".to_string())]);
+        assert!(app.status.as_deref().unwrap().contains("is gone"));
+        assert_eq!(app.view.height(), 5);
+    }
+
+    #[test]
+    fn a_reopened_all_but_filter_shows_the_rest_ticked() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "ua ");
+        press(&mut app, KeyCode::Enter);
+        type_keys(&mut app, "u");
+        let ticked: std::collections::HashSet<&str> = app
+            .unique_values
+            .checked
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(ticked, std::collections::HashSet::from(["hr", "ops"]));
+        assert_eq!(app.unique_values.state.selected(), Some(1));
         press(&mut app, KeyCode::Enter);
         assert_eq!(
             app.filter.filters,

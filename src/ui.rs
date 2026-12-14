@@ -1207,6 +1207,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "",
             "  Space ticks values, a ticks all: Enter keeps the ticked",
         ),
+        key(
+            "",
+            "  Again on a filtered column: its kept values show ticked",
+        ),
         key("i", "Column Inspector (schema + stats)"),
         key("_", "Autofit column width (again: reset)"),
         key("=", "Autofit all columns, up to 40 cells each"),

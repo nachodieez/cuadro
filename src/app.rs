@@ -145,6 +145,9 @@ pub struct UniqueValuesState {
     /// Set by ticking the whole list at once: what is then unticked is being
     /// taken out, so the filter names those values instead of the ones left.
     pub all_but: bool,
+    /// The filter (column, query) this list was opened from: the column already had
+    /// a list of values kept, so its values show ticked and `Enter` replaces it.
+    pub replaces: Option<(String, String)>,
     /// Where the popup was drawn, recorded by [`crate::ui::ui`] for the mouse.
     pub layout: UniqueValuesLayout,
 }
@@ -432,6 +435,53 @@ fn parse_value_list(query: &str) -> Option<ValueList> {
     }
     let values = serde_json::from_str(rest).ok()?;
     Some(ValueList { negate, values })
+}
+
+/// The values a checklist filter names, and whether it drops them (`!=`, `not in`)
+/// instead of keeping them (`=`, `in`). `None` for any other filter, such as `> 5`.
+/// An empty cell is listed as `(null)`, as in the checklist.
+fn checklist_values(query: &str) -> Option<(bool, Vec<String>)> {
+    if let Some(list) = parse_value_list(query) {
+        let values = list
+            .values
+            .into_iter()
+            .map(|v| v.unwrap_or_else(|| "(null)".to_string()))
+            .collect();
+        return Some((list.negate, values));
+    }
+    match parse_operator(query) {
+        ("=", v) if !v.is_empty() => Some((false, vec![v.to_string()])),
+        ("!=", v) if !v.is_empty() => Some((true, vec![v.to_string()])),
+        _ => None,
+    }
+}
+
+/// Every distinct value of `column` in `df` with its count, the most common first,
+/// and whether the list was cut at [`config::MAX_UNIQUE`].
+fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool) {
+    let counts = (|| {
+        let s = df.column(column).ok()?.as_materialized_series().clone();
+        let str_s = s.cast(&DataType::String).ok()?;
+        let ca = str_s.str().ok()?.clone();
+        // Use Option<String> keys so actual nulls and the string "null" are
+        // counted separately. None is displayed as "(null)" below.
+        let mut map: HashMap<Option<String>, usize> = HashMap::new();
+        for v in ca.into_iter() {
+            *map.entry(v.map(|s| s.to_string())).or_insert(0) += 1;
+        }
+        let mut pairs: Vec<(String, usize)> = map
+            .into_iter()
+            .map(|(k, v)| (k.unwrap_or_else(|| "(null)".to_string()), v))
+            .collect();
+        pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        Some(pairs)
+    })()
+    .unwrap_or_default();
+    let truncated = counts.len() > config::MAX_UNIQUE;
+    (
+        counts.into_iter().take(config::MAX_UNIQUE).collect(),
+        truncated,
+    )
 }
 
 /// The filter text that keeps (or with `negate`, drops) the rows holding one of `values`.
@@ -1752,40 +1802,89 @@ impl App {
         self.unique_values.searching = false;
         self.unique_values.checked.clear();
         self.unique_values.all_but = false;
+        self.unique_values.replaces = None;
+        let Some(name) = self.headers.get(col_idx).cloned() else {
+            self.unique_values.values.clear();
+            self.unique_values.filtered.clear();
+            return;
+        };
 
-        let counts: Vec<(String, usize)> = (|| {
-            let s = self
-                .view
-                .column(&self.headers[col_idx])
-                .ok()?
-                .as_materialized_series()
-                .clone();
-            let str_s = s.cast(&DataType::String).ok()?;
-            let ca = str_s.str().ok()?.clone();
-            // Use Option<String> keys so actual nulls and the string "null" are
-            // counted separately. None is displayed as "(null)" below.
-            let mut map: HashMap<Option<String>, usize> = HashMap::new();
-            for v in ca.into_iter() {
-                *map.entry(v.map(|s| s.to_string())).or_insert(0) += 1;
+        // When the column already has a list of values kept (the last one, if several),
+        // list the values the other filters leave, with the kept ones ticked, as a
+        // spreadsheet's filter box does. The view is rebuilt without that one filter
+        // to count them, then rebuilt as it was.
+        let kept = self
+            .filter
+            .filters
+            .iter()
+            .rposition(|(c, q)| c == &name && checklist_values(q).is_some());
+        let (counts, truncated) = match kept {
+            Some(i) => {
+                let row = self.viewport.row;
+                let removed = self.filter.filters.remove(i);
+                self.update_filter();
+                let counts = value_counts(&self.view, &name);
+                self.filter.filters.insert(i, removed.clone());
+                self.update_filter();
+                self.viewport.row = row;
+                self.unique_values.replaces = Some(removed);
+                counts
             }
-            let mut pairs: Vec<(String, usize)> = map
-                .into_iter()
-                .map(|(k, v)| (k.unwrap_or_else(|| "(null)".to_string()), v))
-                .collect();
-            pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            let truncated = pairs.len() > config::MAX_UNIQUE;
-            pairs.truncate(config::MAX_UNIQUE);
-            self.unique_values.truncated = truncated;
-            Some(pairs)
-        })()
-        .unwrap_or_default();
-
+            None => value_counts(&self.view, &name),
+        };
+        self.unique_values.truncated = truncated;
         self.unique_values.values = counts;
+
+        if let Some((negate, named)) = self
+            .unique_values
+            .replaces
+            .as_ref()
+            .and_then(|(_, q)| checklist_values(q))
+        {
+            let named: HashSet<String> = named.into_iter().collect();
+            let uv = &mut self.unique_values;
+            uv.checked = uv
+                .values
+                .iter()
+                .filter(|(v, _)| named.contains(v) != negate)
+                .map(|(v, _)| v.clone())
+                .collect();
+            uv.all_but = negate;
+        }
+
         self.unique_values.filtered = self.unique_values.values.clone();
         self.unique_values.state = TableState::default();
+        // The cursor starts on the first ticked value, so a reopened list shows where it was.
+        let uv = &self.unique_values;
+        let first = uv
+            .filtered
+            .iter()
+            .position(|(v, _)| uv.checked.contains(v))
+            .unwrap_or(0);
         if !self.unique_values.filtered.is_empty() {
-            self.unique_values.state.select(Some(0));
+            self.unique_values.state.select(Some(first));
         }
+    }
+
+    /// Put `query` on `col_name` in place of the filter `old`, or only take `old` away
+    /// when `query` is `None`. When the new filter is refused, `old` stays.
+    pub fn replace_filter(
+        &mut self,
+        old: &(String, String),
+        col_name: &str,
+        query: Option<&str>,
+    ) -> Result<(), String> {
+        let at = self.filter.filters.iter().position(|f| f == old);
+        let removed = at.map(|i| self.filter.filters.remove(i));
+        let result = match query {
+            Some(q) => self.add_filter(col_name, q),
+            None => Ok(()),
+        };
+        if let (Err(_), Some(i), Some(f)) = (&result, at, removed) {
+            self.filter.filters.insert(i, f);
+        }
+        self.update_filter();
+        result
     }
 
     pub fn filter_unique_values(&mut self) {

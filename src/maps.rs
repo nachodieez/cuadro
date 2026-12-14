@@ -317,7 +317,6 @@ impl KeyList {
             if !self.ticked.remove(&key) {
                 self.ticked.insert(key);
             }
-            self.move_by(1);
         }
     }
 
@@ -829,9 +828,10 @@ mod tests {
             key(&mut list, KeyCode::Char('c')),
             Outcome::AddColumns(vec!["count".to_string()])
         );
-        // Space ticks and steps down; c then takes the ticked keys, in list order.
+        // Space ticks in place; c then takes the ticked keys, in list order.
         key(&mut list, KeyCode::Char('g'));
         key(&mut list, KeyCode::Char(' '));
+        key(&mut list, KeyCode::Char('j'));
         key(&mut list, KeyCode::Char('j'));
         key(&mut list, KeyCode::Char(' '));
         assert_eq!(

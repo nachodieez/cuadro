@@ -515,18 +515,30 @@ send "u" 0.3
 esc
 assert_contains "E/esc-no-filter" "South"
 
-# Checklist: Space ticks a value and steps down; Enter keeps every ticked value.
+# Checklist: Space ticks the value under the cursor and stays; Enter keeps every ticked value.
 # The list is South 27, East 25, North 25, West 23.
 send "u" 0.3
 assert_contains "E/checklist-boxes" "\[ \] South"
 send " " 0.15          # tick South
-send "j" 0.10          # skip East
+assert_contains "E/checklist-stays" "\[ \] East"
+send "jj" 0.10         # skip East
 send " " 0.15          # tick North
 assert_contains "E/checklist-ticked" "\[x\] North"
 assert_contains "E/checklist-count"  "2 ticked"
 enter 0.30
 assert_contains     "E/checklist-filter" 'region: in \["South","North"\]'
 assert_contains     "E/checklist-rows"   "Row 1/52"
+
+# Opened again on the same column: every value listed, the kept ones ticked; Enter replaces the filter.
+send "u" 0.3
+assert_contains "E/reopen-ticked"   "\[x\] South"
+assert_contains "E/reopen-unticked" "\[ \] East"
+assert_contains "E/reopen-count"    "2 ticked"
+send "j " 0.15         # tick East as well
+enter 0.30
+assert_contains     "E/reopen-replaced" 'region: in \["South","East","North"\]'
+assert_not_contains "E/reopen-one-filter" 'region: in \["South","North"\]'
+assert_contains     "E/reopen-rows" "Row 1/77"
 send "F" 0.25
 
 # a ticks the whole list; unticking one then drops just that value.
