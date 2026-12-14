@@ -6,7 +6,7 @@
 //! (`enter_search_mode`, `go_to_next_search_result`, etc.) or mutates [`crate::app::App`]
 //! state directly for one-liner transitions.
 
-use crate::app::{App, Mode, PlotType, TableHit, UniqueValuesHit};
+use crate::app::{App, Mode, TableHit, UniqueValuesHit};
 use crate::config;
 use crate::tabs::Tabs;
 use crossterm::event;
@@ -390,6 +390,8 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                         | '0'
                         | '$'
                 )
+                // A chart of a block reads the block; closing the chart finds it still there.
+                | K::Char('p')
         );
         if !keeps {
             // Esc backs out one step: a selection goes first, and the search stays.
@@ -493,14 +495,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('?') => app.show_help = !app.show_help,
             event::KeyCode::Esc => app.show_help = false,
             event::KeyCode::Char('=') => app.autofit_all_columns(),
-            event::KeyCode::Char('p') if !app.df.is_empty() => {
-                app.plot.y_cols.clear();
-                app.plot.y2_cols.clear();
-                if let Some(col) = app.state.selected_column() {
-                    app.plot.y_cols.push(col);
-                }
-                app.mode = Mode::PlotPickY;
-            }
+            event::KeyCode::Char('p') => open_chart(app),
             event::KeyCode::Char('i') if !app.df.is_empty() => {
                 app.build_columns_profile();
                 app.mode = Mode::ColumnsView;
@@ -560,92 +555,15 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Esc => from_search_to_normal_mode(app),
             _ => {}
         },
-        Mode::PlotPickY => match key.code {
-            event::KeyCode::Left | event::KeyCode::Char('h') | event::KeyCode::BackTab => {
-                app.select_previous_column()
-            }
-            event::KeyCode::Right | event::KeyCode::Char('l') | event::KeyCode::Tab => {
-                app.select_next_column()
-            }
-            event::KeyCode::Char(' ') => {
-                if let Some(col) = app.state.selected_column() {
-                    // mutual exclusion: remove from y2 if present
-                    if let Some(pos) = app.plot.y2_cols.iter().position(|&c| c == col) {
-                        app.plot.y2_cols.remove(pos);
-                    }
-                    if let Some(pos) = app.plot.y_cols.iter().position(|&c| c == col) {
-                        app.plot.y_cols.remove(pos);
-                    } else {
-                        app.plot.y_cols.push(col);
-                    }
-                }
-            }
-            event::KeyCode::Char('2') => {
-                if let Some(col) = app.state.selected_column() {
-                    // refuse if this would leave y_cols empty
-                    let already_in_y1 = app.plot.y_cols.contains(&col);
-                    let would_drain_y1 = already_in_y1 && app.plot.y_cols.len() == 1;
-                    if !would_drain_y1 {
-                        if let Some(pos) = app.plot.y_cols.iter().position(|&c| c == col) {
-                            app.plot.y_cols.remove(pos);
-                        }
-                        if let Some(pos) = app.plot.y2_cols.iter().position(|&c| c == col) {
-                            app.plot.y2_cols.remove(pos);
-                        } else {
-                            app.plot.y2_cols.push(col);
-                        }
-                    }
-                }
-            }
-            event::KeyCode::Enter if !app.plot.y_cols.is_empty() => {
-                app.mode = Mode::PlotPickX;
-            }
-            event::KeyCode::Char('i') if !app.plot.y_cols.is_empty() => {
-                app.plot.x_col = None;
-                app.mode = Mode::Plot;
-            }
-            event::KeyCode::Esc => {
-                app.plot.y_cols.clear();
-                app.plot.y2_cols.clear();
-                app.mode = Mode::Normal;
-            }
-            _ => {}
-        },
-        Mode::PlotPickX => match key.code {
-            event::KeyCode::Left | event::KeyCode::Char('h') | event::KeyCode::BackTab => {
-                app.select_previous_column()
-            }
-            event::KeyCode::Right | event::KeyCode::Char('l') | event::KeyCode::Tab => {
-                app.select_next_column()
-            }
-            event::KeyCode::Enter => {
-                app.plot.x_col = app.state.selected_column();
-                app.mode = Mode::Plot;
-            }
-            event::KeyCode::Esc => {
-                app.mode = Mode::PlotPickY;
-            }
-            _ => {}
-        },
-        Mode::Plot => match key.code {
-            event::KeyCode::Char('t') => {
-                app.plot.plot_type = if app.plot.y_cols.len() > 1 || !app.plot.y2_cols.is_empty() {
-                    match app.plot.plot_type {
-                        PlotType::Line => PlotType::Bar,
-                        _ => PlotType::Line,
-                    }
-                } else {
-                    match app.plot.plot_type {
-                        PlotType::Line => PlotType::Bar,
-                        PlotType::Bar => PlotType::Histogram,
-                        PlotType::Histogram => PlotType::Line,
-                    }
-                };
-            }
-            event::KeyCode::Esc | event::KeyCode::Char('p') => app.mode = Mode::Normal,
-            event::KeyCode::Char('q') => app.should_quit = true,
-            _ => {}
-        },
+        // As over the other views, q quits (with tabs: closes this one).
+        Mode::Plot if key.code == event::KeyCode::Char('q') => app.should_quit = true,
+        Mode::Plot => {
+            let outcome = match app.plot.chart.as_mut() {
+                Some(chart) => chart.handle_key(key, &app.view, app.view_version),
+                None => crate::plot::Outcome::Close,
+            };
+            plot_outcome(app, outcome);
+        }
         Mode::UniqueValues => {
             if app.unique_values.searching {
                 match key.code {
@@ -825,6 +743,142 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             }
             _ => {}
         },
+    }
+}
+
+/// `p`: what the cursor's column, or the selected block, can be drawn as. A number
+/// column gives a histogram, a date column its rows over time; a block of two number
+/// columns a scatter, a date and a number a time series, and a third column of text
+/// one line per value. Anything else is said in the status line, with what works.
+fn open_chart(app: &mut App) {
+    use crate::plot::data::{self, Kind as Col};
+    use crate::plot::Kind;
+    if app.view.height() == 0 {
+        app.status = Some(" ✗ No rows to chart ".to_string());
+        return;
+    }
+    let mut block: Vec<usize> = app.selection_columns();
+    if block.len() < 2 {
+        block = app.state.selected_column().into_iter().collect();
+    }
+    let names: Vec<String> = block.iter().map(|&c| app.headers[c].clone()).collect();
+    let kinds: Vec<Col> = names
+        .iter()
+        .map(|n| data::column_kind(&app.view, n))
+        .collect();
+    let is_time = |k: &Col| matches!(k, Col::Date | Col::Datetime);
+    let is_number = |k: &Col| matches!(k, Col::Number { .. });
+    let is_label = |k: &Col| matches!(k, Col::Text | Col::Bool);
+    let find = |f: &dyn Fn(&Col) -> bool| kinds.iter().position(f).map(|i| names[i].clone());
+    let refuse = |app: &mut App, why: String| app.status = Some(format!(" ✗ {why} "));
+    let kind = match kinds.as_slice() {
+        [] => return,
+        [k] if is_time(k) => Kind::Timeline {
+            time: names[0].clone(),
+            value: None,
+            by: None,
+        },
+        [_] => match data::refusal(&app.view, &names[0]) {
+            Some(why) => return refuse(app, why),
+            None => Kind::Histogram {
+                col: names[0].clone(),
+            },
+        },
+        [a, b] if is_number(a) && is_number(b) => Kind::Scatter {
+            x: names[0].clone(),
+            y: names[1].clone(),
+        },
+        [a, b] if kinds.iter().any(is_time) && (is_number(a) || is_number(b)) => Kind::Timeline {
+            time: find(&is_time).unwrap_or_default(),
+            value: find(&is_number),
+            by: None,
+        },
+        [a, b] if kinds.iter().any(is_time) && (is_label(a) || is_label(b)) => Kind::Timeline {
+            time: find(&is_time).unwrap_or_default(),
+            value: None,
+            by: find(&is_label),
+        },
+        [_, _] => {
+            let odd = kinds.iter().position(|k| !is_number(k)).unwrap_or(0);
+            let why = data::refusal(&app.view, &names[odd]).unwrap_or_default();
+            let why = why.split(':').next().unwrap_or_default().to_string();
+            return refuse(
+                app,
+                format!("{why}: two columns chart as two numbers, or a date and a number"),
+            );
+        }
+        [_, _, _]
+            if kinds.iter().filter(|k| is_time(k)).count() == 1
+                && kinds.iter().filter(|k| is_number(k)).count() == 1
+                && kinds.iter().filter(|k| is_label(k)).count() == 1 =>
+        {
+            Kind::Timeline {
+                time: find(&is_time).unwrap_or_default(),
+                value: find(&is_number),
+                by: find(&is_label),
+            }
+        }
+        [_, _, _] => {
+            return refuse(
+                app,
+                "Three columns chart as a date, a number and a text column (a line per value)"
+                    .to_string(),
+            )
+        }
+        _ => {
+            return refuse(
+                app,
+                format!(
+                    "A chart takes one column, or a block of two or three: this block has {}",
+                    names.len()
+                ),
+            )
+        }
+    };
+    // A time series that cannot be drawn (too many values for lines) says so here.
+    if let Kind::Timeline { time, value, by } = &kind {
+        if let Err(why) = data::timeline(&app.view, time, value.as_deref(), by.as_deref()) {
+            return refuse(app, why);
+        }
+    }
+    app.plot.open(kind);
+    app.mode = Mode::Plot;
+}
+
+/// Act on what a key in a chart asked for.
+fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
+    use crate::plot::Outcome;
+    match outcome {
+        Outcome::Stay => {}
+        Outcome::Say(message) => app.status = Some(message),
+        Outcome::Close => {
+            app.plot.close();
+            app.mode = Mode::Normal;
+        }
+        Outcome::GoToRow(row) => {
+            app.plot.close();
+            app.mode = Mode::Normal;
+            app.clear_selection();
+            app.state.select(Some(row));
+            app.status = Some(format!(" ✓ Row {} ", crate::plot::scale::count(row + 1)));
+        }
+        Outcome::Filter { col, queries, what } => {
+            app.plot.close();
+            app.mode = Mode::Normal;
+            app.clear_selection();
+            for query in &queries {
+                if let Err(e) = app.add_filter(&col, query) {
+                    app.status = Some(format!(" ✗ {e} "));
+                    return;
+                }
+            }
+            let rows = app.view.height();
+            app.status = Some(format!(
+                " ✓ {what}: {} {} ",
+                crate::plot::scale::count(rows),
+                if rows == 1 { "row" } else { "rows" }
+            ));
+        }
     }
 }
 
@@ -1118,19 +1172,6 @@ mod tests {
             press(&mut app, KeyCode::Tab);
         }
         assert_eq!(app.state.selected_column(), Some(2));
-    }
-
-    #[test]
-    fn tab_moves_between_columns_while_picking_plot_axes() {
-        let mut app = make_app();
-        for mode in [Mode::PlotPickY, Mode::PlotPickX] {
-            app.mode = mode;
-            app.state.select_column(Some(0));
-            press(&mut app, KeyCode::Tab);
-            assert_eq!(app.state.selected_column(), Some(1));
-            press(&mut app, KeyCode::BackTab);
-            assert_eq!(app.state.selected_column(), Some(0));
-        }
     }
 
     #[test]

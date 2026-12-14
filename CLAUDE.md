@@ -92,7 +92,8 @@ null fixture (`tests/fixtures/orders_nulls.csv`). It needs a running Rex, so CI 
 it: run it before a commit that changes what is on screen. Nothing uses tmux. Every session gets
 `CUADRO_APPEARANCE=dark` (`QA_APPEARANCE` changes it), so the theme does not depend on the
 machine's light or dark mode. A paste is sent as the terminal sends it, between
-`\e[200~` and `\e[201~`, with line breaks as `\r`.
+`\e[200~` and `\e[201~`, with line breaks as `\r`. Suites J
+(histogram), J2 (scatter) and J3 (time series) cover the charts, at 100×25 and 150×30 too.
 
 When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
 
@@ -136,6 +137,7 @@ Source files under `src/`:
 - **`row_card.rs`** — The row card (`K`): the cursor's row as column and value, beside the table when the pane is at least `SIDE_MIN_WIDTH` wide (`side_split`), else a popup while it has the keys. `Mode::RowCard` is "the card has the keys"; the card can stay open in `Mode::Normal`, where it follows the cursor.
 - **`maps.rs`** — Map columns (text holding JSON objects): `preview`/`cell_line` draw a cell as `key: value · …` reading only as much of the map as fits; `is_map_column` samples a column; `summarize` counts keys over the rows for the `KeyList` popup (`u` on a map column, `Mode::MapKeys`); `key_column` builds the column for one key.
 - **`sql.rs`** — The filters as SQL: `condition` writes one filter as the condition that keeps the same rows (lists with cuadro's empty-cell rule, patterns as `regexp_like`), `column_expr` writes a key column as the map's element, `where_clause` joins them. `C` (`App::copy_sql_list`, `clipboard::sql_list`) copies values as an `IN` list; `W` (`App::copy_sql_where`) copies the `WHERE`.
+- **`plot/`** — Charts drawn in text cells. `mod.rs` holds `Chart` (state, keys → `Outcome`, drawing) and `PlotState` (`chart`, and `kept`: how each chart was left, so it reopens the same way); `data.rs` takes the numbers out of `view` (and says why a column cannot be drawn: `refusal`); `scale.rs` maps values to an axis (linear or symmetric log), the 1-2-2.5-5 step ladder with exact decimal multiples, and axis text; `hist.rs` bins (Freedman–Diaconis in symlog space, 10 to 120, `√n` when most values are equal), the readout and the filters a bin makes; `scatter.rs` the Braille raster and the crosshair's moves; `timeline.rs` time steps (calendar arithmetic, no extra crate), rows counted per step, Braille lines that keep spikes (a dot column draws its whole range), and the cursor's slots; `draw.rs` eighth blocks, Braille, clipped text. A chart reads `view` once and again only when `App::view_version` has moved.
 - **`ctl_skill.md`** — The Claude Code skill `cuadro --skill` prints (`include_str!`). It points agents at `ctl --help` rather than repeating the methods.
 
 ### State sub-structs
@@ -146,7 +148,7 @@ Source files under `src/`:
 | `FilterState` | `filters`, `query`, `error`, `col` |
 | `SortState` | `column`, `direction`, `error` |
 | `GroupByState` | `keys`, `aggs`, `active`, `saved_headers`, `saved_column_widths` |
-| `PlotState` | `y_cols`, `x_col`, `plot_type` |
+| `PlotState` (in `plot/`) | `chart`, `kept` |
 | `UniqueValuesState` | `col`, `values`, `filtered`, `query`, `state`, `truncated`, `checked`, `all_but`, `layout` |
 | `ColumnsViewState` | `profile`, `filtered`, `query`, `searching`, `state` |
 | `ColumnLayout` | `pinned`, `hidden`, `order`, `display` (derived by `rebuild`) |
@@ -154,7 +156,7 @@ Source files under `src/`:
 
 ### Mode state machine
 
-`Mode` variants (defined in `app.rs`): `Normal`, `Search`, `Filter`, `PlotPickY`, `PlotPickX`, `Plot`, `ColumnsView`, `UniqueValues`, `ThemePicker`, `Export`, `ValueView`, `RowCard`, `MapKeys`. The event loop in `events.rs` matches on `app.mode` first; `ui.rs` branches on mode to render the appropriate full-screen view or popup overlay.
+`Mode` variants (defined in `app.rs`): `Normal`, `Search`, `Filter`, `Plot`, `ColumnsView`, `UniqueValues`, `ThemePicker`, `Export`, `ValueView`, `RowCard`, `MapKeys`. The event loop in `events.rs` matches on `app.mode` first; `ui.rs` branches on mode to render the appropriate full-screen view or popup overlay.
 
 ### Data flow
 
@@ -166,6 +168,8 @@ Source files under `src/`:
 ### Gotchas
 
 - Columns are named by their index in `view` everywhere (cursor, filters, sorts, group-by). What is *drawn* goes through `App::layout` (`ColumnLayout`): `display()` is the order on screen (pinned first, hidden left out), `position(col)` where a column is drawn. Anything that walks "the columns on screen" (movement, selection, copy, export, drag) must use `display()`, never `0..n`. `App::selection()` returns positions on screen; `selection_columns()` the columns
+- `App::view_version` grows by one wherever `view` is assigned (`update_filter`, `sort_by_column`). A new place that assigns `view` must bump it, or an open chart keeps drawing the old rows
+- A filter made from a chart goes through `App::add_filter` like any other; the filter text takes one operator, so a histogram bin is two filters (`>= lo`, `< hi`), written with the exact edges the bin was counted with
 - `App::add_column` is the only place a column is added (a map key made a column). The new column is the last one in the data, so no stored index moves; `ColumnLayout::place_after` puts it after its map on screen
 - A new popup with its own keys is a module that owns state, keys, mouse and drawing and returns an `Outcome` (see `value_view.rs`, `row_card.rs`, `maps.rs`); `App` holds it in an `Option`, a `Mode` variant routes the keys, and `App::is_typing` must cover its search
 - A double click opens the value when the second click is *released* without a drag (`App::double_click_pending`): the second press may be the start of a selection

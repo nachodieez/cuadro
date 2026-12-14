@@ -668,126 +668,213 @@ send "B" 0.25
 assert_contains "I/no-key-no-crash" "order_id"
 quit
 
-# ── Suite J: Plot mode ─────────────────────────────────────────────────────────
+# ── Suite J: Histogram ────────────────────────────────────────────────────────
 echo ""
-echo "=== Suite J: Plot mode ==="
+echo "=== Suite J: Histogram ==="
 
 start_app "tests/fixtures/orders.csv"
 
-# J1: single-Y plot — PlotPickY → PlotPickX → Plot
+# J1: p on a number column draws its histogram at once.
 send "lllllllll"          # total_amount (col 9)
+send "p" 0.30
+assert_contains "J/title"         "total_amount · 100 rows"
+assert_contains "J/state"         "Histogram · [0-9]* bins"
+assert_contains "J/percentiles"   "p50 160 · p90 950 · p99 1,200"
+assert_contains "J/marks"         "▲p50"
+assert_contains "J/bars"          "█"
+assert_contains "J/readout"       "at or above"
+assert_contains "J/keys"          "Enter  Filter"
+
+# J2: h l g G move bin by bin; the readout follows.
+send "g"
+assert_contains "J/first-bin"     "\[0, 100)   34 rows · 34.0%   at or above 0: 100 · 100%"
+send "l"
+assert_contains "J/next-bin"      "\[100, 200)   18 rows"
+send "G"
+assert_contains "J/last-bin"      "\[1,100, 1,200\]   7 rows · 7.0%"
+send "h"
+assert_contains "J/back-a-bin"    "\[1,000, 1,100)"
+
+# J3: x and y switch the axes to log, and back.
+send "x"
+assert_contains "J/log-x"         "bins · log X |"
+send "y"
+assert_contains "J/log-xy"        "log X · log Y"
+send "xy"
+assert_not_contains "J/linear-again" "log X"
+
+# J4: + and - change the number of bins.
+BINS_BEFORE="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
+send "+"
+BINS_MORE="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
+send "--"
+BINS_FEWER="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
+if [ "${BINS_MORE:-0}" -gt "${BINS_BEFORE:-0}" ] && [ "${BINS_FEWER:-99}" -lt "${BINS_BEFORE:-0}" ]; then
+  ok "J/plus-minus-bins"
+else
+  bad "J/plus-minus-bins" "bins $BINS_BEFORE, after + $BINS_MORE, after -- $BINS_FEWER"
+fi
+send "+"
+
+# J5: Enter keeps the rows of the bin, as two filters; F clears them.
+send "g"
+enter 0.30
+assert_contains "J/enter-filters" "Filter total_amount: >= 0 · total_amount: < 100"
+assert_contains "J/enter-rows"    "Row 1/34"
+assert_contains "J/enter-says"    "total_amount \[0, 100): 34 rows"
+send "F" 0.20
+assert_contains "J/cleared"       "Row 1/100"
+
+# J6: > keeps the bin and everything above it; < the bin and everything below.
+send "p" 0.30
+send "gl>" 0.30
+assert_contains "J/above"         "Filter total_amount: >= 100 "
+assert_contains "J/above-rows"    "Row 1/66"
+send "F" 0.20
+send "p" 0.30
+send "<" 0.30
+assert_contains "J/below"         "Filter total_amount: < 200"
+send "F" 0.20
+
+# J7: the chart opens again on the bin it was left on.
+send "p" 0.30
+assert_contains "J/reopened"      "\[100, 200)"
+esc
+assert_contains "J/esc-closes"    "Row 1/100 | Col 10/12"
+
+# J8: p on text says what to do instead, and draws nothing.
+send "hhhhh"              # region (col 4)
 send "p" 0.25
-assert_contains "J/picky-mode"   "Toggle Y"   # in PlotPickY
-assert_contains "J/picky-presel" "total_amount"   # pre-selected in status bar
+assert_contains     "J/text-refused" "region holds text: a chart needs numbers · u counts each value"
+assert_not_contains "J/text-no-chart" "Histogram"
+send "hhh"                # order_date (col 1): drawn as a time series (Suite J3)
 
-enter 0.25                # confirm single Y, move to PlotPickX
-assert_contains "J/pickx-prompt" "navigate to X"
-
-send "hhhhhhhhh"          # 9 left → order_id (col 0)
-enter 0.4
-assert_contains "J/plot-rendered"  "total_amount"
-send "t" 0.25
-assert_contains "J/plot-bar"       "Bar"
-send "t" 0.25
-assert_contains "J/plot-hist"      "Histogram"   # single-Y: histogram available
-send "t" 0.25
+# J9: v picks a second column for a scatter; Esc goes back to the histogram.
+send "llllll"             # quantity (col 7)
+send "p" 0.30
+send "v" 0.25
+assert_contains "J/picker"        "Draw against"
+assert_contains "J/picker-keys"   "Enter  Draw"
+send "j"                  # the second one offered: total_amount (an id comes last)
+enter 0.30
+assert_contains "J/picked"        "total_amount against quantity"
 esc
-sleep 0.2
-assert_contains "J/plot-exit"      "order_id"
+assert_contains "J/back-to-hist"  "quantity · 100 rows"
+send "p" 0.20
+assert_not_contains "J/p-closes"  "Histogram"
 
-# J2: multi-Y plot — two columns, legend, histogram disabled
-send "lllllllll"          # total_amount (col 9)
-send "p" 0.25             # PlotPickY, total_amount pre-selected
-key Left 0.15
-key Left 0.15             # navigate to quantity (col 7)
-send " " 0.25             # Space: toggle quantity into Y cols
-assert_contains "J/picky-two-y"   "quantity"     # both cols now in status bar
-
-enter 0.25                # confirm Y cols, move to PlotPickX
-assert_contains "J/pickx-two-y"   "navigate to X"
-
-key Left 0.15
-key Left 0.15
-key Left 0.15
-key Left 0.15
-key Left 0.15
-key Left 0.15
-key Left 0.15             # 7 left → order_id (col 0)
-enter 0.4
-assert_contains     "J/multi-rendered"  "total_amount"
-assert_contains     "J/multi-legend"    "●"          # legend marker
-send "t" 0.25
-assert_contains     "J/multi-bar"       "Bar"
-assert_not_contains "J/multi-no-hist"   "Histogram"  # histogram disabled for multi-Y
-send "t" 0.25
-assert_contains     "J/multi-line"      "Line"
+# J10: sized to the pane: 100 x 25 and 150 x 30 keep the keys and the readout;
+# a pane too small says so in one line.
+send "p" 0.30
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+assert_contains "J/100x25-keys"   "Esc  Close"
+assert_contains "J/100x25-readout" "at or above"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+assert_contains "J/150x30-marks"  "▲p50"
+rx block call -s "$QA_SESSION" resize '{"columns":30,"rows":9}' >/dev/null
+sleep 0.3
+assert_contains "J/too-small"     "Pane too small for a chart"
+rx block call -s "$QA_SESSION" resize '{"columns":220,"rows":50}' >/dev/null
+sleep 0.3
 esc
-sleep 0.2
-assert_contains "J/multi-exit" "order_id"
+quit
 
-# J3: Esc from PlotPickY cancels entirely
-send "lllllllll"
+# ── Suite J2: Scatter ─────────────────────────────────────────────────────────
+echo ""
+echo "=== Suite J2: Scatter ==="
+
+start_app "tests/fixtures/orders.csv"
+
+# J2-1: p on a block of two number columns draws them against each other.
+send "lllllll"            # quantity (col 7)
+send "vl"                 # a block of quantity and unit_price
+send "p" 0.30
+assert_contains "J2/title"        "unit_price against quantity · 100 points"
+assert_contains "J2/state"        " Scatter "
+assert_contains "J2/x-name"       "─ quantity "
+assert_contains "J2/readout"      "quantity [0-9,.]* · unit_price [0-9,.]*   row [0-9]*"
+assert_contains "J2/keys"         "Enter  Go to row"
+
+# J2-2: the crosshair moves from point to point.
+BEFORE="$(cap | grep -o 'row [0-9][0-9]*' | tail -1)"
+send "l" 0.20
+send "k" 0.20
+AFTER="$(cap | grep -o 'row [0-9][0-9]*' | tail -1)"
+if [ -n "$AFTER" ] && [ "$AFTER" != "$BEFORE" ]; then ok "J2/crosshair-moves"; else bad "J2/crosshair-moves" "$BEFORE -> $AFTER"; fi
+
+# J2-3: log axes.
+send "y" 0.20
+assert_contains "J2/log-y"        "Scatter · log Y"
+send "y" 0.20
+
+# J2-4: Enter goes to the point's row; the block is gone, the column stays.
+ROW="$(cap | grep -o 'row [0-9][0-9]*' | tail -1 | grep -o '[0-9][0-9]*')"
+enter 0.30
+assert_contains "J2/went-to-row"  "Row $ROW/100 | Col 9/12"
+
+# J2-5: a block of text, or of three columns, is refused with the reason.
+send "vhh" 0.15           # unit_price back to category: three columns
 send "p" 0.25
+assert_contains "J2/three-cols"   "Three columns chart as a date, a number and a text column"
 esc
-sleep 0.15
-assert_contains "J/picky-esc" "order_id"
-
-# J4: Esc from PlotPickX goes back to PlotPickY
-send "lllllllll"
-send "p" 0.25
-enter 0.25                # go to PlotPickX
+send "vlp" 0.25           # category and quantity
+assert_contains "J2/text-col"     "category holds text: two columns chart as two numbers, or a date and a number"
 esc
-sleep 0.15
-assert_contains "J/pickx-esc-back" "Toggle Y"  # back in PlotPickY
-esc
-sleep 0.15
-assert_not_contains "J/picky-esc2"  "Toggle Y"
 
 quit
 
-# ── Suite J2: Dual-panel plot mode ─────────────────────────────────────────────
+# ── Suite J3: Time series ─────────────────────────────────────────────────────
 echo ""
-echo "=== Suite J2: Dual-panel plot mode ==="
+echo "=== Suite J3: Time series ==="
 
-start_app "tests/fixtures/orders.csv"
+start_app "tests/fixtures/visits.csv"
 
-# J2-1: assign total_amount to panel 1 (pre-selected by p), quantity to panel 2
-send "lllllllll"          # total_amount (col 9)
-send "p" 0.25             # PlotPickY: total_amount pre-selected in y_cols
-assert_contains "J2/picky-mode" "P1"  # status bar shows P1/P2 labels
+# J3-1: p on a date column counts its rows per day.
+send "p" 0.30
+assert_contains "J3/title"        "day · 60 rows"
+assert_contains "J3/per-day"      "Time series · rows per day"
+assert_contains "J3/y-name"       "rows per day"
+assert_contains "J3/x-name"       "─ day "
+assert_contains "J3/first-mark"   "2025-03-03"
+assert_contains "J3/latest"       "2025-03-20   3 rows"
+assert_contains "J3/keys"         "h l  Time"
 
-key Left 0.15
-key Left 0.15             # navigate to quantity (col 7)
-send "2" 0.25             # toggle quantity into y2_cols (panel 2)
-assert_contains "J2/p2-assigned" "quantity"  # quantity appears in P2 status
+# J3-2: h l g G move along the days.
+send "h" 0.20
+assert_contains "J3/day-before"   "2025-03-19   3 rows"
+send "g" 0.20
+assert_contains "J3/first-day"    "2025-03-01   3 rows"
 
-# J2-2: guard: pressing 2 again on quantity removes it from y2 (toggle off)
-# navigate back to total_amount — pressing 2 on it (the only y1 col) must be a no-op
-send "ll"                 # back to total_amount (col 9)
-send "2" 0.15             # this would drain y_cols — must be refused
-assert_contains "J2/drain-guard" "total_amount"  # total_amount still in P1
+# J3-3: Enter goes to the first row of that day.
+enter 0.30
+assert_contains "J3/went-to-row"  "Row 1/60 | Col 1/6"
 
-# J2-3: re-navigate to quantity, ensure it is still in P2 (guard didn't corrupt state)
-key Left 0.15
-key Left 0.15             # back to quantity
-assert_contains "J2/p2-intact" "quantity"
-
-# J2-4: press i to plot against row index
-send "i" 0.40
-assert_contains "J2/panel1-title" "total_amount"   # panel 1 chart title
-assert_contains "J2/panel2-title" "quantity"       # panel 2 chart title
-
-# J2-5: t cycles Line → Bar only (no Histogram) in dual mode
-send "t" 0.25
-assert_contains     "J2/dual-bar"     "Bar"
-assert_not_contains "J2/dual-no-hist" "Histogram"
-send "t" 0.25
-assert_contains     "J2/dual-line"    "Line"
-
+# J3-4: a block of a date, a text and a number: a line per value, a key to the colours.
+send "vll" 0.15
+send "p" 0.40
+assert_contains "J3/by-title"     "visits over day by page · 60 rows"
+assert_contains "J3/legend"       "■ /about   ■ /blog   ■ /docs   ■ /home   ■ /pricing"
+assert_contains "J3/by-readout"   "2025-03-20   /about 84 · /blog 73 · /pricing 137"
+send "y" 0.20
+assert_contains "J3/log-y"        "Time series · log Y"
+send "y" 0.20
 esc
-sleep 0.15
-assert_contains "J2/dual-exit" "order_id"
+# A date and a text column: rows per day, a line per value.
+send "h" 0.15
+send "p" 0.40
+assert_contains "J3/count-by"     "day by page · 60 rows"
+esc
+esc
+quit                      # quit, not killed: a killed app leaves its socket for Suite CTL
 
+# J3-5: a category with too many values for lines is refused, with the reason.
+start_app "tests/fixtures/orders.csv"
+send "lvl" 0.15           # order_date and customer_id
+send "p" 0.30
+assert_contains "J3/too-many"     "customer_id has 76 values: a line each takes 6 or fewer"
+esc
 quit
 
 # ── Suite K: Help popup ────────────────────────────────────────────────────────

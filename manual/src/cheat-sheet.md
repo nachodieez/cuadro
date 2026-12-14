@@ -23,7 +23,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>b</kbd> | Make the column a group key |
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ |
 | <kbd>B</kbd> | Group / ungroup |
-| <kbd>p</kbd> | Start a chart |
+| <kbd>p</kbd> | Chart: a histogram of a number column, rows per day of a date column; on a block, a scatter of two numbers or a number over time |
 | <kbd>e</kbd> | Numbers of the column: rows, empty, distinct, min, percentiles, max, mean, sum |
 | <kbd>i</kbd> | Column inspector: every column, to go to, hide, show or pin |
 | <kbd>H</kbd> | Hide this column |
@@ -97,13 +97,17 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 
 | Key | Does |
 |---|---|
-| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Move between columns |
-| <kbd>Space</kbd> | Add or remove a Y column |
-| <kbd>2</kbd> | Add or remove a Y column in a second chart |
-| <kbd>Enter</kbd> | Done with Y, then pick X / Done with X, show the chart |
-| <kbd>i</kbd> | Plot against row number (no X) |
-| <kbd>t</kbd> | Change chart type |
-| <kbd>Esc</kbd> | Back one step / close the chart |
+| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Histogram: previous / next bin, first / last bin |
+| <kbd>Enter</kbd> | Histogram: keep the rows of the bin. Scatter: go to the point's row |
+| <kbd>&gt;</kbd> / <kbd>&lt;</kbd> | Histogram: keep the rows from the bin up / down |
+| <kbd>+</kbd> / <kbd>-</kbd> | Histogram: more / fewer bins |
+| <kbd>v</kbd> | Histogram: draw against another column (a scatter) |
+| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Scatter: the nearest point that way |
+| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Time series: previous / next time, first / last |
+| <kbd>Enter</kbd> | Time series: go to a row of that time |
+| <kbd>x</kbd> / <kbd>y</kbd> | Log scale along the bottom / up the side |
+| <kbd>Esc</kbd> | Close (a scatter from a histogram: back to it) |
+| <kbd>p</kbd> | Close |
 
 ## Command line
 

@@ -3,7 +3,7 @@
 //! [`App`] owns two DataFrames: `df` (the original, never mutated after load) and
 //! `view` (the current filtered/sorted/grouped result shown in the UI).
 //! State is decomposed into focused sub-structs ([`SearchState`], [`FilterState`],
-//! [`SortState`], [`GroupByState`], [`PlotState`], [`UniqueValuesState`],
+//! [`SortState`], [`GroupByState`], [`crate::plot::PlotState`], [`UniqueValuesState`],
 //! [`ColumnsViewState`], [`ViewportState`]) so each concern is self-contained.
 //!
 //! The [`Mode`] enum is the central state-machine discriminant: [`crate::events`]
@@ -40,8 +40,7 @@ pub enum Mode {
     Search,
     Normal,
     Filter,
-    PlotPickY,
-    PlotPickX,
+    /// A chart is open ([`crate::plot`]).
     Plot,
     ColumnsView,
     UniqueValues,
@@ -54,14 +53,6 @@ pub enum Mode {
     RowCard,
     /// The key list of a map column is open ([`crate::maps::KeyList`]).
     MapKeys,
-}
-
-#[derive(Debug, Default, Clone, PartialEq)]
-pub enum PlotType {
-    #[default]
-    Line,
-    Bar,
-    Histogram,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -146,14 +137,6 @@ pub struct GroupByState {
     pub saved_column_widths: Vec<u16>,
     /// The hidden and pinned columns of the raw table, put back when the grouping ends.
     pub saved_layout: ColumnLayout,
-}
-
-#[derive(Default)]
-pub struct PlotState {
-    pub y_cols: Vec<usize>,
-    pub y2_cols: Vec<usize>,
-    pub x_col: Option<usize>,
-    pub plot_type: PlotType,
 }
 
 #[derive(Default)]
@@ -360,8 +343,11 @@ pub struct ViewportState {
 // --- App ---
 
 pub struct App {
-    pub df: DataFrame,        // original data
-    pub view: DataFrame,      // current filtered/sorted result
+    pub df: DataFrame,   // original data
+    pub view: DataFrame, // current filtered/sorted result
+    /// Grows by one each time `view` is assigned, so what is computed from the view
+    /// (a chart's numbers) knows when to compute it again.
+    pub view_version: u64,
     pub headers: Vec<String>, // column names for display
     pub state: TableState,
     pub should_quit: bool,
@@ -376,7 +362,8 @@ pub struct App {
     pub filter: FilterState,
     pub sort: SortState,
     pub groupby: GroupByState,
-    pub plot: PlotState,
+    /// The open chart, and how each chart was left.
+    pub plot: crate::plot::PlotState,
     pub unique_values: UniqueValuesState,
     pub columns_view: ColumnsViewState,
     pub viewport: ViewportState,
@@ -740,6 +727,7 @@ impl App {
         let mut app = App {
             df,
             view,
+            view_version: 0,
             headers,
             state: TableState::default(),
             should_quit: false,
@@ -754,7 +742,7 @@ impl App {
             filter: FilterState::default(),
             sort: SortState::default(),
             groupby: GroupByState::default(),
-            plot: PlotState::default(),
+            plot: crate::plot::PlotState::default(),
             unique_values: UniqueValuesState::default(),
             columns_view: ColumnsViewState::default(),
             viewport: ViewportState::default(),
@@ -939,6 +927,7 @@ impl App {
             }
         };
 
+        self.view_version += 1;
         self.view = if self.sort.sorts.is_empty() {
             filtered
         } else {
@@ -1013,6 +1002,7 @@ impl App {
         }
         let sorts = self.sort.sorts.clone();
         let headers = self.headers.clone();
+        self.view_version += 1;
         self.view = match apply_sorts(self.view.clone(), &sorts, &headers) {
             Ok(sorted) => {
                 self.sort.error = None;
@@ -2523,14 +2513,6 @@ impl App {
             Mode::RowCard => self.row_card.as_ref().is_some_and(|c| c.is_typing()),
             Mode::MapKeys => self.map_keys.as_ref().is_some_and(|k| k.is_typing()),
             _ => false,
-        }
-    }
-
-    pub fn plot_type_label(&self) -> &str {
-        match self.plot.plot_type {
-            PlotType::Line => "Line",
-            PlotType::Bar => "Bar",
-            PlotType::Histogram => "Histogram",
         }
     }
 

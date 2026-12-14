@@ -8,7 +8,7 @@
 - [Maps](maps.md)
 - [Finding rows](finding-rows.md)
 - [Sort and group](sort-and-group.md)
-- [Plots](plots.md)
+- [Charts](plots.md)
 - [Copy and export](copy-and-export.md)
 - [Tabs](tabs.md)
 - [Themes](themes.md)

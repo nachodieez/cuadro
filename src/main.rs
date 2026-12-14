@@ -5,6 +5,7 @@ mod ctl;
 mod events;
 mod export;
 mod maps;
+mod plot;
 mod row_card;
 mod sql;
 mod tabs;

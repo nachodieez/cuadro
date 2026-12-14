@@ -23,9 +23,6 @@ pub const APPEARANCE_CHECK: std::time::Duration = std::time::Duration::from_secs
 pub const DOUBLE_CLICK_MS: u128 = 400;
 /// Rows one notch of the mouse wheel moves.
 pub const MOUSE_SCROLL_ROWS: u16 = 3;
-pub const Y_AXIS_PADDING: f64 = 0.05;
-pub const Y_AXIS_TICKS: usize = 5;
-pub const CHART_BORDER_WIDTH: u16 = 1;
 pub const MAX_UNIQUE: usize = 500;
 
 /// Placeholder shown in place of a file path when the DataFrame came from stdin.
