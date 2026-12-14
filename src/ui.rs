@@ -1161,6 +1161,36 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
     }
 }
 
+/// The logo for the top of the help: a gold frame around a table, and the name.
+const LOGO: [&str; 7] = [
+    "▄▄▄▄▄▄▄▄▄▄▄▄▄",
+    "█   │       █                         ╷",
+    "█───┼───────█   ╭───╴ ╷   ╷ ╶───╮ ╭───┤ ┌──╴ ╭───╮",
+    "█   │       █   │     │   │ ╭───┤ │   │ │    │   │",
+    "█───┼───────█   ╰───╴ ╰───╯ ╰───┘ ╰───┘ ╵    ╰───╯",
+    "█   │       █",
+    "▀▀▀▀▀▀▀▀▀▀▀▀▀",
+];
+
+/// The logo in the theme's colours: the frame in its yellow, the table inside dim, the
+/// name in the text colour.
+fn logo_lines(theme: &Theme) -> Vec<Line<'static>> {
+    LOGO.iter()
+        .map(|row| {
+            let mut spans = vec![Span::raw(" ")];
+            for (i, c) in row.chars().enumerate() {
+                let fg = match c {
+                    '▄' | '█' | '▀' => theme.warn,
+                    _ if i < 13 => theme.fg_dim,
+                    _ => theme.fg,
+                };
+                spans.push(Span::styled(c.to_string(), Style::default().fg(fg)));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 fn help_text(theme: &Theme) -> Text<'static> {
     let section = |title: &'static str| {
         Line::from(vec![
@@ -1177,7 +1207,9 @@ fn help_text(theme: &Theme) -> Text<'static> {
             Span::styled(desc, Style::default().fg(theme.fg)),
         ])
     };
-    Text::from(vec![
+    let mut lines = vec![Line::raw("")];
+    lines.extend(logo_lines(theme));
+    lines.extend([
         Line::raw(""),
         section("Navigation"),
         key("j / ↓", "Move down"),
@@ -1330,7 +1362,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("?", "Toggle this help"),
         key("q", "Quit"),
         Line::raw(""),
-    ])
+    ]);
+    Text::from(lines)
 }
 
 fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {

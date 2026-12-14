@@ -1,4 +1,9 @@
-# cuadro
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/cuadro-logo-dark.svg">
+    <img alt="cuadro" src="assets/cuadro-logo-light.svg" width="460">
+  </picture>
+</p>
 
 A viewer for the results of SQL queries, in a terminal pane beside the editor. The editor
 sends each result; cuadro shows it as a tab, and you filter, count, chart and copy it

@@ -1069,7 +1069,7 @@ fi
 # O4: both keys are discoverable in the help popup ("Other" section, a few pages down).
 send "?" 0.30
 for _ in 1 2 3 4 5 6; do
-  cap | grep -qF "Copy cell to clipboard" && break
+  cap | grep -qF "Copy cell to clipboard" && cap | grep -qF "Copy row to clipboard" && break
   pgdn
 done
 assert_contains "O/help-cell" "Copy cell to clipboard"

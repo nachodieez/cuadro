@@ -8,7 +8,7 @@ repository = "https://github.com/nachodieez/cuadro"
 rust-version = "1.75"
 keywords = ["csv", "parquet", "tui", "sql", "cli"]
 categories = ["command-line-utilities", "visualization", "development-tools"]
-exclude = [".github", "manual", "tests/fixtures/*.parquet", "tests/fixtures/*.ndjson"]
+exclude = [".github", "assets", "manual", "tests/fixtures/*.parquet", "tests/fixtures/*.ndjson"]
 
 [dependencies]
 crossterm = { version = "0.29.0", features = ["osc52", "use-dev-tty"] }
