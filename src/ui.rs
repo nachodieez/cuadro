@@ -483,25 +483,71 @@ fn render_stats_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         .unwrap_or(0)
         .min(app.headers.len().saturating_sub(1));
     let stats = app.get_or_compute_stats(col);
-    let area = centered_rect(40, 40, frame.area());
+    let name = app.headers.get(col).cloned().unwrap_or_default();
+    let group = |n: usize| crate::app::group_digits(&n.to_string());
+    let mut lines: Vec<(&str, String)> = vec![
+        ("Rows", group(stats.count)),
+        ("Empty", group(stats.empty)),
+        ("Distinct", group(stats.distinct)),
+        ("", String::new()),
+        ("Min", stats.min.clone()),
+    ];
+    if stats.numeric {
+        lines.extend(stats.percentiles.iter().map(|(p, v)| (*p, v.clone())));
+        lines.push(("Max", stats.max.clone()));
+        lines.push(("", String::new()));
+        lines.push(("Mean", stat_text(stats.mean, false)));
+        lines.push(("Sum", stat_text(stats.sum, stats.integer)));
+    } else {
+        lines.push(("Max", stats.max.clone()));
+        if let Some((top, n)) = &stats.top {
+            lines.push(("", String::new()));
+            lines.push(("Most common", format!("{} ({})", top, group(*n))));
+        }
+    }
+    // Sized to what it holds: names at the left, values at the right edge.
+    let name_w = lines
+        .iter()
+        .map(|(l, _)| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let frame_area = frame.area();
+    let max_value_w = (frame_area.width as usize).saturating_sub(name_w + 8);
+    let value_w = lines
+        .iter()
+        .map(|(_, v)| v.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(max_value_w);
+    let width = (name_w + 3 + value_w + 4).max(name.chars().count() + 6) as u16;
+    let height = lines.len() as u16 + 2;
+    let area = Rect {
+        x: frame_area.x + frame_area.width.saturating_sub(width) / 2,
+        y: frame_area.y + frame_area.height.saturating_sub(height) / 2,
+        width: width.min(frame_area.width),
+        height: height.min(frame_area.height),
+    };
     frame.render_widget(Clear, area);
-    let content = format!(
-        "\n Count:  {}\n Sum:    {}\n Min:    {}\n Max:    {}\n Mean:   {}\n Median: {}",
-        stats.count,
-        stats.sum.map_or("N/A".to_string(), |v| format!("{:.2}", v)),
-        stats.min,
-        stats.max,
-        stats
-            .mean
-            .map_or("N/A".to_string(), |v| format!("{:.2}", v)),
-        stats
-            .median
-            .map_or("N/A".to_string(), |v| format!("{:.2}", v)),
-    );
-    let popup = Paragraph::new(content)
+    let inner = (area.width as usize).saturating_sub(4);
+    let text: Vec<Line> = lines
+        .iter()
+        .map(|(label, v)| {
+            let v = fit_text(v, inner.saturating_sub(name_w + 1));
+            let pad = inner.saturating_sub(name_w + v.chars().count());
+            Line::from(vec![
+                Span::styled(
+                    format!(" {:<name_w$}", label),
+                    Style::default().fg(theme.fg_dim),
+                ),
+                Span::raw(" ".repeat(pad)),
+                Span::styled(format!("{v} "), Style::default().fg(theme.fg)),
+            ])
+        })
+        .collect();
+    let popup = Paragraph::new(text)
         .block(
             Block::default()
-                .title(" Column Stats ")
+                .title(format!(" {} ", fit_text(&name, inner)))
                 .title_style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
@@ -1271,7 +1317,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("v", "Select a block: move to grow it, Esc ends it"),
         key("", "  the bottom line shows its count, sum and average"),
         key("", "  y copies the block with column names, Y whole rows"),
-        key("e", "Toggle column stats popup"),
+        key("e", "Numbers of the column, percentiles too (Esc closes)"),
         key("?", "Toggle this help"),
         key("q", "Quit"),
         Line::raw(""),

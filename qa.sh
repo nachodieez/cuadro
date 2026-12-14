@@ -597,23 +597,27 @@ echo "=== Suite G: Stats popup ==="
 start_app "tests/fixtures/orders.csv"
 send "lllllllll"   # total_amount col
 send "e" 0.25
-assert_contains "G/stats-open" "Count"
-assert_contains "G/stats-mean" "Mean"
+assert_contains "G/stats-open"  "╭ total_amount "
+assert_contains "G/stats-rows"  "Rows  *100 "
+assert_contains "G/stats-p90"   "p90  *950.0 "
+assert_contains "G/stats-mean"  "Mean"
 send "e" 0.25
-assert_not_contains "G/stats-closed" "Count"
+assert_not_contains "G/stats-closed" "p90 "
 
-# non-numeric col
-send "hhhhhh"
+# A text column: its most common value instead of numbers; it follows the cursor.
 send "e" 0.25
-assert_contains "G/stats-na" "N/A"
-send "e" 0.25
+send "hhhhh" 0.25    # region
+assert_contains     "G/stats-text"   "Most common"
+assert_not_contains "G/stats-no-p90" "p90 "
+esc
+assert_not_contains "G/stats-esc-closes" "Most common"
 quit
 
-# null fixture stats
+# null fixture stats: the empty cells are counted
 start_app "tests/fixtures/orders_nulls.csv"
 send "lllllllll"
 send "e" 0.25
-assert_contains "G/null-stats" "Count"
+assert_contains "G/null-stats" "Empty  *2 "
 send "e" 0.25
 quit
 

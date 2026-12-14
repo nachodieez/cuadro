@@ -412,6 +412,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
         },
         Mode::Normal => match key.code {
             event::KeyCode::Char('q') => app.should_quit = true,
+            // Esc closes the numbers of the column first, then ends a search.
+            event::KeyCode::Esc if app.show_stats => app.show_stats = false,
             // Esc ends a search, as it ends a search highlight in the editor.
             event::KeyCode::Esc if !app.search.results.is_empty() => {
                 from_search_to_normal_mode(app)
@@ -2342,6 +2344,56 @@ mod tests {
         paste(&mut tabs, "q\nq");
         assert_eq!(tabs.app().mode, Mode::UniqueValues);
         assert!(!tabs.app().should_quit);
+    }
+
+    #[test]
+    fn e_shows_the_numbers_of_the_column_with_percentiles_and_esc_closes_them() {
+        let mut app = make_dept_app();
+        type_keys(&mut app, "le");
+        assert!(app.show_stats);
+        let stats = app.get_or_compute_stats(1);
+        assert_eq!((stats.count, stats.empty, stats.distinct), (6, 0, 6));
+        assert_eq!(
+            stats.percentiles,
+            [
+                ("p25", "2"),
+                ("Median", "3"),
+                ("p75", "5"),
+                ("p90", "6"),
+                ("p99", "6")
+            ]
+            .map(|(p, v)| (p, v.to_string()))
+        );
+        assert_eq!((stats.min.as_str(), stats.max.as_str()), ("1", "6"));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let screen: String = (0..24)
+            .map(|y| {
+                (0..80)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        assert!(screen.contains("╭ sal "), "{screen}");
+        // Names at the left, values at the right edge, one line each.
+        let p90 = screen.lines().find(|l| l.contains("p90")).unwrap();
+        let after = &p90[p90.find("p90").unwrap() + 3..];
+        assert!(after.trim_start().starts_with("6 │"), "{p90}");
+        assert!(screen.contains("Sum"), "{screen}");
+        // A text column: its most common value instead of numbers.
+        type_keys(&mut app, "h");
+        let stats = app.get_or_compute_stats(0);
+        assert_eq!(stats.top, Some(("eng".to_string(), 3)));
+        assert!(stats.percentiles.is_empty());
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.show_stats);
     }
 
     #[test]

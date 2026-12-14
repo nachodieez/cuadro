@@ -1207,7 +1207,7 @@ mod stats_tests {
         assert_eq!(stats.min, "10");
         assert_eq!(stats.max, "30");
         assert!((stats.mean.unwrap() - 20.0).abs() < 1e-9);
-        assert!((stats.median.unwrap() - 20.0).abs() < 1e-9);
+        assert_eq!(stats.percentiles[1], ("Median", "20".to_string()));
     }
 
     #[test]

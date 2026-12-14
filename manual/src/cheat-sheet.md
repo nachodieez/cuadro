@@ -24,7 +24,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ |
 | <kbd>B</kbd> | Group / ungroup |
 | <kbd>p</kbd> | Start a chart |
-| <kbd>e</kbd> | Column stats |
+| <kbd>e</kbd> | Numbers of the column: rows, empty, distinct, min, percentiles, max, mean, sum |
 | <kbd>i</kbd> | Column inspector: every column, to go to, hide, show or pin |
 | <kbd>H</kbd> | Hide this column |
 | <kbd>!</kbd> | Pin this column to the left, or unpin it |

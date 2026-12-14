@@ -82,12 +82,34 @@ pub enum AggFunc {
 
 #[derive(Default, Clone)]
 pub struct ColumnStats {
+    /// Rows in the view, the empty ones included.
     pub count: usize,
+    pub empty: usize,
+    pub distinct: usize,
+    /// A number column: the percentiles, the mean and the sum are given.
+    pub numeric: bool,
+    /// Whole numbers: a sum is shown without decimals when it has none.
+    pub integer: bool,
     pub sum: Option<f64>,
+    /// The smallest and largest value as the table shows them.
     pub min: String,
     pub max: String,
     pub mean: Option<f64>,
-    pub median: Option<f64>,
+    /// p25, median, p75, p90 and p99: values of the column (nearest rank), so each is a
+    /// value that is really there, written as the table writes it.
+    pub percentiles: Vec<(&'static str, String)>,
+    /// The most common value and how many rows hold it, for a column that is not numbers.
+    pub top: Option<(String, usize)>,
+}
+
+/// Where the value at quantile `q` sits among `len` sorted values (nearest rank): one
+/// of the values, never one between two of them.
+pub(crate) fn nearest_rank(len: usize, q: f64) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let rank = (q * len as f64).ceil() as usize;
+    Some(rank.clamp(1, len) - 1)
 }
 
 // --- State sub-structs ---
@@ -1852,27 +1874,53 @@ impl App {
             return ColumnStats::default();
         };
         let count = series.len();
-        let min = series
-            .min_reduce()
-            .ok()
-            .map(|s| s.value().to_string())
-            .unwrap_or_default();
-        let max = series
-            .max_reduce()
-            .ok()
-            .map(|s| s.value().to_string())
-            .unwrap_or_default();
+        let empty = series.null_count();
+        // As the table shows them: text without quotes, a date as a date.
+        let shown = |s: PolarsResult<Scalar>| {
+            s.ok()
+                .map(|s| s.value().str_value().to_string())
+                .unwrap_or_default()
+        };
+        let (min, max) = (shown(series.min_reduce()), shown(series.max_reduce()));
         let s = series.as_materialized_series();
-        let sum = s.sum::<f64>().ok();
-        let (mean, median) = (s.mean(), s.median());
-        ColumnStats {
+        let distinct = s.n_unique().unwrap_or(0) - usize::from(empty > 0);
+        let dtype = s.dtype();
+        let numeric = dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _));
+        let mut stats = ColumnStats {
             count,
-            sum,
+            empty,
+            distinct,
+            numeric,
+            integer: dtype.is_integer(),
             min,
             max,
-            mean,
-            median,
+            ..ColumnStats::default()
+        };
+        if numeric {
+            stats.sum = s.sum::<f64>().ok();
+            stats.mean = s.mean();
+            let sorted = s
+                .drop_nulls()
+                .sort(SortOptions::default())
+                .unwrap_or_else(|_| s.clear());
+            stats.percentiles = [
+                ("p25", 0.25),
+                ("Median", 0.5),
+                ("p75", 0.75),
+                ("p90", 0.9),
+                ("p99", 0.99),
+            ]
+            .into_iter()
+            .filter_map(|(name, q)| {
+                let at = nearest_rank(sorted.len(), q)?;
+                Some((name, sorted.get(at).ok()?.str_value().to_string()))
+            })
+            .collect();
+        } else {
+            let (counts, _) = value_counts(&self.view, col_name);
+            stats.top = counts.into_iter().find(|(v, _)| v != "(null)");
         }
+        stats
     }
 
     pub fn get_or_compute_stats(&mut self, col: usize) -> ColumnStats {

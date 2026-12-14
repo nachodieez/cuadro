@@ -60,8 +60,13 @@ off to the side.
 
 ## A quick look at a column
 
-<kbd>e</kbd> opens a small box with the current column's count, min, max, mean and
-median. Press <kbd>e</kbd> again to close it.
+<kbd>e</kbd> opens a small box with the numbers of the current column, over the rows the
+filters leave: how many rows, how many are empty and how many values are different, the
+smallest and the largest value, and for a number column the percentiles (p25, median,
+p75, p90, p99), the mean and the sum. A percentile is always a value that is in the
+column: p90 is the value 90% of the rows are at or below. For a text column the box shows
+its most common value instead. The box follows the cursor to the next column;
+<kbd>e</kbd> again or <kbd>Esc</kbd> closes it.
 
 ## Every column at once
 
