@@ -60,6 +60,8 @@ pub struct Tabs {
     strip_row: Option<u16>,
     /// The name being typed for the active tab, while `R` has its prompt open.
     rename: Option<String>,
+    /// The tab the active one is being compared with, while `D` has its prompt open.
+    compare: Option<usize>,
     pub should_quit: bool,
     /// The themes for the light and the dark screen, when cuadro follows the system.
     pub follow: Option<crate::theme::Follow>,
@@ -87,6 +89,7 @@ impl Tabs {
             strip: Vec::new(),
             strip_row: None,
             rename: None,
+            compare: None,
             should_quit: false,
             follow: None,
         }
@@ -146,12 +149,16 @@ impl Tabs {
     /// One tab that is not pinned shows nothing new, so the strip stays away and the
     /// viewer looks as it does without tabs.
     pub fn strip_visible(&self) -> bool {
-        self.tabs.len() > 1 || self.tabs.iter().any(|t| t.pinned) || self.rename.is_some()
+        self.tabs.len() > 1
+            || self.tabs.iter().any(|t| t.pinned)
+            || self.rename.is_some()
+            || self.compare.is_some()
     }
 
-    /// The user is typing: in a prompt of the active table, or a new name for its tab.
+    /// The user is typing: in a prompt of the active table, a new name for its tab, or
+    /// the compare prompt.
     pub fn is_typing(&self) -> bool {
-        self.rename.is_some() || self.tabs[self.active].app.is_typing()
+        self.rename.is_some() || self.compare.is_some() || self.tabs[self.active].app.is_typing()
     }
 
     /// Give a tab another name. An empty name, or a tab that is not there, changes nothing.
@@ -251,11 +258,114 @@ impl Tabs {
         self.rename.is_some()
     }
 
+    /// Whether the compare prompt is open: it takes every key.
+    pub fn comparing(&self) -> bool {
+        self.compare.is_some()
+    }
+
+    /// The tab before `from` (`step` -1) or after it (1), skipping the active one.
+    fn other_tab(&self, from: usize, step: isize) -> usize {
+        let n = self.tabs.len() as isize;
+        let mut i = from as isize;
+        loop {
+            i = (i + step).rem_euclid(n);
+            if i as usize != self.active {
+                return i as usize;
+            }
+        }
+    }
+
+    /// `D`: compare the cursor's column with the column of the same name in another tab.
+    fn open_compare(&mut self) {
+        if self.tabs.len() < 2 {
+            self.app().status = Some(
+                " ✗ Comparing needs a second tab: send another table, or pin this one ".into(),
+            );
+            return;
+        }
+        self.app().status = None;
+        self.compare = Some(self.other_tab(self.active, -1));
+    }
+
+    /// A key while the compare prompt is open.
+    fn compare_key(&mut self, key: &event::KeyEvent) {
+        let Some(other) = self.compare else {
+            return;
+        };
+        match key.code {
+            event::KeyCode::Esc => self.compare = None,
+            event::KeyCode::Char(']') => self.compare = Some(self.other_tab(other, 1)),
+            event::KeyCode::Char('[') => self.compare = Some(self.other_tab(other, -1)),
+            event::KeyCode::Char(c @ ('o' | 'b')) => {
+                self.compare = None;
+                self.compare_with(other, c == 'o');
+            }
+            _ => {}
+        }
+    }
+
+    /// Keep the rows of the active tab whose value in the cursor's column is in the
+    /// same column of tab `other` (as that tab shows it, its filters applied), or with
+    /// `only_here` the rows whose value is not.
+    pub fn compare_with(&mut self, other: usize, only_here: bool) {
+        let active = self.active;
+        let Some(name) = self.tabs[active]
+            .app
+            .state
+            .selected_column()
+            .and_then(|c| self.tabs[active].app.headers.get(c).cloned())
+        else {
+            return;
+        };
+        let title = self.tabs[other].title.clone();
+        let values: Option<Vec<Option<String>>> = (|| {
+            let column = self.tabs[other].app.view.column(&name).ok()?;
+            let text = column
+                .as_materialized_series()
+                .cast(&polars::prelude::DataType::String)
+                .ok()?;
+            let mut seen = std::collections::HashSet::new();
+            Some(
+                text.str()
+                    .ok()?
+                    .into_iter()
+                    .filter(|v| seen.insert(v.map(str::to_string)))
+                    .map(|v| v.map(str::to_string))
+                    .collect(),
+            )
+        })();
+        let app = &mut self.tabs[active].app;
+        let Some(values) = values else {
+            app.status = Some(format!(" ✗ {title} has no column {name} "));
+            return;
+        };
+        let list: Vec<Option<&str>> = values.iter().map(|v| v.as_deref()).collect();
+        let query = crate::app::value_list_query(&list, only_here);
+        match app.add_filter(&name, &query) {
+            Ok(()) => {
+                let rows = match app.view.height() {
+                    1 => "1 row".to_string(),
+                    n => format!("{} rows", crate::app::group_digits(&n.to_string())),
+                };
+                app.status = Some(if only_here {
+                    format!(" ✓ {rows} whose {name} is not in {title} ")
+                } else {
+                    format!(" ✓ {rows} whose {name} is in {title} too ")
+                });
+            }
+            Err(e) => app.status = Some(format!(" ✗ {e} ")),
+        }
+    }
+
     /// The keys that belong to the tabs. They act only over the plain table, so every
     /// prompt, popup and picker keeps its own keys. Returns whether the key was one.
     pub fn handle_key(&mut self, key: &event::KeyEvent) -> bool {
         if self.rename.is_some() {
             self.rename_key(key);
+            return true;
+        }
+        if self.compare.is_some() {
+            self.compare_key(key);
             return true;
         }
         let app = &self.tabs[self.active].app;
@@ -278,6 +388,7 @@ impl Tabs {
                 });
             }
             event::KeyCode::Char('Q') => self.should_quit = true,
+            event::KeyCode::Char('D') => self.open_compare(),
             _ => return false,
         }
         true
@@ -396,6 +507,53 @@ impl Tabs {
             );
             return;
         }
+        if let Some(other) = self.compare {
+            self.strip.clear();
+            self.strip_row = Some(area.y);
+            let name = {
+                let app = &self.tabs[self.active].app;
+                app.state
+                    .selected_column()
+                    .and_then(|c| app.headers.get(c))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let key = |k: &'static str| {
+                Span::styled(
+                    format!(" {k} "),
+                    Style::default()
+                        .bg(theme.accent)
+                        .fg(theme.bg)
+                        .add_modifier(Modifier::BOLD),
+                )
+            };
+            let text = |t: &'static str| Span::styled(t, Style::default().fg(theme.fg));
+            let prompt = Line::from(vec![
+                Span::styled(
+                    format!(" Compare {name} with "),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    self.tabs[other].title.clone(),
+                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+                ),
+                text("   "),
+                key("o"),
+                text(" only here  "),
+                key("b"),
+                text(" in both  "),
+                key("[ ]"),
+                text(" other tab  "),
+                key("Esc"),
+            ]);
+            frame.render_widget(
+                Paragraph::new(prompt).style(Style::default().bg(theme.bg_alt)),
+                area,
+            );
+            return;
+        }
         let labels = fit_labels(
             self.tabs.iter().map(Tab::label).collect(),
             area.width as usize,
@@ -464,6 +622,63 @@ mod tests {
 
     fn tabs() -> Tabs {
         Tabs::new(app("/tmp/first.csv"), "first".to_string(), None)
+    }
+
+    #[test]
+    fn capital_d_keeps_the_rows_only_here_or_in_both_by_the_column_of_another_tab() {
+        let mut tabs = tabs();
+        // Alone, there is nothing to compare with.
+        tabs.handle_key(&key('D'));
+        assert!(!tabs.comparing());
+        assert!(tabs.app().status.as_deref().unwrap().contains("second tab"));
+        tabs.set_pinned(0, Some(true));
+        let df = df! { "dept" => ["eng", "ops"], "sal" => [1i64, 2] }.unwrap();
+        let second = App::new(
+            df,
+            "/tmp/second.csv".to_string(),
+            crate::theme::default_theme(),
+        );
+        tabs.open(second, "second".to_string(), None).unwrap();
+        assert_eq!(tabs.active, 1);
+        // In the second tab, on dept: ops is only here, eng is in both.
+        tabs.handle_key(&key('D'));
+        assert!(tabs.comparing());
+        assert!(tabs.is_typing());
+        tabs.handle_key(&key('o'));
+        assert!(!tabs.comparing());
+        let app = tabs.app();
+        assert_eq!(app.view.height(), 1);
+        assert_eq!(app.cell_value(0, 0), Some(Some("ops".to_string())));
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("1 row whose dept is not in first"));
+        app.filter.filters.clear();
+        app.update_filter();
+        tabs.handle_key(&key('D'));
+        tabs.handle_key(&key('b'));
+        assert_eq!(tabs.app().view.height(), 1);
+        assert_eq!(tabs.app().cell_value(0, 0), Some(Some("eng".to_string())));
+        // A column the other tab does not have is said so, and Esc closes the prompt.
+        tabs.app().filter.filters.clear();
+        tabs.app().update_filter();
+        tabs.app().state.select_column(Some(1));
+        tabs.app().headers[1] = "pay".to_string();
+        tabs.handle_key(&key('D'));
+        tabs.handle_key(&key('o'));
+        assert!(tabs
+            .app()
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("first has no column pay"));
+        tabs.handle_key(&key('D'));
+        tabs.handle_key(&event::KeyEvent::new(
+            event::KeyCode::Esc,
+            event::KeyModifiers::NONE,
+        ));
+        assert!(!tabs.comparing());
     }
 
     fn key(c: char) -> event::KeyEvent {

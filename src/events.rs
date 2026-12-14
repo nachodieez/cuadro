@@ -155,6 +155,9 @@ pub(crate) fn pasted_list(text: &str) -> Option<Vec<String>> {
 /// `in [...]` filter (`Enter` keeps it, `Esc` drops it); in any other prompt the first
 /// line is typed. A popup that takes no text ignores it.
 pub(crate) fn paste(tabs: &mut crate::tabs::Tabs, text: &str) {
+    if tabs.comparing() {
+        return;
+    }
     let renaming = tabs.renaming();
     let app = tabs.app();
     if !renaming && app.mode == Mode::Normal && !app.show_help && !app.df.is_empty() {

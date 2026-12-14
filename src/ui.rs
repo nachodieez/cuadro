@@ -1282,6 +1282,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("[ / ]", "Previous / next tab (a click on a tab shows it)"),
         key("P", "Pin this tab: new tables leave it alone"),
         key("R", "Rename this tab"),
+        key(
+            "D",
+            "Compare the column with another tab: o only here, b both",
+        ),
         key("q", "Close this tab (the last one quits); not a pinned tab"),
         key("Q", "Quit, with every tab"),
         key("", "  more tables arrive with `cuadro ctl open`"),

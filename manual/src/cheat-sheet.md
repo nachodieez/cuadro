@@ -48,6 +48,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 |---|---|
 | <kbd>P</kbd> | Pin this tab (new tables leave it alone), or unpin it |
 | <kbd>R</kbd> | Rename this tab |
+| <kbd>D</kbd> | Compare the column with another tab: <kbd>o</kbd> rows only here, <kbd>b</kbd> rows in both |
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
 | <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab |

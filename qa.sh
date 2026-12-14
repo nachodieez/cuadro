@@ -1601,6 +1601,28 @@ ls "$SOCKET_DIR/$TAB_NAME.sock" >/dev/null 2>&1 \
 
 "$BINARY" --skill | grep -qx "name: cuadro" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: cuadro' frontmatter"
 
+# ── Suite CMP: compare two tabs ──────────────────────────────────────────────
+echo ""
+echo "=== Suite CMP: compare two tabs ==="
+
+CMP_NAME="qa-cmp-$$"
+start_app "--socket-name $CMP_NAME --title orders tests/fixtures/orders.csv"
+send "D" 0.25
+assert_contains "CMP/needs-two" "Comparing needs a second tab"
+send "P" 0.20
+"$BINARY" ctl --socket-name "$CMP_NAME" open "{\"path\":\"$PWD/tests/fixtures/orders_nulls.csv\",\"title\":\"nulls\"}" >/dev/null 2>&1
+sleep 0.4
+send "lll" 0.20      # customer_name
+send "D" 0.25
+assert_contains "CMP/prompt" "Compare customer_name with orders"
+send "o" 0.35
+assert_contains "CMP/only-here" "3 rows whose customer_name is not in orders"
+send "F" 0.20
+send "D" 0.25
+send "b" 0.35
+assert_contains "CMP/in-both" "97 rows whose customer_name is in orders too"
+send "Q" 0.20
+
 # ── Summary ────────────────────────────────────────────────────────────────────
 echo ""
 echo "════════════════════════════════════════"

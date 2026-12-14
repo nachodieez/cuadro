@@ -23,6 +23,7 @@ when its table was made if the sender said so.
 | <kbd>R</kbd> | Rename this tab: edit the name, <kbd>Enter</kbd> keeps it, <kbd>Esc</kbd> cancels |
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
+| <kbd>D</kbd> | [Compare](#compare-two-tabs) the column with another tab: the rows only here, or in both |
 | <kbd>q</kbd> | Close this tab. On the last tab: quit. A pinned tab stays |
 | <kbd>Q</kbd> | Quit, with every tab |
 
@@ -36,6 +37,23 @@ pinned one, which is how you compare two runs.
 
 <kbd>q</kbd> does not close a pinned tab; it tells you so. Unpin it with
 <kbd>P</kbd> first, or leave everything with <kbd>Q</kbd>.
+
+## Compare two tabs
+
+With two tables open, <kbd>D</kbd> on a column compares it with the column of the same
+name in another tab, as that tab shows it (its filters applied). A line above the table
+asks how:
+
+| Key | Keeps the rows of this tab whose value is… |
+|---|---|
+| <kbd>o</kbd> | not in the other tab: the rows only here |
+| <kbd>b</kbd> | in the other tab too: the rows in both |
+| <kbd>[</kbd> / <kbd>]</kbd> | (picks another tab to compare with) |
+| <kbd>Esc</kbd> | (changes nothing) |
+
+The result is an ordinary filter, a list of the other tab's values, so <kbd>F</kbd>
+clears it and <kbd>W</kbd> copies it as SQL. Pin last month's orders, run the query
+again, and <kbd>D</kbd> <kbd>o</kbd> on `order_id` shows the new orders.
 
 These keys work over the table. In a prompt, a popup or the help they keep their
 usual meaning.
