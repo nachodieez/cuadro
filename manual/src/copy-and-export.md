@@ -5,7 +5,7 @@
 | Key | Copies |
 |---|---|
 | <kbd>y</kbd> | The cell under the cursor |
-| <kbd>Y</kbd> | The whole row, tab-separated, so it pastes straight into a spreadsheet |
+| <kbd>Y</kbd> | The whole row, tab-separated, so it pastes straight into a spreadsheet. [Hidden columns](wide-tables.md) are left out |
 
 ### Copy a block of cells
 
@@ -44,7 +44,8 @@ Press <kbd>w</kbd>. You'll be asked for a file name, already filled in for you:
 <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels.
 
 **You get what you see.** The file has your filters, sorts and grouping applied, not
-the original data.
+the original data, and only the columns that are shown, in the order on screen: a
+[hidden column](wide-tables.md) is left out and a pinned one comes first.
 
 Good to know:
 

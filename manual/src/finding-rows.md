@@ -48,6 +48,9 @@ Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 with a count next to each. Move with <kbd>j</kbd> / <kbd>k</kbd> and press
 <kbd>Enter</kbd> to filter the table to that value. <kbd>Esc</kbd> closes the list.
 
+On a column of [maps](maps.md), <kbd>u</kbd> lists the keys of the maps instead, since
+every whole map is different.
+
 To keep several values, tick them first: <kbd>Space</kbd> ticks the value under the
 cursor and moves down, and <kbd>Enter</kbd> then keeps every ticked value.
 

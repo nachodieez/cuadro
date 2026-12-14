@@ -4,6 +4,8 @@
 - [Install](install.md)
 - [Opening data](opening-data.md)
 - [Moving around](moving-around.md)
+- [Wide tables](wide-tables.md)
+- [Maps](maps.md)
 - [Finding rows](finding-rows.md)
 - [Sort and group](sort-and-group.md)
 - [Plots](plots.md)

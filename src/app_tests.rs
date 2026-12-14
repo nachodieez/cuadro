@@ -1582,6 +1582,93 @@ mod export_tests {
     }
 }
 
+mod layout_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn make_app() -> App {
+        let df = df! {
+            "dept" => ["eng", "eng", "hr"],
+            "name" => ["ann", "bo", "cy"],
+            "sal" => [10i64, 20, 30],
+            "note" => ["x", "y", "z"],
+        }
+        .unwrap();
+        App::new(df, "t.csv".to_string(), crate::theme::default_theme())
+    }
+
+    #[test]
+    fn the_drawing_order_is_pinned_first_then_the_rest_without_the_hidden() {
+        let mut app = make_app();
+        app.toggle_pin(2);
+        app.hide_column(1);
+        assert_eq!(app.layout.display(), [2, 0, 3]);
+        assert_eq!(app.layout.position(3), Some(2));
+        assert_eq!(app.layout.position(1), None);
+        assert_eq!(app.layout.scrolling(), [0, 3]);
+        // Pinning a hidden column shows it; hiding a pinned one unpins it.
+        app.toggle_pin(1);
+        assert_eq!(app.layout.display(), [2, 1, 0, 3]);
+        app.hide_column(2);
+        assert_eq!(app.layout.pinned, [1]);
+        assert_eq!(app.layout.display(), [1, 0, 3]);
+    }
+
+    #[test]
+    fn saving_writes_the_columns_that_are_drawn_in_their_order() {
+        let dir = TempDir::new().unwrap();
+        let mut app = make_app();
+        app.toggle_pin(2);
+        app.hide_column(3);
+        let path = dir.path().join("out.csv");
+        app.export_view(path.to_str().unwrap());
+        assert!(app.status.as_deref().unwrap().contains('✓'));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().next(), Some("sal,dept,name"));
+        assert_eq!(text.lines().nth(1), Some("10,eng,ann"));
+    }
+
+    #[test]
+    fn a_filter_and_a_sort_on_a_hidden_column_keep_applying() {
+        let mut app = make_app();
+        app.state.select_column(Some(0));
+        app.add_filter("dept", "= eng").unwrap();
+        app.hide_column(0);
+        assert_eq!(app.view.height(), 2);
+        assert_eq!(app.filter.filters.len(), 1);
+    }
+
+    #[test]
+    fn grouping_starts_with_every_column_and_ungrouping_brings_the_layout_back() {
+        let mut app = make_app();
+        app.hide_column(3);
+        app.toggle_pin(1);
+        let before = app.layout.clone();
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        assert!(app.groupby.active);
+        assert_eq!(app.layout.display(), [0, 1]);
+        assert!(app.layout.hidden.is_empty() && app.layout.pinned.is_empty());
+        app.clear_groupby();
+        assert_eq!(app.layout, before);
+    }
+
+    #[test]
+    fn a_table_without_rows_can_still_hide_and_pin() {
+        let df = df!("a" => Vec::<i64>::new(), "b" => Vec::<i64>::new()).unwrap();
+        let mut app = App::new(df, "e.csv".to_string(), crate::theme::default_theme());
+        app.hide_column(0);
+        assert_eq!(app.layout.display(), [1]);
+        app.toggle_pin(0);
+        assert_eq!(app.layout.display(), [0, 1]);
+        app.select_last_column();
+        assert_eq!(app.state.selected_column(), Some(1));
+    }
+}
+
 mod value_list_tests {
     use super::*;
 

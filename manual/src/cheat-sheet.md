@@ -9,12 +9,13 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>j</kbd> <kbd>k</kbd> <kbd>h</kbd> <kbd>l</kbd> / arrows | Move |
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous column |
 | <kbd>g</kbd> / <kbd>G</kbd> | First / last row |
+| <kbd>0</kbd> / <kbd>$</kbd> | First / last column |
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows down / up |
 | <kbd>/</kbd> | Search the current column |
 | <kbd>n</kbd> / <kbd>N</kbd> | Next / previous match |
 | <kbd>f</kbd> | Filter the current column |
 | <kbd>F</kbd> | Clear all filters |
-| <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters |
+| <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
 | <kbd>S</kbd> | Clear all sorts |
 | <kbd>b</kbd> | Make the column a group key |
@@ -22,13 +23,17 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>B</kbd> | Group / ungroup |
 | <kbd>p</kbd> | Start a chart |
 | <kbd>e</kbd> | Column stats |
-| <kbd>i</kbd> | Column inspector |
-| <kbd>=</kbd> | Fit all columns |
+| <kbd>i</kbd> | Column inspector: every column, to go to, hide, show or pin |
+| <kbd>H</kbd> | Hide this column |
+| <kbd>!</kbd> | Pin this column to the left, or unpin it |
+| <kbd>Enter</kbd> | The whole value of this cell; a map is shown one line per key |
+| <kbd>K</kbd> | Row card: this row as a list of column and value |
+| <kbd>=</kbd> | Fit all columns, up to 40 cells each |
 | <kbd>_</kbd> | Fit this column (again: reset) |
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
-| <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row |
+| <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row (the columns that are shown) |
 | <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
-| <kbd>w</kbd> | Save the view as CSV |
+| <kbd>w</kbd> | Save the view as CSV (the columns that are shown) |
 | <kbd>T</kbd> | Change theme |
 | <kbd>?</kbd> | Help |
 | <kbd>q</kbd> | Quit. With several tabs: close this tab |
@@ -53,7 +58,21 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>Space</kbd> | Unique values: tick the value (<kbd>Tab</kbd> while typing) |
 | <kbd>a</kbd> | Unique values: tick all / none |
 | <kbd>Enter</kbd> | Filter to the ticked values, or the one under the cursor / jump to the column |
+| <kbd>Space</kbd> / <kbd>!</kbd> | Column inspector: hide or show the column / pin it |
 | <kbd>Esc</kbd> | Close |
+
+## Value viewer, row card and key list
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move |
+| <kbd>/</kbd> | Narrow: the keys of a map, the fields of the card, the keys of the list |
+| <kbd>y</kbd> / <kbd>Y</kbd> | Value viewer: copy the value on this line / the whole value |
+| <kbd>c</kbd> | Value viewer and key list: make the key a column |
+| <kbd>Enter</kbd> | Row card: go to the column. Key list: the values of the key |
+| <kbd>l</kbd> | Row card: open the whole value of the field |
+| <kbd>Space</kbd>, <kbd>a</kbd> | Key list: tick the key, tick all or none |
+| <kbd>Esc</kbd> | Close (the row card: back to the table) |
 
 ## Mouse
 

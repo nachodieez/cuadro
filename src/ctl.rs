@@ -46,7 +46,8 @@ Examples:
   cuadro ctl rows '{"offset":0,"limit":20}'
 
 Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pass):
-  state                                 file, columns and dtypes, filters, sorts, cursor
+  state                                 file, columns and dtypes, filters, sorts, hidden
+                                        and pinned columns, cursor
   rows           {"offset":0,"limit":50}
                                         rows of the current view, at most 1000 per call
   filter         {"column":"region","query":"= North"}
@@ -417,6 +418,20 @@ fn state(app: &App) -> Value {
             json!({ "column": app.headers.get(*i), "direction": dir })
         })
         .collect();
+    // `columns` lists every column; these say which are not drawn and which stay left.
+    let hidden: Vec<&String> = app
+        .headers
+        .iter()
+        .enumerate()
+        .filter(|(c, _)| app.layout.hidden.contains(c))
+        .map(|(_, name)| name)
+        .collect();
+    let pinned: Vec<&String> = app
+        .layout
+        .pinned
+        .iter()
+        .filter_map(|&c| app.headers.get(c))
+        .collect();
     let cursor = (app.view.height() > 0).then(|| {
         json!({
             "row": app.state.selected().unwrap_or(0),
@@ -431,6 +446,8 @@ fn state(app: &App) -> Value {
         "columns": columns,
         "filters": filters,
         "sorts": sorts,
+        "hidden": hidden,
+        "pinned": pinned,
         "grouped": app.groupby.active,
         "cursor": cursor,
     })
@@ -525,6 +542,8 @@ fn goto(app: &mut App, p: GotoParams) -> Result<String, Error> {
         app.state.select(Some(row));
     }
     if let Some(c) = col {
+        // Going to a hidden column shows it, as the column inspector does.
+        app.show_column(c);
         app.state.select_column(Some(c));
     }
     let c = app.state.selected_column().unwrap_or(0);
@@ -775,6 +794,23 @@ mod tests {
         let reply: Value = serde_json::from_str(&respond(&mut make_app(), "{nope")).unwrap();
         assert_eq!(code(&reply), "parse_error");
         assert!(reply["id"].is_null());
+    }
+
+    #[test]
+    fn state_names_hidden_and_pinned_columns_and_goto_shows_a_hidden_one() {
+        let mut app = make_app();
+        app.hide_column(1);
+        app.toggle_pin(2);
+        let s = call(&mut app, "state", json!({}));
+        assert_eq!(s["result"]["hidden"], json!(["sal"]));
+        assert_eq!(s["result"]["pinned"], json!(["ok"]));
+        // Every column is still listed, and rows still carry every column.
+        assert_eq!(s["result"]["columns"].as_array().unwrap().len(), 4);
+        let r = call(&mut app, "rows", json!({}));
+        assert_eq!(r["result"]["columns"], json!(["dept", "sal", "ok", "d"]));
+        call(&mut app, "goto", json!({ "column": "sal" }));
+        assert!(app.layout.hidden.is_empty());
+        assert_eq!(app.state.selected_column(), Some(1));
     }
 
     #[test]

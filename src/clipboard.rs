@@ -26,21 +26,28 @@ pub fn cell_text(df: &DataFrame, row: usize, col: usize) -> Option<String> {
     (row < ca.len()).then(|| ca.get(row).unwrap_or_default().to_string())
 }
 
-/// Every column of `row`, tab-separated so the result pastes straight into a spreadsheet.
+/// The columns `cols` of `row`, in that order, tab-separated so the result pastes
+/// straight into a spreadsheet.
 ///
 /// Returns `None` if `row` is out of range.
-pub fn row_text(df: &DataFrame, row: usize) -> Option<String> {
+pub fn row_text(
+    df: &DataFrame,
+    row: usize,
+    cols: impl IntoIterator<Item = usize>,
+) -> Option<String> {
     if row >= df.height() {
         return None;
     }
-    let cells: Vec<String> = (0..df.width())
+    let cells: Vec<String> = cols
+        .into_iter()
         .map(|col| cell_text(df, row, col).unwrap_or_default())
         .collect();
     Some(cells.join("\t"))
 }
 
 /// A block of cells with the column names on top: one line per row, tab-separated, so
-/// it pastes into a spreadsheet as a table. `rows` and `cols` are inclusive ranges.
+/// it pastes into a spreadsheet as a table. `rows` is an inclusive range; `cols` are the
+/// columns to take, in the order they are written.
 ///
 /// A tab or a line break inside a cell would shift the cells after it, so each becomes
 /// a space.
@@ -49,10 +56,11 @@ pub fn row_text(df: &DataFrame, row: usize) -> Option<String> {
 pub fn block_text(
     df: &DataFrame,
     rows: std::ops::RangeInclusive<usize>,
-    cols: std::ops::RangeInclusive<usize>,
+    cols: impl IntoIterator<Item = usize>,
 ) -> Option<String> {
     let (first, last) = (*rows.start(), *rows.end());
-    if first > last || last >= df.height() || cols.start() > cols.end() {
+    let cols: Vec<usize> = cols.into_iter().collect();
+    if first > last || last >= df.height() || cols.is_empty() {
         return None;
     }
     let len = last - first + 1;
@@ -158,7 +166,7 @@ mod tests {
 
     #[test]
     fn test_row_text_is_tab_separated_across_all_columns() {
-        assert_eq!(row_text(&frame(), 1).as_deref(), Some("bob\t2\t2.25"));
+        assert_eq!(row_text(&frame(), 1, 0..3).as_deref(), Some("bob\t2\t2.25"));
     }
 
     #[test]
@@ -169,7 +177,7 @@ mod tests {
             "c" => [Some("z")],
         ]
         .unwrap();
-        assert_eq!(row_text(&df, 0).as_deref(), Some("x\t\tz"));
+        assert_eq!(row_text(&df, 0, 0..3).as_deref(), Some("x\t\tz"));
     }
 
     #[test]
@@ -220,6 +228,6 @@ mod tests {
 
     #[test]
     fn test_row_text_out_of_range() {
-        assert_eq!(row_text(&frame(), 3), None);
+        assert_eq!(row_text(&frame(), 3, 0..3), None);
     }
 }

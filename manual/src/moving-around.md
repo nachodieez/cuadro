@@ -11,6 +11,7 @@
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Right / left a column, as in a spreadsheet |
 | <kbd>g</kbd> / <kbd>Home</kbd> | First row |
 | <kbd>G</kbd> / <kbd>End</kbd> | Last row |
+| <kbd>0</kbd> / <kbd>$</kbd> | First / last column |
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows at a time |
 
 Most keys act on the **current column**, the one under the cursor. Searching,
@@ -22,6 +23,7 @@ filtering, sorting and the popups below all use it.
 |---|---|
 | Wheel | Scroll three rows at a time. With <kbd>Shift</kbd>, or a sideways wheel: move a column |
 | Click a cell | Go to it |
+| Double click a cell | Open its [whole value](wide-tables.md#the-whole-value-of-a-cell) |
 | Drag across cells | Select a block, to [copy it with the column names](copy-and-export.md#copy-a-block-of-cells) |
 | Click a column's name | Open its [unique values](finding-rows.md#unique-values-pick-from-a-list) to tick and filter |
 | Right-click a column's name | Sort by it, like <kbd>s</kbd> |

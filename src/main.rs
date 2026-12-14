@@ -4,10 +4,13 @@ mod config;
 mod ctl;
 mod events;
 mod export;
+mod maps;
+mod row_card;
 mod tabs;
 mod theme;
 mod theme_picker;
 mod ui;
+mod value_view;
 
 use app::App;
 use clap::{Parser, Subcommand};

@@ -43,6 +43,13 @@ pub enum Mode {
     UniqueValues,
     ThemePicker,
     Export,
+    /// The value viewer is open ([`crate::value_view`]).
+    ValueView,
+    /// The row card has the keys ([`crate::row_card`]). The card can also be open
+    /// without them, in `Normal`, where it follows the cursor.
+    RowCard,
+    /// The key list of a map column is open ([`crate::maps::KeyList`]).
+    MapKeys,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -111,6 +118,8 @@ pub struct GroupByState {
     pub active: bool,
     pub saved_headers: Vec<String>,
     pub saved_column_widths: Vec<u16>,
+    /// The hidden and pinned columns of the raw table, put back when the grouping ends.
+    pub saved_layout: ColumnLayout,
 }
 
 #[derive(Default)]
@@ -217,6 +226,66 @@ fn group_digits(number: &str) -> String {
     format!("{sign}{grouped}{fraction}")
 }
 
+/// Which columns are drawn and in what order.
+///
+/// Hiding and pinning change the screen, never the data: `view` keeps every column,
+/// and the cursor, the filters and the sorts go on naming columns by their index
+/// there. Only what is *shown* follows the layout: movement, selection, copy, save.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ColumnLayout {
+    /// Columns kept at the left while the rest scrolls, in the order they were pinned.
+    pub pinned: Vec<usize>,
+    pub hidden: HashSet<usize>,
+    /// Every column, in the order the unpinned ones are drawn. It is the order of the
+    /// data, except that a column made from a map key sits right after its map.
+    order: Vec<usize>,
+    /// Columns in the order they are drawn: the pinned ones, then every other column
+    /// that is not hidden. Derived; only [`ColumnLayout::rebuild`] writes it.
+    display: Vec<usize>,
+}
+
+impl ColumnLayout {
+    /// Recompute the drawing order for a table of `columns` columns.
+    pub fn rebuild(&mut self, columns: usize) {
+        self.pinned.retain(|c| *c < columns);
+        self.hidden.retain(|c| *c < columns);
+        self.order.retain(|c| *c < columns);
+        for col in 0..columns {
+            if !self.order.contains(&col) {
+                self.order.push(col);
+            }
+        }
+        self.display = self.pinned.clone();
+        self.display.extend(
+            self.order
+                .iter()
+                .filter(|c| !self.hidden.contains(c) && !self.pinned.contains(c)),
+        );
+    }
+
+    /// Draw `col` right after `after`. Takes effect at the next [`ColumnLayout::rebuild`].
+    pub fn place_after(&mut self, col: usize, after: usize) {
+        self.order.retain(|c| *c != col);
+        let at = self.order.iter().position(|c| *c == after);
+        self.order
+            .insert(at.map_or(self.order.len(), |p| p + 1), col);
+    }
+
+    pub fn display(&self) -> &[usize] {
+        &self.display
+    }
+
+    /// Where a column is drawn, counting from the left; `None` for a hidden one.
+    pub fn position(&self, col: usize) -> Option<usize> {
+        self.display.iter().position(|c| *c == col)
+    }
+
+    /// The columns that scroll: the ones drawn after the pinned block.
+    pub fn scrolling(&self) -> &[usize] {
+        &self.display[self.pinned.len().min(self.display.len())..]
+    }
+}
+
 /// Where the table was drawn, recorded by [`crate::ui::ui`] for the mouse.
 #[derive(Default)]
 pub struct TableLayout {
@@ -277,6 +346,8 @@ pub struct App {
     pub columns_view: ColumnsViewState,
     pub viewport: ViewportState,
     pub table_layout: TableLayout,
+    /// Hidden and pinned columns, and the order columns are drawn in.
+    pub layout: ColumnLayout,
     /// The corner of the selected block opposite the cursor, `(row, column)`. `None`
     /// when only the cursor's cell is selected. See [`App::selection`].
     pub selection_anchor: Option<(usize, usize)>,
@@ -287,6 +358,21 @@ pub struct App {
     drag_ticks: u8,
     pub theme: &'static Theme,
     pub picker: Option<ThemePicker>,
+    /// The value viewer, while it is open (`Mode::ValueView`).
+    pub value_view: Option<crate::value_view::ValueView>,
+    /// The value viewer was opened from the row card, and closing it goes back there.
+    pub value_view_from_card: bool,
+    /// The row card, while it is open.
+    pub row_card: Option<crate::row_card::RowCard>,
+    /// The column whose value the value viewer shows.
+    pub value_view_col: Option<usize>,
+    /// The key list of a map column, while it is open (`Mode::MapKeys`).
+    pub map_keys: Option<crate::maps::KeyList>,
+    /// When and where the left button last went down on a cell, to tell a double click.
+    pub last_click: Option<(std::time::Instant, usize, usize)>,
+    /// The button went down a second time on the same cell: letting it go there opens
+    /// the value, and dragging away from it selects, as after any press.
+    pub double_click_pending: bool,
     /// Transient one-line message shown in place of the shortcut bar.
     /// Cleared by [`crate::events::dispatch_viewer_key`] on the next keystroke.
     pub status: Option<String>,
@@ -555,15 +641,24 @@ impl App {
             columns_view: ColumnsViewState::default(),
             viewport: ViewportState::default(),
             table_layout: TableLayout::default(),
+            layout: ColumnLayout::default(),
             selection_anchor: None,
             drag_anchor: None,
             drag_pointer: None,
             drag_ticks: 0,
             theme,
             picker: None,
+            value_view: None,
+            value_view_from_card: false,
+            row_card: None,
+            value_view_col: None,
+            map_keys: None,
+            last_click: None,
+            double_click_pending: false,
             status: None,
             export_path: String::new(),
         };
+        app.layout.rebuild(column_count);
         if !app.df.is_empty() {
             app.state.select(Some(0));
             app.state.select_column(Some(0));
@@ -891,18 +986,122 @@ impl App {
         self.state.select(Some(prev));
     }
 
+    /// Where the cursor's column is drawn, counting from the left. A cursor on a
+    /// column that is not drawn (none is selected yet) counts as the first.
+    fn cursor_position(&self) -> usize {
+        self.state
+            .selected_column()
+            .and_then(|c| self.layout.position(c))
+            .unwrap_or(0)
+    }
+
+    /// Put the cursor on the column drawn at `position`, kept inside the table.
+    fn select_position(&mut self, position: usize) {
+        let display = self.layout.display();
+        if let Some(&col) = display.get(position.min(display.len().saturating_sub(1))) {
+            self.state.select_column(Some(col));
+        }
+    }
+
     pub fn select_next_column(&mut self) {
-        let max = self.headers.len().saturating_sub(1);
-        let next = self.state.selected_column().map_or(0, |c| (c + 1).min(max));
-        self.state.select_column(Some(next));
+        let next = match self.state.selected_column() {
+            Some(_) => self.cursor_position() + 1,
+            None => 0,
+        };
+        self.select_position(next);
     }
 
     pub fn select_previous_column(&mut self) {
-        let prev = self
-            .state
-            .selected_column()
-            .map_or(0, |c| c.saturating_sub(1));
-        self.state.select_column(Some(prev));
+        self.select_position(self.cursor_position().saturating_sub(1));
+    }
+
+    pub fn select_first_column(&mut self) {
+        self.select_position(0);
+    }
+
+    pub fn select_last_column(&mut self) {
+        self.select_position(usize::MAX);
+    }
+
+    /// `Col 3/12`, counted over the columns that are drawn, and how many are hidden.
+    pub fn column_counter(&self) -> String {
+        let shown = self.layout.display().len();
+        let at = match self.state.selected_column() {
+            Some(_) => (self.cursor_position() + 1).min(shown),
+            None => 0,
+        };
+        match self.layout.hidden.len() {
+            0 => format!("Col {at}/{shown}"),
+            hidden => format!("Col {at}/{shown} · {hidden} hidden"),
+        }
+    }
+
+    /// Hide a column. The last column that is drawn cannot be hidden.
+    pub fn hide_column(&mut self, col: usize) {
+        if col >= self.headers.len() || self.layout.hidden.contains(&col) {
+            return;
+        }
+        if self.layout.display().len() <= 1 {
+            self.status = Some(" ✗ The last column cannot be hidden ".to_string());
+            return;
+        }
+        // The cursor goes to the column that takes this one's place.
+        let position = self.layout.position(col);
+        let on_it = self.state.selected_column() == Some(col);
+        self.layout.pinned.retain(|c| *c != col);
+        self.layout.hidden.insert(col);
+        self.layout.rebuild(self.headers.len());
+        if let (true, Some(position)) = (on_it, position) {
+            self.select_position(position);
+        }
+        self.clear_selection();
+        self.status = Some(format!(
+            " ✓ Hid {} — {} hidden · i lists them, Space there shows one ",
+            self.headers[col],
+            self.layout.hidden.len()
+        ));
+    }
+
+    /// Show a hidden column again, where it was.
+    pub fn show_column(&mut self, col: usize) {
+        if self.layout.hidden.remove(&col) {
+            self.layout.rebuild(self.headers.len());
+            self.clear_selection();
+        }
+    }
+
+    /// Hide a shown column, or show a hidden one.
+    pub fn toggle_hidden(&mut self, col: usize) {
+        if self.layout.hidden.contains(&col) {
+            self.show_column(col);
+            if let Some(name) = self.headers.get(col) {
+                self.status = Some(format!(" ✓ Showing {} again ", name));
+            }
+        } else {
+            self.hide_column(col);
+        }
+    }
+
+    /// Pin a column to the left, where it stays while the others scroll, or unpin it.
+    /// Pinning a hidden column shows it.
+    pub fn toggle_pin(&mut self, col: usize) {
+        if col >= self.headers.len() {
+            return;
+        }
+        let name = self.headers[col].clone();
+        if self.layout.pinned.contains(&col) {
+            self.layout.pinned.retain(|c| *c != col);
+            self.status = Some(format!(" ✓ Unpinned {} ", name));
+        } else {
+            self.layout.hidden.remove(&col);
+            self.layout.pinned.push(col);
+            self.status = Some(format!(
+                " ✓ Pinned {} — it stays at the left; ! again unpins ",
+                name
+            ));
+        }
+        self.layout.rebuild(self.headers.len());
+        self.clear_selection();
     }
 
     pub fn autofit_selected_column(&mut self) {
@@ -934,6 +1133,161 @@ impl App {
         }
     }
 
+    /// The text of one cell of the view: `Some(None)` for NULL, `None` when there is
+    /// no such cell. Only that row is cast to text, so it is cheap on any table.
+    pub fn cell_value(&self, row: usize, col: usize) -> Option<Option<String>> {
+        if row >= self.view.height() {
+            return None;
+        }
+        let series = self
+            .view
+            .get_columns()
+            .get(col)?
+            .as_materialized_series()
+            .slice(row as i64, 1);
+        let text = series.cast(&DataType::String).ok()?;
+        Some(text.str().ok()?.get(0).map(str::to_string))
+    }
+
+    /// Opens the value viewer on the cell under the cursor.
+    pub fn open_value_view(&mut self) {
+        if let Some(col) = self.state.selected_column() {
+            self.open_value_view_of(col);
+        }
+    }
+
+    /// Opens the value viewer on a column of the cursor's row.
+    pub fn open_value_view_of(&mut self, col: usize) {
+        let Some(row) = self.state.selected() else {
+            return;
+        };
+        let Some(value) = self.cell_value(row, col) else {
+            return;
+        };
+        let title = format!("{} · row {}", self.headers[col], row + 1);
+        self.value_view = Some(crate::value_view::ValueView::open(title, value.as_deref()));
+        self.value_view_col = Some(col);
+        self.value_view_from_card = self.mode == Mode::RowCard;
+        self.mode = Mode::ValueView;
+    }
+
+    /// Closes the value viewer and goes back to where it was opened from.
+    pub fn close_value_view(&mut self) {
+        self.value_view = None;
+        self.mode = if self.value_view_from_card && self.row_card.is_some() {
+            Mode::RowCard
+        } else {
+            Mode::Normal
+        };
+        self.value_view_from_card = false;
+    }
+
+    /// Whether a column of the view holds maps (JSON objects as text).
+    pub fn is_map_column(&self, col: usize) -> bool {
+        self.view
+            .get_columns()
+            .get(col)
+            .is_some_and(crate::maps::is_map_column)
+    }
+
+    /// Opens the key list of a map column: every key found in the rows of the view.
+    pub fn open_map_keys(&mut self, col: usize) {
+        let Some(column) = self.view.get_columns().get(col) else {
+            return;
+        };
+        let Ok(text) = column.as_materialized_series().str().cloned() else {
+            return;
+        };
+        let summary = crate::maps::summarize(text.into_iter());
+        let name = self.headers[col].clone();
+        self.map_keys = Some(crate::maps::KeyList::new(col, name, summary));
+        self.mode = Mode::MapKeys;
+    }
+
+    /// Makes a column of its own out of a key of a map column, named `map.key`, drawn
+    /// right after the map, and returns it. A key that already has its column is not
+    /// added twice. `None` while the table is grouped: the maps are not in that table.
+    pub fn add_key_column(&mut self, map_col: usize, key: &str) -> Option<usize> {
+        if self.groupby.active {
+            self.status = Some(" ✗ Ungroup first (B): a key becomes a column of the rows ".into());
+            return None;
+        }
+        let map_name = self.headers.get(map_col)?.clone();
+        let name = format!("{map_name}.{key}");
+        if let Some(existing) = self.headers.iter().position(|h| *h == name) {
+            self.show_column(existing);
+            return Some(existing);
+        }
+        // From the table as it was loaded, so the column has a value for every row,
+        // filtered out or not.
+        let text = self
+            .df
+            .column(&map_name)
+            .ok()?
+            .as_materialized_series()
+            .str()
+            .ok()?
+            .clone();
+        let column = crate::maps::key_column(&name, key, text.into_iter());
+        Some(self.add_column(column, map_col))
+    }
+
+    /// Adds a column to the table, drawn right after the column `after`, and returns
+    /// its index. The only place a column is added: the loaded table, the view, the
+    /// names, the widths and the layout change together, and since the new column is
+    /// the last one in the data, no index that is kept elsewhere moves.
+    pub fn add_column(&mut self, column: Column, after: usize) -> usize {
+        let name = column.name().to_string();
+        let index = self.headers.len();
+        if self.df.with_column(column).is_err() {
+            return after;
+        }
+        self.headers.push(name);
+        self.column_widths.push(config::DEFAULT_COLUMN_WIDTH);
+        self.layout.place_after(index, after);
+        self.layout.rebuild(self.headers.len());
+        self.update_filter();
+        self.column_widths[index] = self
+            .compute_column_width(index)
+            .min(config::FIT_ALL_MAX_WIDTH);
+        index
+    }
+
+    /// Opens the row card with the keys in it, or closes it.
+    pub fn toggle_row_card(&mut self) {
+        if self.row_card.take().is_some() {
+            self.mode = Mode::Normal;
+        } else if self.state.selected().is_some() && !self.headers.is_empty() {
+            self.row_card = Some(crate::row_card::RowCard::default());
+            self.mode = Mode::RowCard;
+        }
+    }
+
+    /// Give the keys back to the table. A card drawn over the table closes; one beside
+    /// it stays and follows the cursor.
+    pub fn leave_row_card(&mut self) {
+        if self.row_card.as_ref().is_some_and(|card| card.popup) {
+            self.row_card = None;
+        }
+        self.mode = Mode::Normal;
+    }
+
+    /// The value of every column in the cursor's row, for the row card.
+    pub fn row_values(&self) -> Vec<Option<String>> {
+        let row = self.state.selected().unwrap_or(0);
+        (0..self.headers.len())
+            .map(|col| self.cell_value(row, col).flatten())
+            .collect()
+    }
+
+    /// Puts `text` on the clipboard and says so: ` ✓ Copied <what> `.
+    pub fn copy_text(&mut self, text: &str, what: &str) {
+        self.status = Some(match crate::clipboard::copy(text) {
+            Ok(()) => format!(" ✓ Copied {} ", what),
+            Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
+        });
+    }
+
     /// Copies the selected cell to the clipboard and reports the result in `status`.
     pub fn copy_cell(&mut self) {
         let (Some(row), Some(col)) = (self.state.selected(), self.state.selected_column()) else {
@@ -953,32 +1307,43 @@ impl App {
         let Some(row) = self.state.selected() else {
             return;
         };
-        let Some(text) = crate::clipboard::row_text(&self.view, row) else {
+        // The columns that are drawn, in their order: a hidden column stays behind.
+        let columns = self.layout.display().to_vec();
+        let Some(text) = crate::clipboard::row_text(&self.view, row, columns.iter().copied())
+        else {
             return;
         };
         self.status = Some(match crate::clipboard::copy(&text) {
-            Ok(()) => format!(" ✓ Copied row — {} columns ", self.view.width()),
+            Ok(()) => format!(" ✓ Copied row — {} columns ", columns.len()),
             Err(e) => format!(" ✗ Clipboard copy failed: {} ", e),
         });
     }
 
     /// The selected block as `(first row, last row, first column, last column)`, all
     /// inclusive: the rectangle between the anchor and the cursor, kept inside the view.
+    /// The columns are positions on screen, counted from the left over the columns that
+    /// are drawn; [`App::selection_columns`] gives the columns themselves.
     pub fn selection(&self) -> Option<(usize, usize, usize, usize)> {
         let (anchor_row, anchor_col) = self.selection_anchor?;
         let (row, col) = (self.state.selected()?, self.state.selected_column()?);
-        let (max_row, max_col) = (
-            self.view.height().checked_sub(1)?,
-            self.view.width().checked_sub(1)?,
-        );
+        let max_row = self.view.height().checked_sub(1)?;
         let (anchor_row, row) = (anchor_row.min(max_row), row.min(max_row));
-        let (anchor_col, col) = (anchor_col.min(max_col), col.min(max_col));
+        let anchor_pos = self.layout.position(anchor_col)?;
+        let pos = self.layout.position(col)?;
         Some((
             anchor_row.min(row),
             anchor_row.max(row),
-            anchor_col.min(col),
-            anchor_col.max(col),
+            anchor_pos.min(pos),
+            anchor_pos.max(pos),
         ))
+    }
+
+    /// The columns of the selected block, in the order they are drawn.
+    pub fn selection_columns(&self) -> Vec<usize> {
+        match self.selection() {
+            Some((_, _, p0, p1)) => self.layout.display()[p0..=p1].to_vec(),
+            None => Vec::new(),
+        }
     }
 
     /// Starts a selection at the cursor, or ends the one in progress.
@@ -1054,7 +1419,7 @@ impl App {
     /// cells in number columns. Text that looks like a number in a text column is not
     /// counted as one.
     pub fn selection_stats(&self) -> Option<SelectionStats> {
-        let (r0, r1, c0, c1) = self.selection()?;
+        let (r0, r1, _, _) = self.selection()?;
         let len = r1 - r0 + 1;
         let mut stats = SelectionStats {
             filled: 0,
@@ -1062,7 +1427,7 @@ impl App {
             sum: 0.0,
             integers: true,
         };
-        for col in c0..=c1 {
+        for col in self.selection_columns() {
             let s = self
                 .view
                 .get_columns()
@@ -1090,13 +1455,16 @@ impl App {
     /// Copies the selected block with the column names on top, or with `whole_rows`
     /// every column of the selected rows, and reports the result in `status`.
     pub fn copy_selection(&mut self, whole_rows: bool) {
-        let Some((r0, r1, mut c0, mut c1)) = self.selection() else {
+        let Some((r0, r1, _, _)) = self.selection() else {
             return;
         };
-        if whole_rows {
-            (c0, c1) = (0, self.view.width().saturating_sub(1));
-        }
-        let (rows, cols) = (r1 - r0 + 1, c1 - c0 + 1);
+        // Whole rows are the columns that are drawn: a hidden column stays behind.
+        let columns = if whole_rows {
+            self.layout.display().to_vec()
+        } else {
+            self.selection_columns()
+        };
+        let (rows, cols) = (r1 - r0 + 1, columns.len());
         // One value is copied bare: a column name on top of it is only in the way.
         if rows == 1 && cols == 1 {
             return self.copy_cell();
@@ -1108,7 +1476,7 @@ impl App {
             ));
             return;
         }
-        let Some(text) = crate::clipboard::block_text(&self.view, r0..=r1, c0..=c1) else {
+        let Some(text) = crate::clipboard::block_text(&self.view, r0..=r1, columns) else {
             return;
         };
         self.status = Some(match crate::clipboard::copy(&text) {
@@ -1132,16 +1500,21 @@ impl App {
         }
         self.drag_pointer = Some((x, y));
         let layout = &self.table_layout;
-        let (Some(max_row), Some(max_col)) = (
-            self.view.height().checked_sub(1),
-            self.headers.len().checked_sub(1),
-        ) else {
+        let Some(max_row) = self.view.height().checked_sub(1) else {
             return false;
         };
         let (Some(&(first_x, _, first_col)), Some(&(_, last_end, last_col))) =
             (layout.columns.first(), layout.columns.last())
         else {
             return false;
+        };
+        // The column drawn before or after `col`, or `col` itself at either end.
+        let neighbour = |col: usize, step: isize| {
+            let display = self.layout.display();
+            self.layout
+                .position(col)
+                .map(|p| p.saturating_add_signed(step).min(display.len() - 1))
+                .map_or(col, |p| display[p])
         };
         let first_row_y = layout.area.y + 3;
         let row = match y.checked_sub(first_row_y) {
@@ -1150,9 +1523,9 @@ impl App {
         }
         .min(max_row);
         let col = if x < first_x {
-            first_col.saturating_sub(1)
+            neighbour(first_col, -1)
         } else if x > last_end {
-            last_col + 1
+            neighbour(last_col, 1)
         } else {
             // The gap after a column counts as that column.
             layout
@@ -1160,8 +1533,7 @@ impl App {
                 .iter()
                 .find(|(_, to, _)| x <= *to)
                 .map_or(last_col, |&(_, _, col)| col)
-        }
-        .min(max_col);
+        };
 
         let cursor = (self.state.selected(), self.state.selected_column());
         let anchor = Some(anchor).filter(|&a| a != (row, col));
@@ -1187,15 +1559,33 @@ impl App {
             return;
         };
         let rows = self.view.height();
-        self.status = Some(match crate::export::write_csv(&mut self.view, &path) {
+        // What is on screen is what leaves: the columns that are drawn, in their order.
+        let names: Vec<String> = self
+            .layout
+            .display()
+            .iter()
+            .filter_map(|&c| self.headers.get(c).cloned())
+            .collect();
+        let mut shown = match self.view.select(names) {
+            Ok(shown) => shown,
+            Err(e) => {
+                self.status = Some(format!(" ✗ Export failed: {} ", e));
+                return;
+            }
+        };
+        self.status = Some(match crate::export::write_csv(&mut shown, &path) {
             Ok(()) => format!(" ✓ Wrote {} rows → {} ", rows, path.display()),
             Err(e) => format!(" ✗ Export failed: {} ", e),
         });
     }
 
+    /// Fits every column to its content, up to [`config::FIT_ALL_MAX_WIDTH`]: a column
+    /// with huge values is cut there, and the value viewer shows the rest.
     pub fn autofit_all_columns(&mut self) {
         for col_idx in 0..self.headers.len() {
-            self.column_widths[col_idx] = self.compute_column_width(col_idx);
+            self.column_widths[col_idx] = self
+                .compute_column_width(col_idx)
+                .min(config::FIT_ALL_MAX_WIDTH);
         }
     }
 
@@ -1314,6 +1704,7 @@ impl App {
         // Stash the raw schema first so `run_groupby_agg` can resolve keys/aggs.
         self.groupby.saved_headers = self.headers.clone();
         self.groupby.saved_column_widths = self.column_widths.clone();
+        self.groupby.saved_layout = self.layout.clone();
 
         // Probe the grouped schema by aggregating the full raw df. Committed
         // raw-column filters will be re-applied below via `update_filter`.
@@ -1332,6 +1723,9 @@ impl App {
             .map(|s| s.to_string())
             .collect();
         self.column_widths = vec![config::DEFAULT_COLUMN_WIDTH; grouped_df.width()];
+        // The grouped table has other columns: it starts with all of them shown.
+        self.layout = ColumnLayout::default();
+        self.layout.rebuild(self.headers.len());
 
         // Drop any sort or in-progress filter: their indices referenced the raw
         // schema and would be meaningless under the grouped schema.
@@ -1608,6 +2002,9 @@ impl App {
             Mode::Search | Mode::Filter | Mode::Export => true,
             Mode::ColumnsView => self.columns_view.searching,
             Mode::UniqueValues => self.unique_values.searching,
+            Mode::ValueView => self.value_view.as_ref().is_some_and(|v| v.is_typing()),
+            Mode::RowCard => self.row_card.as_ref().is_some_and(|c| c.is_typing()),
+            Mode::MapKeys => self.map_keys.as_ref().is_some_and(|k| k.is_typing()),
             _ => false,
         }
     }
@@ -1628,6 +2025,8 @@ impl App {
         self.viewport.row = 0;
         self.headers = self.groupby.saved_headers.clone();
         self.column_widths = self.groupby.saved_column_widths.clone();
+        self.layout = std::mem::take(&mut self.groupby.saved_layout);
+        self.layout.rebuild(self.headers.len());
         self.groupby.keys = Vec::new();
         self.groupby.aggs = HashMap::new();
         self.groupby.active = false;

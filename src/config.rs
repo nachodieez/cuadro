@@ -8,6 +8,15 @@ pub const MIN_COLUMN_WIDTH: u16 = 6;
 /// How much `-` / `+` change the selected column's width per press.
 pub const COLUMN_WIDTH_STEP: u16 = 4;
 pub const PAGE_SCROLL_AMOUNT: u16 = 20;
+/// The column after the last whole one is drawn, cut at the pane's edge, when at least
+/// this many cells are left for it.
+pub const MIN_PARTIAL_COLUMN_WIDTH: u16 = 4;
+/// Fitting every column at once (`=`, and what an editor asks for when a result opens)
+/// stops here, so one huge column, such as a map, cannot take the whole screen. Fitting
+/// a single column (`_`) is not limited by this.
+pub const FIT_ALL_MAX_WIDTH: u16 = 40;
+/// Two clicks on the same cell within this time are a double click.
+pub const DOUBLE_CLICK_MS: u128 = 400;
 /// Rows one notch of the mouse wheel moves.
 pub const MOUSE_SCROLL_ROWS: u16 = 3;
 pub const Y_AXIS_PADDING: f64 = 0.05;

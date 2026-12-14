@@ -164,6 +164,9 @@ assert_not_contains() {
   fi
 }
 
+ok()  { echo "  PASS [$1]"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL [$1] — $2"; FAIL=$((FAIL + 1)); FAILURES+=("[$1] $2"); }
+
 # Clipboard helpers. Rex keeps what a program in the terminal copied, with a number
 # that grows by one per copy. drop_buffers notes the present number, so that a copy
 # made earlier cannot satisfy the next assertion.
@@ -884,11 +887,16 @@ start_app "$QA_TMP/long_values.csv"
 # N1: default widths truncate the long path column
 assert_not_contains "N/default-truncates" "Summary.txt"
 
-# N2: '=' autofits every column — the full path is now on screen.
-# The old MAX_COLUMN_WIDTH=40 clamp made this impossible at any terminal size.
+# N2: '=' autofits every column, up to 40 cells: a long value is cut there with the
+# mark, so one huge column cannot take the screen. '_' on that column fits it whole.
 send "=" 0.4
-assert_contains "N/autofit-all-long" "Spreadsheet.Summary.txt"
+assert_not_contains "N/autofit-all-cuts"  "Spreadsheet.Summary.txt"
+assert_contains     "N/autofit-all-mark"  "…"
 assert_contains "N/autofit-all-header" "DocLastSavedTimestamp"
+send "l" 0.15
+send "_" 0.4
+assert_contains "N/autofit-one-whole" "Spreadsheet.Summary.txt"
+send "h" 0.15
 
 # N3: '_' on the selected column fits it, and pressing again resets it
 send "hh" 0.15          # ensure cursor is on the first column
@@ -1027,8 +1035,9 @@ send "$QA_TMP/north.csv" 0.30
 assert_contains "P/overwrite-warning" "overwrites"
 esc
 
-# P8: the key is discoverable in the help popup.
+# P8: the key is discoverable in the help popup, a page down.
 send "?" 0.30
+pgdn
 assert_contains "P/help-export" "Write the current view to a CSV file"
 esc
 quit
@@ -1174,12 +1183,134 @@ fi
 # Reset theme state so the next QA run (and the dev's normal use) starts fresh.
 rm -f "$STATE_FILE"
 
+# ── Suite W: Wide tables ─────────────────────────────────────────────────────
+echo ""
+echo "=== Suite W: Wide tables ==="
+
+# A made-up result: 16 columns, 40 rows, a map column (attrs) and a long text (note).
+start_app "tests/fixtures/maps.csv"
+assert_contains "W/start" "Row 1/40 | Col 1/16"
+
+# W1: numbers sit at the right of their column, names of number columns too.
+assert_contains "W/right-aligned" "   visits  "
+
+# W2: H hides the column under the cursor; the bar counts it.
+send "H" 0.25
+assert_contains     "W/hide-status"  "Hid user_id"
+send "j" 0.20
+assert_contains     "W/hide-counter" "Col 1/15 · 1 hidden"
+assert_not_contains "W/hide-gone"    "user_id"
+
+# W3: the column list marks it, and Space there shows it again.
+send "i" 0.30
+assert_contains "W/list-marks-hidden" "user_id  (hidden)"
+send " " 0.25
+assert_not_contains "W/list-shows-again" "(hidden)"
+esc
+assert_contains "W/shown-again" "Col 2/16"
+
+# W4: ! pins a column: it stays at the left while $ goes to the last column.
+send "!" 0.25
+assert_contains "W/pin-status" "Pinned name"
+send "\$" 0.30
+assert_contains "W/pin-last-column" "Col 16/16"
+assert_contains "W/pin-stays"       "user_01"
+assert_contains "W/pin-line"        "user_01 *│"
+assert_not_contains "W/pin-scrolled" "7919,"
+send "0" 0.25
+assert_contains "W/first-column" "Col 1/16"
+send "!" 0.25
+assert_contains "W/unpin-status" "Unpinned name"
+
+# W5: copying a row leaves a hidden column behind.
+send "H" 0.20
+drop_buffers
+send "Y" 0.25
+assert_contains "W/row-copy-shown" "Copied row — 15 columns"
+if clip_text | grep -q "user_01"; then
+  bad "W/row-copy-no-hidden" "the hidden column was copied"
+else
+  ok "W/row-copy-no-hidden"
+fi
+quit
+
+# W6: the row card lists the row as column and value, beside the table.
+start_app "tests/fixtures/maps.csv"
+send "K" 0.35
+assert_contains "W/card-title" "Row 1/40"
+assert_contains "W/card-field" "status  *closed"
+assert_contains "W/card-map"   "attrs  *plan: free"
+send "/stat" 0.25
+enter 0.25
+assert_contains "W/card-narrowed" "1 of 16 fields"
+enter 0.30
+assert_contains "W/card-goes-to-column" "Col 6/16"
+send "j" 0.20
+assert_contains "W/card-follows" "Row 2/40"
+send "K" 0.25
+assert_not_contains "W/card-closed" "K closes the card"
+quit
+
+# ── Suite MAP: Maps ──────────────────────────────────────────────────────────
+echo ""
+echo "=== Suite MAP: Maps ==="
+
+start_app "tests/fixtures/maps.csv"
+
+# MAP1: a map cell reads as pairs, not as JSON.
+assert_contains     "MAP/cell-pairs"   "plan: free · "
+assert_not_contains "MAP/cell-no-json" '{"plan"'
+
+# MAP2: fitting every column stops at 40 cells, so the map and the note are cut.
+send "=" 0.40
+assert_contains "MAP/fit-pairs" "plan: free · count: 80 · mode: light"
+assert_contains "MAP/fit-next-column" "metric_8"
+
+# MAP3: Enter opens one map with a line per key; / narrows; Y copies the raw value.
+send "llll" 0.20
+enter 0.35
+assert_contains "MAP/viewer-title" "attrs · row 1 · 3 keys"
+assert_contains "MAP/viewer-key"   "count: 80"
+send "/mode" 0.25
+enter 0.25
+assert_contains "MAP/viewer-narrowed"       "mode: light"
+assert_contains "MAP/viewer-narrowed-count" "1 of 3 lines"
+esc
+drop_buffers
+send "Y" 0.25
+assert_buffer_contains "MAP/viewer-copy-raw" '{"plan":"free","count":"80","mode":"light"}'
+esc
+assert_exited_viewer() { assert_not_contains "$1" "attrs · row 1"; }
+assert_exited_viewer "MAP/viewer-closed"
+
+# MAP4: u on a map column lists its keys with the share of rows that have each.
+send "u" 0.40
+assert_contains "MAP/keys-title"  "Keys of attrs · 5 keys · 37 rows with a map"
+assert_contains "MAP/keys-share"  "32%"
+assert_contains "MAP/keys-common" "45000 (11)"
+
+# MAP5: Enter on a key makes it a column and opens its values; a tick filters.
+enter 0.45
+assert_contains "MAP/values-open" "attrs.count"
+send " " 0.20
+enter 0.40
+assert_contains "MAP/filter-on-key" "attrs.count:"
+assert_contains "MAP/key-column"    "Col 6/17"
+send "F" 0.30
+assert_contains "MAP/filter-cleared" "Row 1/40"
+
+# MAP6: c in the key list adds a key as a column without opening its values.
+send "h" 0.20
+send "u" 0.40
+send "j" 0.15
+send "c" 0.40
+assert_contains "MAP/key-as-column" "attrs.mode is now a column"
+assert_contains "MAP/two-key-columns" "Col 6/18"
+quit
+
 # ── Suite CTL: cuadro ctl ──────────────────────────────────────────────────
 echo ""
 echo "=== Suite CTL: cuadro ctl ==="
-
-ok()  { echo "  PASS [$1]"; PASS=$((PASS + 1)); }
-bad() { echo "  FAIL [$1] — $2"; FAIL=$((FAIL + 1)); FAILURES+=("[$1] $2"); }
 
 # The socket of the cuadro under test, named after its pid. The apps under test have a
 # home folder of their own, so the only socket there belongs to the one that is running.

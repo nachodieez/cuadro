@@ -32,12 +32,53 @@ const CHECKBOX_SOME: &str = "[-]";
 const BUTTON_OK: &str = "  OK  ";
 const BUTTON_CANCEL: &str = " Cancel ";
 
-// None → muted ∅ glyph so a real null is distinguishable from an empty-string cell.
-fn format_cell<'a>(value: Option<&str>, theme: &Theme) -> Cell<'a> {
-    match value {
-        None => Cell::from(NULL_GLYPH).style(Style::default().fg(theme.fg_muted)),
-        Some(s) => Cell::from(s.to_string()),
+/// Marks a value that was cut to fit its column: the rest is in the value viewer.
+const ELLIPSIS: char = '…';
+
+/// `text` cut to `width` cells, ending in `…` when something was left out.
+fn fit_text(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_string();
     }
+    let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
+    cut.push(ELLIPSIS);
+    cut
+}
+
+/// One cell of the table, `width` cells wide.
+///
+/// None → muted ∅ glyph so a real null is distinguishable from an empty-string cell.
+/// A number sits at the right edge of its column, so digits line up; the text is never
+/// reformatted, so an id stays the plain full number. A value wider than its column is
+/// cut at the right with `…`, numbers included: the leading digits are the ones to keep.
+fn format_cell<'a>(value: Option<&str>, theme: &Theme, numeric: bool, width: usize) -> Cell<'a> {
+    match value {
+        None => {
+            let glyph = Line::from(NULL_GLYPH);
+            Cell::from(if numeric {
+                glyph.right_aligned()
+            } else {
+                glyph
+            })
+            .style(Style::default().fg(theme.fg_muted))
+        }
+        Some(s) if numeric && s.chars().count() <= width => {
+            Cell::from(Line::from(s.to_string()).right_aligned())
+        }
+        // A map reads as `key: value · key: value`, not as raw JSON.
+        Some(s) if !numeric && s.starts_with('{') => {
+            match crate::maps::cell_line(s, width, theme) {
+                Some(line) => Cell::from(line),
+                None => Cell::from(fit_text(s, width)),
+            }
+        }
+        Some(s) => Cell::from(fit_text(s, width)),
+    }
+}
+
+/// Whether a column holds numbers, which are drawn at the right edge of the column.
+fn is_numeric(dtype: &DataType) -> bool {
+    dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _))
 }
 
 pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -62,8 +103,16 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         ])
         .split(area);
 
+    // The row card takes the right part of the table's area when the pane is wide
+    // enough; otherwise it is drawn over the table while it has the keys.
+    let card_side = match app.row_card {
+        Some(_) => crate::row_card::side_split(chunks[0]),
+        None => None,
+    };
+    let table_area = card_side.map_or(chunks[0], |(table, _)| table);
+
     // 2 borders + 1 header row + 1 header bottom-margin = 4 rows of overhead.
-    let page_h = (chunks[0].height.saturating_sub(4)) as usize;
+    let page_h = (table_area.height.saturating_sub(4)) as usize;
     let total_rows = app.view.height();
     let selected = app.state.selected().unwrap_or(0);
 
@@ -84,30 +133,56 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // Horizontal windowing: only pass columns that fit the terminal width to ratatui.
     // 2 border chars; column spacing of 1 between every pair of adjacent columns.
-    let available_w = chunks[0].width.saturating_sub(2) as usize;
+    let available_w = table_area.width.saturating_sub(2) as usize;
     app.viewport.width = available_w as u16;
-    let total_cols = app.headers.len();
     let selected_col = app.state.selected_column().unwrap_or(0);
 
-    // Scroll col_offset to keep selected_col visible.
-    if selected_col < app.viewport.col {
-        app.viewport.col = selected_col;
+    // The pinned columns are drawn first and stay; the others scroll in what is left.
+    // `viewport.col` counts over the scrolling columns. When the pinned block would
+    // leave no room for another column, the pins are ignored for this frame, so the
+    // table can still be scrolled.
+    let pinned_w: usize = app
+        .layout
+        .pinned
+        .iter()
+        .map(|&c| app.column_widths[c] as usize + 1)
+        .sum();
+    let use_pins = !app.layout.pinned.is_empty()
+        && !app.layout.scrolling().is_empty()
+        && pinned_w + config::MIN_COLUMN_WIDTH as usize <= available_w;
+    let (pinned, scrolling): (Vec<usize>, Vec<usize>) = if use_pins {
+        (app.layout.pinned.clone(), app.layout.scrolling().to_vec())
     } else {
-        let vis = count_visible_from(&app.column_widths, app.viewport.col, available_w);
-        if selected_col >= app.viewport.col + vis {
-            app.viewport.col = selected_col.saturating_sub(vis.saturating_sub(1));
+        (Vec::new(), app.layout.display().to_vec())
+    };
+    let scroll_w = available_w - if use_pins { pinned_w } else { 0 };
+    let scroll_widths: Vec<u16> = scrolling.iter().map(|&c| app.column_widths[c]).collect();
+
+    // Scroll to keep the cursor's column visible, when it is one of the scrolling ones.
+    if let Some(at) = scrolling.iter().position(|&c| c == selected_col) {
+        if at < app.viewport.col {
+            app.viewport.col = at;
+        } else {
+            let vis = count_visible_from(&scroll_widths, app.viewport.col, scroll_w);
+            if at >= app.viewport.col + vis {
+                app.viewport.col = at.saturating_sub(vis.saturating_sub(1));
+            }
         }
     }
-    app.viewport.col = app.viewport.col.min(total_cols.saturating_sub(1));
+    app.viewport.col = app.viewport.col.min(scrolling.len().saturating_sub(1));
 
-    let vis_count = count_visible_from(&app.column_widths, app.viewport.col, available_w);
-    let vis_cols: Vec<usize> = (app.viewport.col..total_cols).take(vis_count).collect();
+    let vis_count = count_visible_from(&scroll_widths, app.viewport.col, scroll_w);
+    let mut vis_cols = pinned.clone();
+    vis_cols.extend(scrolling.iter().skip(app.viewport.col).take(vis_count));
+    // The column after the last whole one is drawn too, cut at the edge, when a few
+    // cells are left: a wide table then fills the pane and shows what comes next.
+    let next = scrolling.get(app.viewport.col + vis_count).copied();
 
     // Where each column lands, for the mouse: inside the border, one cell apart,
     // the last one cut at the right edge — the same arithmetic as `count_visible_from`.
-    let right = chunks[0].right().saturating_sub(1);
-    let mut x = chunks[0].x + 1;
-    let mut columns = Vec::with_capacity(vis_cols.len());
+    let right = table_area.right().saturating_sub(1);
+    let mut x = table_area.x + 1;
+    let mut columns = Vec::with_capacity(vis_cols.len() + 1);
     for &i in &vis_cols {
         if x >= right {
             break;
@@ -116,20 +191,42 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         columns.push((x, end, i));
         x = end + 1;
     }
+    if let Some(next) = next.filter(|_| columns.len() == vis_cols.len()) {
+        if right.saturating_sub(x) >= config::MIN_PARTIAL_COLUMN_WIDTH {
+            columns.push((x, right, next));
+        }
+    }
+    // What is drawn, and how wide each column is on screen.
+    let vis_cols: Vec<usize> = columns.iter().map(|c| c.2).collect();
+    let vis_widths: Vec<u16> = columns.iter().map(|c| c.1 - c.0).collect();
     app.table_layout = crate::app::TableLayout {
-        area: chunks[0],
+        area: table_area,
         columns,
         rows: slice_len,
     };
 
-    let header_cells = Row::new(vis_cols.iter().map(|&i| {
-        Cell::from(app.header_label(i))
-            .style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
-    }))
-    .style(Style::default().bg(theme.bg_alt));
-
     // Pre-cast only the visible columns to String series.
     let all_columns = visible_view.get_columns();
+    let numeric: Vec<bool> = vis_cols
+        .iter()
+        .map(|&i| all_columns.get(i).is_some_and(|c| is_numeric(c.dtype())))
+        .collect();
+
+    // The name of a number column sits at the right too, above its digits.
+    let header_cells = Row::new(vis_cols.iter().zip(&numeric).zip(&vis_widths).map(
+        |((&i, &numeric), &width)| {
+            let label = app.header_label(i);
+            let fits = label.chars().count() <= width as usize;
+            let line = Line::from(label);
+            Cell::from(if numeric && fits {
+                line.right_aligned()
+            } else {
+                line
+            })
+            .style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
+        },
+    ))
+    .style(Style::default().bg(theme.bg_alt));
     let str_columns: Vec<Option<Series>> = vis_cols
         .iter()
         .map(|&i| {
@@ -153,12 +250,13 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
             Row::new(
                 str_columns
                     .iter()
-                    .map(|s| {
+                    .zip(vis_widths.iter().zip(&numeric))
+                    .map(|(s, (&width, &numeric))| {
                         let opt = s
                             .as_ref()
                             .and_then(|series| series.str().ok())
                             .and_then(|ca| ca.get(i));
-                        format_cell(opt, theme)
+                        format_cell(opt, theme, numeric, width as usize)
                     })
                     .collect::<Vec<Cell>>(),
             )
@@ -166,9 +264,9 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
-    let widths: Vec<Constraint> = vis_cols
+    let widths: Vec<Constraint> = vis_widths
         .iter()
-        .map(|&i| Constraint::Length(app.column_widths[i]))
+        .map(|&width| Constraint::Length(width))
         .collect();
 
     let table = Table::new(rows, widths)
@@ -209,18 +307,33 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
     // Render with a temporary state. Column index is relative to the visible window.
     let mut render_state = ratatui::widgets::TableState::default();
     render_state.select(Some(selected.saturating_sub(app.viewport.row)));
-    render_state.select_column(Some(selected_col.saturating_sub(app.viewport.col)));
-    frame.render_stateful_widget(table, chunks[0], &mut render_state);
+    render_state.select_column(vis_cols.iter().position(|&c| c == selected_col));
+    frame.render_stateful_widget(table, table_area, &mut render_state);
+
+    // A line after the pinned columns, on the gap before the first scrolling one.
+    if use_pins {
+        if let Some(&(_, x, _)) = app.table_layout.columns.get(pinned.len() - 1) {
+            let layout = &app.table_layout;
+            let last_y = layout.area.y + 3 + layout.rows as u16;
+            let buffer = frame.buffer_mut();
+            for y in layout.area.y + 1..last_y {
+                if let Some(cell) = buffer.cell_mut((x, y)) {
+                    cell.set_symbol("│").set_fg(theme.border_idle);
+                }
+            }
+        }
+    }
 
     // The selected block is painted over the finished table as one rectangle, the gaps
     // between its columns included, so it reads as a block and not as stripes. The
     // cursor's cell keeps its own colour and marks the corner that moves.
-    if let Some((r0, r1, c0, c1)) = selection {
+    if let Some((r0, r1, _, _)) = selection {
+        let selected_columns = app.selection_columns();
         let layout = &app.table_layout;
         let mut span = layout
             .columns
             .iter()
-            .filter(|(_, _, col)| (c0..=c1).contains(col));
+            .filter(|(_, _, col)| selected_columns.contains(col));
         if let Some(&(from, mut to, _)) = span.next() {
             if let Some(&(_, last_to, _)) = span.next_back() {
                 to = last_to;
@@ -261,6 +374,44 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     if matches!(app.mode, Mode::UniqueValues) {
         render_unique_values_popup(frame, app, theme);
+    }
+
+    if let Some(mut card) = app.row_card.take() {
+        let focused = app.mode == Mode::RowCard;
+        // Beside the table, or over it while it has the keys.
+        let place = match card_side {
+            Some((_, side)) => Some(side),
+            None if focused => Some(centered_rect(80, 90, chunks[0])),
+            None => None,
+        };
+        card.popup = card_side.is_none();
+        if let Some(place) = place {
+            let title = format!(
+                "Row {}/{}",
+                app.state.selected().map_or(0, |r| r + 1),
+                app.view.height()
+            );
+            card.render(
+                frame,
+                theme,
+                place,
+                focused,
+                title,
+                &app.headers,
+                &app.layout,
+                &app.row_values(),
+                app.state.selected_column(),
+            );
+        }
+        app.row_card = Some(card);
+    }
+
+    if let Some(view) = app.value_view.as_mut() {
+        view.render(frame, theme, area);
+    }
+
+    if let Some(keys) = app.map_keys.as_mut() {
+        keys.render(frame, theme, area);
     }
 
     if app.mode == Mode::ThemePicker {
@@ -504,6 +655,38 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme) -> Line<'a> {
             &[("j / k", "Navigate"), ("Enter", "Keep"), ("Esc", "Cancel")],
             &[],
         ),
+        Mode::MapKeys => (
+            &[
+                ("Enter", "Values of the key"),
+                ("c", "As a column"),
+                ("Space", "Tick"),
+                ("/", "Narrow"),
+                ("Esc", "Close"),
+            ],
+            &[],
+        ),
+        Mode::RowCard => (
+            &[
+                ("j / k", "Move"),
+                ("/", "Narrow"),
+                ("Enter", "Go to column"),
+                ("l", "Open value"),
+                ("y", "Copy"),
+                ("Esc", "Table"),
+                ("K", "Close"),
+            ],
+            &[],
+        ),
+        Mode::ValueView => (
+            &[
+                ("j / k", "Move"),
+                ("/", "Narrow"),
+                ("y", "Copy this"),
+                ("Y", "Copy all"),
+                ("Esc", "Close"),
+            ],
+            &[],
+        ),
         Mode::ColumnsView => {
             if app.columns_view.searching {
                 (
@@ -643,6 +826,26 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
         }
         // render_plot() returns early in ui() and renders its own status bar.
         Mode::Plot => unreachable!("get_bar is not called in Plot mode"),
+        Mode::MapKeys => (
+            format!(
+                " Keys of {} ",
+                app.map_keys.as_ref().map_or("", |k| k.name.as_str())
+            ),
+            Style::default()
+                .bg(theme.info)
+                .fg(theme.bg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Mode::ValueView => (
+            format!(
+                " Value: {} ",
+                app.value_view.as_ref().map_or("", |v| v.title.as_str())
+            ),
+            Style::default()
+                .bg(theme.info)
+                .fg(theme.bg)
+                .add_modifier(Modifier::BOLD),
+        ),
         Mode::ThemePicker => (
             format!(
                 " Theme: {}  |  j/k navigate  |  Enter keep  |  Esc cancel ",
@@ -678,9 +881,9 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
         ),
         Mode::ColumnsView => (
             if app.columns_view.searching {
-                " Column Inspector  |  type to search  |  ↑/↓ navigate  |  Enter jump to column  |  Esc exit search ".to_string()
+                " Columns  |  type to search  |  ↑/↓ move  |  Enter go to column  |  Tab hide or show  |  Esc exit search ".to_string()
             } else {
-                " Column Inspector  |  / search  |  j/k navigate  |  Enter jump to column  |  Esc close ".to_string()
+                " Columns  |  / search  |  j/k move  |  Enter go to column  |  Space hide or show  |  ! pin  |  Esc close ".to_string()
             },
             Style::default()
                 .bg(theme.success)
@@ -743,7 +946,8 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .add_modifier(Modifier::BOLD),
             )
         }
-        Mode::Normal => {
+        // The card has the keys, and the bar still says where the table stands.
+        Mode::Normal | Mode::RowCard => {
             let (text, fg) = if app.groupby.active {
                 let key_names = app
                     .groupby
@@ -812,16 +1016,13 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .join(" ");
                 (
                     format!(
-                        " {} | Row {}/{} | Col {}/{} | {} ",
+                        " {} | Row {}/{} | {} | {} ",
                         filter_summary,
                         app.state
                             .selected()
                             .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
                         app.view.height(),
-                        app.state
-                            .selected_column()
-                            .map_or(0, |i| i.saturating_add(1).min(app.headers.len())),
-                        app.headers.len(),
+                        app.column_counter(),
                         app.file_path
                     ),
                     theme.info,
@@ -847,16 +1048,13 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                         .join(" → ");
                     (
                         format!(
-                            " Sort: {} | Row {}/{} | Col {}/{} | {} ",
+                            " Sort: {} | Row {}/{} | {} | {} ",
                             sort_summary,
                             app.state
                                 .selected()
                                 .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
                             app.view.height(),
-                            app.state
-                                .selected_column()
-                                .map_or(0, |i| i.saturating_add(1).min(app.headers.len())),
-                            app.headers.len(),
+                            app.column_counter(),
                             app.file_path
                         ),
                         theme.info,
@@ -867,15 +1065,12 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
             } else {
                 (
                     format!(
-                        " Row {}/{} | Col {}/{} | {}  ? help ",
+                        " Row {}/{} | {} | {}  ? help ",
                         app.state
                             .selected()
                             .map_or(0, |i| i.saturating_add(1).min(app.view.height())),
                         app.view.height(),
-                        app.state
-                            .selected_column()
-                            .map_or(0, |i| i.saturating_add(1).min(app.headers.len())),
-                        app.headers.len(),
+                        app.column_counter(),
                         app.file_path
                     ),
                     theme.fg_dim,
@@ -914,6 +1109,34 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("G / End", "Last row"),
         key("PageDown", "Scroll down 20 rows"),
         key("PageUp", "Scroll up 20 rows"),
+        key("0 / $", "First / last column"),
+        Line::raw(""),
+        section("Wide tables"),
+        key("H", "Hide this column"),
+        key("!", "Pin this column to the left, or unpin it"),
+        key("i", "Every column: Enter goes to one, Space hides or shows"),
+        key("", "  it, ! pins it, / searches by name"),
+        key("K", "Row card: this row as a list of column and value"),
+        key(
+            "",
+            "  there: / narrows, Enter goes to the column, l opens the value",
+        ),
+        key("Enter", "The whole value of this cell"),
+        Line::raw(""),
+        section("Maps (columns of key and value)"),
+        key(
+            "Enter",
+            "One map: a line per key; / narrows, c makes a key a column",
+        ),
+        key(
+            "u",
+            "Every map of the column: its keys, with the share of rows",
+        ),
+        key(
+            "",
+            "  that have each; Enter opens a key's values to tick and",
+        ),
+        key("", "  filter by, Space ticks keys, c makes them columns"),
         Line::raw(""),
         section("Search"),
         key("/", "Enter search mode"),
@@ -972,6 +1195,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         section("Mouse"),
         key("Wheel", "Scroll rows (Shift: columns)"),
         key("Click", "Go to the cell"),
+        key("Double click", "The whole value of the cell"),
         key("Drag", "Select a block of cells (y copies it)"),
         key("Click header", "Unique values of that column"),
         key("", "  click a value to tick it, then OK"),
@@ -985,7 +1209,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         ),
         key("i", "Column Inspector (schema + stats)"),
         key("_", "Autofit column width (again: reset)"),
-        key("=", "Autofit all columns"),
+        key("=", "Autofit all columns, up to 40 cells each"),
         key("-/+", "Narrow / widen current column"),
         key("y", "Copy cell to clipboard"),
         key("Y", "Copy row to clipboard (tab-separated)"),
@@ -1213,6 +1437,7 @@ fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_are
     .style(Style::default().bg(theme.bg_alt))
     .bottom_margin(1);
 
+    let layout = &app.layout;
     let rows: Vec<Row> = app
         .columns_view
         .filtered
@@ -1222,7 +1447,7 @@ fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_are
             app.columns_view
                 .profile
                 .get(idx)
-                .map(|p| profile_row(p, i, theme))
+                .map(|p| profile_row(p, i, theme, column_mark(layout, idx)))
         })
         .collect();
 
@@ -1271,7 +1496,18 @@ fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_are
     frame.render_stateful_widget(table, chunks[1], &mut app.columns_view.state);
 }
 
-fn profile_row<'a>(p: &'a ColumnProfile, idx: usize, theme: &Theme) -> Row<'a> {
+/// How a column stands in the layout, for the column inspector.
+fn column_mark(layout: &crate::app::ColumnLayout, col: usize) -> &'static str {
+    if layout.hidden.contains(&col) {
+        "  (hidden)"
+    } else if layout.pinned.contains(&col) {
+        "  (pinned)"
+    } else {
+        ""
+    }
+}
+
+fn profile_row<'a>(p: &'a ColumnProfile, idx: usize, theme: &Theme, mark: &str) -> Row<'a> {
     let bg = if idx % 2 == 0 { theme.bg } else { theme.bg_alt };
     let null_style = if p.null_count > 0 {
         Style::default().fg(theme.error)
@@ -1279,7 +1515,17 @@ fn profile_row<'a>(p: &'a ColumnProfile, idx: usize, theme: &Theme) -> Row<'a> {
         Style::default().fg(theme.fg)
     };
     Row::new([
-        Cell::from(p.name.clone()).style(Style::default().fg(theme.fg)),
+        Cell::from(Line::from(vec![
+            Span::styled(
+                p.name.clone(),
+                Style::default().fg(if mark.contains("hidden") {
+                    theme.fg_muted
+                } else {
+                    theme.fg
+                }),
+            ),
+            Span::styled(mark.to_string(), Style::default().fg(theme.warn)),
+        ])),
         Cell::from(p.dtype.clone()).style(Style::default().fg(theme.fg_dim)),
         Cell::from(p.count.to_string()).style(Style::default().fg(theme.fg)),
         Cell::from(p.null_count.to_string()).style(null_style),
@@ -2410,5 +2656,76 @@ mod null_render_tests {
             })
             .count();
         assert_eq!(null_count, 1, "one numeric null should render as one ∅");
+    }
+}
+
+#[cfg(test)]
+mod cell_layout_tests {
+    use super::*;
+    use crate::app::App;
+    use polars::prelude::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    /// The text of screen line `y`, without the border.
+    fn line(terminal: &Terminal<TestBackend>, y: u16) -> String {
+        let buffer = terminal.backend().buffer();
+        (1..buffer.area.width - 1)
+            .map(|x| {
+                buffer
+                    .cell(Position::new(x, y))
+                    .unwrap()
+                    .symbol()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    fn drawn(df: DataFrame) -> Terminal<TestBackend> {
+        let mut app = App::new(df, "t.csv".to_string(), crate::theme::default_theme());
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal
+            .draw(|frame| ui(frame, &mut app, frame.area()))
+            .unwrap();
+        terminal
+    }
+
+    #[test]
+    fn numbers_sit_at_the_right_and_text_at_the_left() {
+        let df = df!("name" => ["ann", "bo"], "qty" => [7i64, 1234]).unwrap();
+        let terminal = drawn(df);
+        // Columns are 15 wide and one apart: name in cells 0..15, qty in 16..31.
+        let header = line(&terminal, 1);
+        assert!(header.starts_with("name "), "{header:?}");
+        assert_eq!(&header[16..31], "            qty", "{header:?}");
+        let first = line(&terminal, 3);
+        assert!(first.starts_with("ann "), "{first:?}");
+        assert_eq!(&first[16..31], "              7", "{first:?}");
+        assert_eq!(&line(&terminal, 4)[16..31], "           1234");
+    }
+
+    #[test]
+    fn an_id_is_never_reformatted_and_a_long_one_keeps_its_leading_digits() {
+        // 20 digits in a column of 15: cut at the right with the mark, not at the left.
+        let df = df!("user_id" => [1234567890123i64], "big" => ["12345678901234567890"]).unwrap();
+        let big = df
+            .clone()
+            .lazy()
+            .with_column(col("big").cast(DataType::Decimal(Some(38), Some(0))))
+            .collect()
+            .unwrap();
+        let terminal = drawn(big);
+        let row = line(&terminal, 3);
+        assert_eq!(&row[0..15], "  1234567890123", "{row:?}");
+        let cut: String = row.chars().skip(16).take(15).collect();
+        assert_eq!(cut, "12345678901234…", "{row:?}");
+    }
+
+    #[test]
+    fn a_long_text_is_cut_with_the_mark() {
+        assert_eq!(fit_text("abcdef", 6), "abcdef");
+        assert_eq!(fit_text("abcdefg", 6), "abcde…");
+        assert_eq!(fit_text("añb", 2), "a…");
+        assert_eq!(fit_text("abc", 0), "…");
     }
 }

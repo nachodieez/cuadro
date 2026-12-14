@@ -106,12 +106,25 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
     };
     // Holding the left button and moving selects a block of cells.
     match kind {
-        Kind::Drag(MouseButton::Left) => return app.drag_to(x, y),
+        Kind::Drag(MouseButton::Left) => {
+            let changed = app.drag_to(x, y);
+            // The pointer left the cell: this is a drag, not a double click.
+            app.double_click_pending &= !changed;
+            return changed;
+        }
         Kind::Up(MouseButton::Left) => {
             app.end_drag();
+            // A double click opens the whole value, once the button is let go.
+            if std::mem::take(&mut app.double_click_pending) && app.mode == Mode::Normal {
+                app.open_value_view();
+                return true;
+            }
             return false;
         }
-        Kind::Down(_) => app.end_drag(),
+        Kind::Down(_) => {
+            app.end_drag();
+            app.double_click_pending = false;
+        }
         _ => {}
     }
     if !matches!(
@@ -123,6 +136,31 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
     let step = config::MOUSE_SCROLL_ROWS;
     // Like a key, a mouse action ends the life of a transient message.
     app.status = None;
+
+    // The row card, when it is on screen, takes what lands on it.
+    if matches!(app.mode, Mode::Normal | Mode::RowCard) && !app.show_help {
+        if let Some(card) = app.row_card.as_mut() {
+            match card.hit(x, y) {
+                Some(field) => {
+                    match kind {
+                        Kind::ScrollDown => card.wheel(true),
+                        Kind::ScrollUp => card.wheel(false),
+                        Kind::Down(MouseButton::Left) => {
+                            if let Some(field) = field {
+                                card.select(field);
+                            }
+                            app.mode = Mode::RowCard;
+                        }
+                        _ => return false,
+                    }
+                    return true;
+                }
+                // A click on the table gives it the keys back, and then acts there.
+                None if app.mode == Mode::RowCard => app.leave_row_card(),
+                None => {}
+            }
+        }
+    }
 
     match app.mode {
         Mode::Normal if app.show_help => match kind {
@@ -139,8 +177,17 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
                 Some(TableHit::Cell(row, col)) => {
                     app.state.select(Some(row));
                     app.state.select_column(Some(col));
-                    // A click ends a selection; a drag from here starts one.
                     app.selection_anchor = None;
+                    let now = std::time::Instant::now();
+                    let double = app.last_click.is_some_and(|(at, r, c)| {
+                        (r, c) == (row, col)
+                            && now.duration_since(at).as_millis() <= config::DOUBLE_CLICK_MS
+                    });
+                    // A click ends a selection; a drag from here starts one. The second
+                    // click of a double click may still turn into a drag, so the value
+                    // opens when the button comes up (see `Kind::Up` above).
+                    app.double_click_pending = double;
+                    app.last_click = (!double).then_some((now, row, col));
                     app.drag_anchor = Some((row, col));
                 }
                 // The header is where a spreadsheet keeps its filter button.
@@ -184,6 +231,22 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
             Kind::ScrollUp => app.columns_view.state.select_previous(),
             _ => return false,
         },
+        Mode::ValueView => {
+            let Some(view) = app.value_view.as_mut() else {
+                return false;
+            };
+            let (outcome, changed) = view.handle_mouse(mouse);
+            value_view_outcome(app, outcome);
+            return changed;
+        }
+        Mode::MapKeys => {
+            let Some(keys) = app.map_keys.as_mut() else {
+                return false;
+            };
+            let (outcome, changed) = keys.handle_mouse(mouse);
+            map_keys_outcome(app, outcome);
+            return changed;
+        }
         // Prompts take typed text only, and a chart has nothing to point at.
         _ => return false,
     }
@@ -214,7 +277,7 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                 | K::PageUp
                 | K::Home
                 | K::End
-                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'v')
+                | K::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G' | 'y' | 'Y' | 'v' | '0' | '$')
         );
         if !keeps {
             app.clear_selection();
@@ -261,6 +324,20 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::PageUp => app.scroll_up_rows(config::PAGE_SCROLL_AMOUNT),
             event::KeyCode::Home => app.select_first_row(),
             event::KeyCode::End => app.select_last_row(),
+            event::KeyCode::Enter => app.open_value_view(),
+            event::KeyCode::Char('K') => app.toggle_row_card(),
+            event::KeyCode::Char('0') => app.select_first_column(),
+            event::KeyCode::Char('$') => app.select_last_column(),
+            event::KeyCode::Char('H') => {
+                if let Some(col) = app.state.selected_column() {
+                    app.hide_column(col);
+                }
+            }
+            event::KeyCode::Char('!') => {
+                if let Some(col) = app.state.selected_column() {
+                    app.toggle_pin(col);
+                }
+            }
             event::KeyCode::Char('v') => app.toggle_selection(),
             event::KeyCode::Char('y') if app.selection().is_some() => app.copy_selection(false),
             event::KeyCode::Char('Y') if app.selection().is_some() => app.copy_selection(true),
@@ -487,6 +564,12 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 match key.code {
                     event::KeyCode::Esc => app.columns_view.searching = false,
                     event::KeyCode::Enter => jump_to_selected_column(app),
+                    // Space is a character here, so Tab hides and shows while typing.
+                    event::KeyCode::Tab => {
+                        if let Some(col) = inspected_column(app) {
+                            app.toggle_hidden(col);
+                        }
+                    }
                     event::KeyCode::Down => app.columns_view.state.select_next(),
                     event::KeyCode::Up => app.columns_view.state.select_previous(),
                     event::KeyCode::Home => app.columns_view.state.select_first(),
@@ -505,6 +588,16 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 match key.code {
                     event::KeyCode::Esc | event::KeyCode::Char('i') => app.mode = Mode::Normal,
                     event::KeyCode::Enter => jump_to_selected_column(app),
+                    event::KeyCode::Char(' ') => {
+                        if let Some(col) = inspected_column(app) {
+                            app.toggle_hidden(col);
+                        }
+                    }
+                    event::KeyCode::Char('!') => {
+                        if let Some(col) = inspected_column(app) {
+                            app.toggle_pin(col);
+                        }
+                    }
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.columns_view.state.select_next()
                     }
@@ -534,6 +627,47 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Esc => from_filter_to_normal_mode(app),
             _ => {}
         },
+        Mode::ValueView => {
+            if let Some(view) = app.value_view.as_mut() {
+                let outcome = view.handle_key(key);
+                value_view_outcome(app, outcome);
+            } else {
+                app.mode = Mode::Normal;
+            }
+        }
+        Mode::MapKeys => {
+            if let Some(keys) = app.map_keys.as_mut() {
+                let outcome = keys.handle_key(key);
+                map_keys_outcome(app, outcome);
+            } else {
+                app.mode = Mode::Normal;
+            }
+        }
+        Mode::RowCard => {
+            use crate::row_card::Outcome;
+            let Some(card) = app.row_card.as_mut() else {
+                app.mode = Mode::Normal;
+                return;
+            };
+            match card.handle_key(key) {
+                Outcome::Stay => {}
+                Outcome::Close => app.toggle_row_card(),
+                Outcome::Leave => app.leave_row_card(),
+                Outcome::GoTo(col) => {
+                    // Going to a hidden column shows it.
+                    app.show_column(col);
+                    app.state.select_column(Some(col));
+                    app.leave_row_card();
+                }
+                Outcome::OpenValue(col) => app.open_value_view_of(col),
+                Outcome::Copy(col) => {
+                    let row = app.state.selected().unwrap_or(0);
+                    let value = app.cell_value(row, col).flatten().unwrap_or_default();
+                    let name = app.headers[col].clone();
+                    app.copy_text(&value, &name);
+                }
+            }
+        }
         Mode::Export => match key.code {
             event::KeyCode::Backspace => {
                 app.export_path.pop();
@@ -557,6 +691,72 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
 fn enter_export_mode(app: &mut App) {
     app.mode = Mode::Export;
     app.export_path = crate::export::default_filename(&app.file_path);
+}
+
+/// Act on what a key or a click in the value viewer asked for.
+fn value_view_outcome(app: &mut App, outcome: crate::value_view::Outcome) {
+    use crate::value_view::Outcome;
+    match outcome {
+        Outcome::Stay => {}
+        Outcome::Close => app.close_value_view(),
+        Outcome::Copy { text, what } => app.copy_text(&text, &what),
+        Outcome::Say(message) => app.status = Some(message),
+        Outcome::AsColumn(key) => {
+            let Some(map_col) = app.value_view_col else {
+                return;
+            };
+            if let Some(col) = app.add_key_column(map_col, &key) {
+                let name = app.headers[col].clone();
+                app.close_value_view();
+                app.state.select_column(Some(col));
+                app.status = Some(format!(" ✓ {name} is now a column "));
+            }
+        }
+    }
+}
+
+/// Act on what a key or a click in the key list of a map column asked for.
+fn map_keys_outcome(app: &mut App, outcome: crate::maps::Outcome) {
+    use crate::maps::Outcome;
+    let Some(map_col) = app.map_keys.as_ref().map(|keys| keys.column) else {
+        app.mode = Mode::Normal;
+        return;
+    };
+    match outcome {
+        Outcome::Stay => {}
+        Outcome::Close => {
+            app.map_keys = None;
+            app.mode = Mode::Normal;
+        }
+        // The key becomes a column, and its values open to be ticked: the filter is
+        // then an ordinary one, on a column with a name.
+        Outcome::Values(key) => {
+            if let Some(col) = app.add_key_column(map_col, &key) {
+                app.map_keys = None;
+                app.state.select_column(Some(col));
+                app.build_unique_values();
+                app.mode = Mode::UniqueValues;
+            }
+        }
+        Outcome::AddColumns(keys) => {
+            let added: Vec<usize> = keys
+                .iter()
+                .filter_map(|key| app.add_key_column(map_col, key))
+                .collect();
+            if let Some(&first) = added.first() {
+                app.map_keys = None;
+                app.mode = Mode::Normal;
+                app.state.select_column(Some(first));
+                app.status = Some(match added.len() {
+                    1 => format!(" ✓ {} is now a column ", app.headers[first]),
+                    n => format!(
+                        " ✓ {n} keys are now columns, after {} ",
+                        app.headers[map_col]
+                    ),
+                });
+            }
+        }
+    }
 }
 
 fn autofit_column(app: &mut App) {
@@ -669,18 +869,30 @@ fn go_to_previous_search_result(app: &mut App) {
         .select(Some(app.search.results[app.search.cursor]));
 }
 
+/// The column under the cursor of the column inspector.
+fn inspected_column(app: &App) -> Option<usize> {
+    let sel = app.columns_view.state.selected()?;
+    app.columns_view.filtered.get(sel).copied()
+}
+
 fn jump_to_selected_column(app: &mut App) {
-    if let Some(sel) = app.columns_view.state.selected() {
-        if let Some(&col) = app.columns_view.filtered.get(sel) {
-            app.state.select_column(Some(col));
-        }
+    if let Some(col) = inspected_column(app) {
+        // Going to a hidden column shows it.
+        app.show_column(col);
+        app.state.select_column(Some(col));
     }
     app.mode = Mode::Normal;
 }
 
+/// The values of the cursor's column with their counts; for a column of maps, where
+/// every whole map is different, its keys.
 fn open_unique_values(app: &mut App) {
     if app.df.is_empty() {
         return;
+    }
+    let col = app.state.selected_column().unwrap_or(0);
+    if !app.groupby.active && app.is_map_column(col) {
+        return app.open_map_keys(col);
     }
     app.build_unique_values();
     app.mode = Mode::UniqueValues;
@@ -1236,6 +1448,589 @@ mod tests {
         app.state.select_column(Some(0));
         type_keys(&mut app, "vGy");
         assert!(app.status.as_deref().unwrap().contains("Too much to copy"));
+    }
+
+    /// `n` text columns c0..c(n-1) and three rows; the cell of column c and row r is "c.r".
+    fn make_wide_app(n: usize) -> App {
+        let columns: Vec<Column> = (0..n)
+            .map(|c| {
+                let values: Vec<String> = (0..3).map(|r| format!("{c}.{r}")).collect();
+                Column::new(format!("c{c}").into(), values)
+            })
+            .collect();
+        let df = DataFrame::new(columns).unwrap();
+        App::new(df, "wide.csv".to_string(), crate::theme::default_theme())
+    }
+
+    /// The columns on screen, left to right, after a draw.
+    fn drawn_columns(app: &mut App) -> Vec<usize> {
+        draw(app);
+        app.table_layout.columns.iter().map(|c| c.2).collect()
+    }
+
+    #[test]
+    fn capital_h_hides_the_column_and_movement_skips_it() {
+        let mut app = make_wide_app(4);
+        type_keys(&mut app, "l");
+        assert_eq!(app.state.selected_column(), Some(1));
+        type_keys(&mut app, "H");
+        // The cursor takes the column that moved into the place.
+        assert_eq!(app.state.selected_column(), Some(2));
+        assert_eq!(app.layout.display(), [0, 2, 3]);
+        assert_eq!(drawn_columns(&mut app), [0, 2, 3]);
+        assert_eq!(app.column_counter(), "Col 2/3 · 1 hidden");
+        assert!(app.status.as_deref().unwrap().contains("Hid c1"));
+        type_keys(&mut app, "h");
+        assert_eq!(app.state.selected_column(), Some(0));
+        type_keys(&mut app, "l");
+        assert_eq!(app.state.selected_column(), Some(2));
+    }
+
+    #[test]
+    fn the_column_after_the_last_whole_one_is_drawn_cut_at_the_edge() {
+        // 80 cells: four columns of 15 fit whole, and 14 cells are left for the fifth.
+        let mut app = make_wide_app(20);
+        assert_eq!(drawn_columns(&mut app), [0, 1, 2, 3, 4]);
+        let last = app.table_layout.columns[4];
+        assert_eq!(last.1 - last.0, 14);
+        // Going onto it scrolls, so the cursor's column is always whole.
+        type_keys(&mut app, "llll");
+        let columns = drawn_columns(&mut app);
+        let at = columns.iter().position(|&c| c == 4).unwrap();
+        let cursor = app.table_layout.columns[at];
+        assert_eq!(cursor.1 - cursor.0, 15);
+        // A few cells are not worth a column: 4 whole ones in 67 cells leave 2.
+        let mut app = make_wide_app(20);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(68, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        assert_eq!(app.table_layout.columns.len(), 4);
+    }
+
+    #[test]
+    fn the_last_column_drawn_cannot_be_hidden() {
+        let mut app = make_wide_app(2);
+        type_keys(&mut app, "HH");
+        assert_eq!(app.layout.display().len(), 1);
+        assert!(app.status.as_deref().unwrap().contains("cannot be hidden"));
+    }
+
+    #[test]
+    fn zero_and_dollar_go_to_the_first_and_last_column_drawn() {
+        let mut app = make_wide_app(6);
+        type_keys(&mut app, "$");
+        assert_eq!(app.state.selected_column(), Some(5));
+        type_keys(&mut app, "H$");
+        assert_eq!(app.state.selected_column(), Some(4));
+        type_keys(&mut app, "0");
+        assert_eq!(app.state.selected_column(), Some(0));
+        // Both keep a selection, as the other movement keys do.
+        type_keys(&mut app, "v$");
+        assert_eq!(app.selection_columns(), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_pinned_column_stays_at_the_left_while_the_others_scroll() {
+        let mut app = make_wide_app(20);
+        type_keys(&mut app, "lll!");
+        assert_eq!(app.layout.pinned, [3]);
+        assert_eq!(&app.layout.display()[..3], [3, 0, 1]);
+        // The cursor stays on the pinned column, now the first on screen.
+        assert_eq!(app.state.selected_column(), Some(3));
+        type_keys(&mut app, "$");
+        let columns = drawn_columns(&mut app);
+        assert_eq!(columns.first(), Some(&3));
+        assert_eq!(columns.last(), Some(&19));
+        assert!(!columns.contains(&0), "{columns:?}");
+        // A line follows the pinned block.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let gap = app.table_layout.columns[0].1;
+        let (_, y) = cell_xy(&app, 0, 0);
+        assert_eq!(terminal.backend().buffer()[(gap, y)].symbol(), "│");
+        // `!` again unpins: the column goes back to its place.
+        type_keys(&mut app, "0!");
+        assert!(app.layout.pinned.is_empty());
+        assert_eq!(&app.layout.display()[..4], [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_pinned_block_wider_than_the_pane_is_ignored_so_the_table_still_scrolls() {
+        let mut app = make_wide_app(8);
+        app.column_widths[0] = 200;
+        type_keys(&mut app, "!$");
+        let columns = drawn_columns(&mut app);
+        assert!(columns.contains(&7), "{columns:?}");
+    }
+
+    #[test]
+    fn a_block_across_the_pin_is_copied_in_the_order_on_screen() {
+        let mut app = make_wide_app(4);
+        // Pin c2: the screen reads c2 | c0 c1 c3.
+        type_keys(&mut app, "ll!");
+        assert_eq!(app.layout.display(), [2, 0, 1, 3]);
+        type_keys(&mut app, "vlj");
+        assert_eq!(app.selection(), Some((0, 1, 0, 1)));
+        assert_eq!(app.selection_columns(), [2, 0]);
+        assert_eq!(
+            crate::clipboard::block_text(&app.view, 0..=1, app.selection_columns()).unwrap(),
+            "c2\tc0\n2.0\t0.0\n2.1\t0.1"
+        );
+        let status = app.status.clone().unwrap();
+        assert!(status.contains("2 rows × 2 columns"), "{status}");
+        // Whole rows: every column that is drawn, and no hidden one.
+        press(&mut app, KeyCode::Esc);
+        type_keys(&mut app, "$H0vjY");
+        let status = app.status.clone().unwrap();
+        assert!(status.contains("Copied 2 rows × 3 columns"), "{status}");
+    }
+
+    #[test]
+    fn dragging_from_a_pinned_column_into_the_scrolled_ones_selects_what_is_on_screen() {
+        let mut app = make_wide_app(20);
+        type_keys(&mut app, "!$");
+        draw(&mut app);
+        let first = app.table_layout.columns[0];
+        let second = app.table_layout.columns[1];
+        assert_eq!(first.2, 0);
+        let y = app.table_layout.area.y + 3;
+        assert!(click(&mut app, first.0, y));
+        assert!(drag(&mut app, second.0, y + 1));
+        assert_eq!(app.selection_columns().first(), Some(&0));
+        assert_eq!(app.selection_columns().last(), Some(&second.2));
+    }
+
+    #[test]
+    fn the_column_list_hides_shows_and_pins_and_enter_shows_a_hidden_column() {
+        let mut app = make_wide_app(5);
+        // i opens the list on the first column; j goes to c1.
+        type_keys(&mut app, "ij ");
+        assert!(app.layout.hidden.contains(&1));
+        type_keys(&mut app, "j!");
+        assert_eq!(app.layout.pinned, [2]);
+        // While typing a search, Space is a character and Tab hides.
+        type_keys(&mut app, "/c4");
+        press(&mut app, KeyCode::Tab);
+        assert!(app.layout.hidden.contains(&4));
+        assert_eq!(app.columns_view.query, "c4");
+        // Enter goes to the column and shows it again.
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.state.selected_column(), Some(4));
+        assert!(!app.layout.hidden.contains(&4));
+        assert_eq!(app.layout.display(), [2, 0, 3, 4]);
+    }
+
+    #[test]
+    fn copying_a_row_leaves_hidden_columns_behind() {
+        let mut app = make_wide_app(4);
+        type_keys(&mut app, "lHY");
+        assert_eq!(app.status.as_deref(), Some(" ✓ Copied row — 3 columns "));
+        assert_eq!(
+            crate::clipboard::row_text(&app.view, 0, app.layout.display().iter().copied()).unwrap(),
+            "0.0\t2.0\t3.0"
+        );
+    }
+
+    /// Draw on a pane wide enough for the row card to sit beside the table.
+    fn draw_wide(app: &mut App) {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, app, area);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn capital_k_opens_the_row_card_beside_the_table_and_esc_keeps_it_open() {
+        let mut app = make_wide_app(6);
+        type_keys(&mut app, "K");
+        assert_eq!(app.mode, Mode::RowCard);
+        draw_wide(&mut app);
+        // The table gave up the right part of the pane.
+        assert_eq!(app.table_layout.area.width, 140);
+        let card = app.row_card.as_ref().unwrap();
+        assert!(!card.popup);
+        assert_eq!(card.area.x, 140);
+        // The keys move in the card, not in the table.
+        type_keys(&mut app, "jj");
+        assert_eq!(app.state.selected(), Some(0));
+        assert_eq!(app.row_card.as_ref().unwrap().current(), Some(2));
+        // Esc gives the keys back; the card stays and follows the cursor's column.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.row_card.is_some());
+        type_keys(&mut app, "lll");
+        draw_wide(&mut app);
+        assert_eq!(app.row_card.as_ref().unwrap().current(), Some(3));
+        // K closes it from the table too.
+        type_keys(&mut app, "K");
+        assert!(app.row_card.is_none());
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn in_a_narrow_pane_the_row_card_is_a_popup_that_closes_when_left() {
+        let mut app = make_wide_app(6);
+        type_keys(&mut app, "K");
+        draw(&mut app);
+        assert!(app.row_card.as_ref().unwrap().popup);
+        // The table keeps the whole pane under it.
+        assert_eq!(app.table_layout.area.width, 80);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.row_card.is_none());
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn the_row_card_goes_to_a_column_opens_a_value_and_copies_it() {
+        let mut app = make_wide_app(6);
+        app.hide_column(4);
+        type_keys(&mut app, "jK");
+        draw_wide(&mut app);
+        // y copies the value of the field: row 1 of c2.
+        type_keys(&mut app, "jjy");
+        assert_eq!(app.status.as_deref(), Some(" ✓ Copied c2 "));
+        // l opens it in the value viewer, and closing that comes back to the card.
+        type_keys(&mut app, "l");
+        assert_eq!(app.mode, Mode::ValueView);
+        assert_eq!(app.value_view.as_ref().unwrap().title, "c2 · row 2");
+        assert_eq!(app.value_view.as_ref().unwrap().raw, "2.1");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::RowCard);
+        // The hidden column is the last field; Enter goes to it and shows it.
+        type_keys(&mut app, "G");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.state.selected_column(), Some(4));
+        assert!(app.layout.hidden.is_empty());
+        assert!(app.row_card.is_some());
+    }
+
+    #[test]
+    fn the_mouse_moves_between_the_row_card_and_the_table() {
+        let mut app = make_wide_app(6);
+        type_keys(&mut app, "K");
+        press(&mut app, KeyCode::Esc);
+        draw_wide(&mut app);
+        let card = app.row_card.as_ref().unwrap().area;
+        // A click on the third field gives the card the keys, on that field.
+        assert!(click(&mut app, card.x + 3, card.y + 3));
+        assert_eq!(app.mode, Mode::RowCard);
+        assert_eq!(app.row_card.as_ref().unwrap().current(), Some(2));
+        // The wheel over the card moves its fields, not the rows.
+        assert!(mouse(
+            &mut app,
+            event::MouseEventKind::ScrollDown,
+            card.x + 3,
+            card.y + 3
+        ));
+        assert_eq!(app.state.selected(), Some(0));
+        assert_eq!(app.row_card.as_ref().unwrap().current(), Some(5));
+        // A click on a cell of the table gives it the keys back and goes there.
+        let (x, y) = cell_xy(&app, 2, 1);
+        assert!(click(&mut app, x, y));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            (app.state.selected(), app.state.selected_column()),
+            (Some(2), Some(1))
+        );
+        assert!(app.row_card.is_some());
+    }
+
+    #[test]
+    fn typing_a_search_in_the_row_card_counts_as_typing() {
+        let mut app = make_wide_app(6);
+        type_keys(&mut app, "K");
+        assert!(!app.is_typing());
+        type_keys(&mut app, "/c");
+        assert!(app.is_typing());
+        // q is a character of the search, not a quit.
+        type_keys(&mut app, "q");
+        assert!(!app.should_quit);
+        assert_eq!(app.row_card.as_ref().unwrap().query, "cq");
+    }
+
+    fn make_map_app() -> App {
+        let df = df! {
+            "id" => [1i64, 2],
+            "attrs" => [r#"{"plan":"pro","count":1200}"#, r#"{"plan":"basic"}"#],
+        }
+        .unwrap();
+        let mut app = App::new(df, "maps.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(1));
+        app
+    }
+
+    /// Three rows with a map column between two plain ones.
+    fn make_maps_app() -> App {
+        let df = df! {
+            "id" => [1i64, 2, 3],
+            "attrs" => [
+                Some(r#"{"plan":"pro","count":"1200"}"#),
+                Some(r#"{"plan":"basic","count":"80"}"#),
+                Some(r#"{"plan":"pro"}"#),
+            ],
+            "note" => ["a", "b", "c"],
+        }
+        .unwrap();
+        let mut app = App::new(df, "maps.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(1));
+        app
+    }
+
+    #[test]
+    fn u_on_a_map_column_lists_its_keys_and_on_another_column_its_values() {
+        let mut app = make_maps_app();
+        type_keys(&mut app, "u");
+        assert_eq!(app.mode, Mode::MapKeys);
+        let keys = app.map_keys.as_ref().unwrap();
+        assert_eq!((keys.column, keys.name.as_str()), (1, "attrs"));
+        assert_eq!(keys.current().unwrap().key, "plan");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.map_keys.is_none());
+        type_keys(&mut app, "lu");
+        assert_eq!(app.mode, Mode::UniqueValues);
+    }
+
+    #[test]
+    fn enter_on_a_key_makes_it_a_column_and_ticking_a_value_filters_the_rows() {
+        let mut app = make_maps_app();
+        type_keys(&mut app, "u");
+        press(&mut app, KeyCode::Enter);
+        // The key is a column now, drawn right after its map, and its values are open.
+        assert_eq!(app.headers, ["id", "attrs", "note", "attrs.plan"]);
+        assert_eq!(app.layout.display(), [0, 1, 3, 2]);
+        assert_eq!(app.state.selected_column(), Some(3));
+        assert_eq!(app.mode, Mode::UniqueValues);
+        assert_eq!(
+            app.unique_values.values,
+            [("pro".to_string(), 2), ("basic".to_string(), 1)]
+        );
+        // Tick pro and keep it: an ordinary filter on the new column.
+        type_keys(&mut app, " ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.filter.filters,
+            [("attrs.plan".to_string(), "= pro".to_string())]
+        );
+        assert_eq!(app.view.height(), 2);
+        // F clears it like any filter; the column stays.
+        type_keys(&mut app, "F");
+        assert_eq!(app.view.height(), 3);
+        assert_eq!(app.headers.len(), 4);
+    }
+
+    #[test]
+    fn c_in_the_key_list_adds_the_ticked_keys_as_columns_once() {
+        let mut app = make_maps_app();
+        type_keys(&mut app, "uac");
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.headers,
+            ["id", "attrs", "note", "attrs.plan", "attrs.count"]
+        );
+        // Both sit after the map, in the order of the list; the cursor is on the first.
+        assert_eq!(app.layout.display(), [0, 1, 4, 3, 2]);
+        assert_eq!(app.state.selected_column(), Some(3));
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("2 keys are now columns"));
+        // count holds whole numbers, so it is a number column: empty where it is missing.
+        assert_eq!(
+            app.view.column("attrs.count").unwrap().dtype(),
+            &DataType::Int64
+        );
+        assert_eq!(app.cell_value(2, 4), Some(None));
+        // Asking again adds nothing.
+        type_keys(&mut app, "hhuac");
+        assert_eq!(app.headers.len(), 5);
+    }
+
+    #[test]
+    fn c_in_the_value_viewer_makes_the_key_under_the_cursor_a_column() {
+        let mut app = make_maps_app();
+        press(&mut app, KeyCode::Enter);
+        draw(&mut app);
+        // count is the first key in the viewer.
+        type_keys(&mut app, "c");
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.headers.last().unwrap(), "attrs.count");
+        assert_eq!(app.state.selected_column(), Some(3));
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ attrs.count is now a column ")
+        );
+    }
+
+    #[test]
+    fn a_key_column_follows_the_rows_through_filters_and_is_saved_with_them() {
+        let mut app = make_maps_app();
+        app.add_filter("id", "> 1").unwrap();
+        assert_eq!(app.view.height(), 2);
+        // Added while filtered: every row of the table gets its value.
+        let col = app.add_key_column(1, "plan").unwrap();
+        assert_eq!(app.view.height(), 2);
+        assert_eq!(app.cell_value(0, col), Some(Some("basic".to_string())));
+        type_keys(&mut app, "F");
+        assert_eq!(app.cell_value(0, col), Some(Some("pro".to_string())));
+        // A grouped table has no maps to take a key from.
+        app.groupby.active = true;
+        assert_eq!(app.add_key_column(1, "count"), None);
+        assert!(app.status.as_deref().unwrap().contains("Ungroup first"));
+    }
+
+    #[test]
+    fn a_map_cell_is_drawn_as_pairs_and_not_as_json() {
+        let mut app = make_maps_app();
+        app.column_widths[1] = 40;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 10)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let (x, y) = cell_xy(&app, 0, 1);
+        let buffer = terminal.backend().buffer();
+        let cell: String = (x..x + 40).map(|x| buffer[(x, y)].symbol()).collect();
+        // The pairs come in the order the map is written (the viewer sorts them).
+        assert_eq!(cell.trim_end(), "plan: pro · count: 1200");
+        // What is copied stays the raw value.
+        type_keys(&mut app, "y");
+        assert_eq!(
+            crate::clipboard::cell_text(&app.view, 0, 1).unwrap(),
+            r#"{"plan":"pro","count":"1200"}"#
+        );
+    }
+
+    #[test]
+    fn enter_opens_the_value_of_the_cell_and_y_copies_from_it() {
+        let mut app = make_map_app();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::ValueView);
+        draw(&mut app);
+        let view = app.value_view.as_ref().unwrap();
+        assert_eq!(view.title, "attrs · row 1");
+        assert!(view.structured);
+        // The first key in order is count.
+        type_keys(&mut app, "y");
+        assert_eq!(app.status.as_deref(), Some(" ✓ Copied count "));
+        // The viewer takes the keys: j does not move the table.
+        type_keys(&mut app, "j");
+        assert_eq!(app.state.selected(), Some(0));
+        assert!(!app.is_typing());
+        type_keys(&mut app, "/");
+        assert!(app.is_typing());
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.value_view.is_none());
+    }
+
+    #[test]
+    fn enter_on_a_null_cell_says_null() {
+        let df = df!("a" => [None::<i64>, Some(2)]).unwrap();
+        let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.cell_value(0, 0), Some(None));
+        assert_eq!(app.cell_value(1, 0), Some(Some("2".to_string())));
+        assert_eq!(app.cell_value(2, 0), None);
+        let view = app.value_view.as_ref().unwrap();
+        assert!(view.null && view.raw.is_empty());
+    }
+
+    #[test]
+    fn a_double_click_opens_the_value_and_a_click_outside_closes_it() {
+        let mut app = make_map_app();
+        draw(&mut app);
+        let (x, y) = cell_xy(&app, 1, 1);
+        let release = |app: &mut App, x: u16, y: u16| {
+            mouse(
+                app,
+                event::MouseEventKind::Up(event::MouseButton::Left),
+                x,
+                y,
+            )
+        };
+        assert!(click(&mut app, x, y));
+        assert!(!release(&mut app, x, y));
+        assert_eq!(app.mode, Mode::Normal);
+        // The value opens when the second click is let go.
+        assert!(click(&mut app, x, y));
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(release(&mut app, x, y));
+        assert_eq!(app.mode, Mode::ValueView);
+        assert_eq!(app.value_view.as_ref().unwrap().title, "attrs · row 2");
+        assert!(app.drag_anchor.is_none());
+        draw(&mut app);
+        assert!(click(&mut app, 0, 0));
+        assert_eq!(app.mode, Mode::Normal);
+        // Two clicks on different cells are two clicks.
+        let (x2, y2) = cell_xy(&app, 0, 0);
+        click(&mut app, x, y);
+        release(&mut app, x, y);
+        click(&mut app, x2, y2);
+        release(&mut app, x2, y2);
+        assert_eq!(app.mode, Mode::Normal);
+        // A click, then at once a press on the same cell and a drag away: a
+        // selection, not a double click.
+        app.last_click = None;
+        click(&mut app, x2, y2);
+        release(&mut app, x2, y2);
+        click(&mut app, x2, y2);
+        assert!(drag(&mut app, x, y));
+        release(&mut app, x, y);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.selection(), Some((0, 1, 0, 1)));
+    }
+
+    #[test]
+    fn fitting_every_column_stops_at_the_limit_and_one_column_fits_whole() {
+        let long = "x".repeat(300);
+        let df = df!("id" => [1i64], "attrs" => [long.as_str()]).unwrap();
+        let mut app = App::new(df, "w.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(1));
+        type_keys(&mut app, "=");
+        assert_eq!(app.column_widths[1], crate::config::FIT_ALL_MAX_WIDTH);
+        assert_eq!(app.column_widths[0], crate::config::MIN_COLUMN_WIDTH);
+        // The cut value ends in the mark.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                crate::ui::ui(frame, &mut app, area);
+            })
+            .unwrap();
+        let (x, y) = cell_xy(&app, 0, 1);
+        let last = x + crate::config::FIT_ALL_MAX_WIDTH - 1;
+        assert_eq!(terminal.backend().buffer()[(last, y)].symbol(), "…");
+        // `_` on the column fits it to what the pane can show.
+        type_keys(&mut app, "_");
+        assert!(app.column_widths[1] > crate::config::FIT_ALL_MAX_WIDTH);
     }
 
     #[test]
