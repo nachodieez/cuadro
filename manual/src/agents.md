@@ -49,12 +49,12 @@ Re-run the `--skill` command after upgrading cuadro to pick up any changes.
 
 | Command | Does |
 |---|---|
-| `state` | Show the file, columns and their types, filters, sorts, hidden and pinned columns, cursor, and whether the result was cut (`partial`) |
+| `state` | Show the file, columns and their types, filters, sorts, hidden, folded and pinned columns, cursor, and whether the result was cut (`partial`). A folded column is a [map](maps.md) open as its key columns, or a key column of a map that is closed |
 | `rows '{"offset":0,"limit":50}'` | Return rows of the current view, up to 1,000 at a time, with every column, hidden ones too |
 | `filter '{"column":"region","query":"= North"}'` | Add a filter, like pressing <kbd>f</kbd>. Filters add up |
 | `clear_filters` | Remove every filter |
 | `sort '{"column":"amount","direction":"desc"}'` | Sort `asc` or `desc`, or `none` to drop that column's sort |
-| `goto '{"row":0,"column":"region"}'` | Move the cursor. Either part can be left out. Going to a hidden column shows it |
+| `goto '{"row":0,"column":"region"}'` | Move the cursor. Either part can be left out. Going to a hidden column shows it; going to a folded one is refused with the code `folded` |
 | `export '{"path":"/tmp/view.csv"}'` | Save the current view as CSV, the columns that are shown (needs a full path) |
 
 ### Tabs

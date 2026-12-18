@@ -46,8 +46,8 @@ Examples:
   cuadro ctl rows '{"offset":0,"limit":20}'
 
 Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pass):
-  state                                 file, columns and dtypes, filters, sorts, hidden
-                                        and pinned columns, cursor, partial
+  state                                 file, columns and dtypes, filters, sorts, hidden,
+                                        folded and pinned columns, cursor, partial
   rows           {"offset":0,"limit":50}
                                         rows of the current view, at most 1000 per call
   filter         {"column":"region","query":"= North"}
@@ -56,7 +56,9 @@ Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pas
   sort           {"column":"total_amount","direction":"desc"}
                                         asc or desc, or none to drop that column's sort
   goto           {"row":0,"column":"region"}
-                                        move the cursor; either key may be left out
+                                        move the cursor; either key may be left out. A
+                                        folded column (an open map, a key of a closed
+                                        one) is refused
   export         {"path":"/tmp/view.csv"}
                                         write the current view as CSV (absolute path)
   Methods that change the view return the new state, as `state` does.
@@ -427,12 +429,18 @@ fn state(app: &App) -> Value {
         })
         .collect();
     // `columns` lists every column; these say which are not drawn and which stay left.
+    // A folded column is a map open as its key columns, or a key column of a closed map.
     let hidden: Vec<&String> = app
-        .headers
-        .iter()
-        .enumerate()
-        .filter(|(c, _)| app.layout.hidden.contains(c))
-        .map(|(_, name)| name)
+        .layout
+        .hidden_shown()
+        .into_iter()
+        .filter_map(|c| app.headers.get(c))
+        .collect();
+    let mut folded: Vec<usize> = app.layout.folded.iter().copied().collect();
+    folded.sort_unstable();
+    let folded: Vec<&String> = folded
+        .into_iter()
+        .filter_map(|c| app.headers.get(c))
         .collect();
     let pinned: Vec<&String> = app
         .layout
@@ -456,6 +464,7 @@ fn state(app: &App) -> Value {
         "filters": filters,
         "sorts": sorts,
         "hidden": hidden,
+        "folded": folded,
         "pinned": pinned,
         "grouped": app.groupby.active,
         "cursor": cursor,
@@ -540,6 +549,17 @@ fn goto(app: &mut App, p: GotoParams) -> Result<String, Error> {
         return Err(err("invalid_params", "goto needs row, column or both"));
     }
     let col = p.column.as_deref().map(|c| column(app, c)).transpose()?;
+    if let Some(c) = col.filter(|c| app.layout.folded.contains(c)) {
+        let open = app.maps.folders.iter().find(|f| f.map == app.headers[c]);
+        let why = match open.and_then(|f| f.columns.first()) {
+            Some(key) => format!("it is open as its key columns, such as '{key}'"),
+            None => "it is a key of a map that is closed".to_string(),
+        };
+        return Err(err(
+            "folded",
+            format!("column '{}' is not drawn: {why}", app.headers[c]),
+        ));
+    }
     let height = app.view.height();
     if let Some(row) = p.row.filter(|&r| r >= height) {
         return Err(err(
@@ -1215,6 +1235,40 @@ mod tests {
             "a refused goto must not move"
         );
         assert_eq!(code(&call(&mut app, "goto", json!({}))), "invalid_params");
+    }
+
+    #[test]
+    fn goto_refuses_a_folded_column_and_state_names_it() {
+        let df = df! {
+            "order" => [1i64, 2],
+            "details" => [r#"{"channel":"web","items":2}"#, r#"{"channel":"app","items":1}"#],
+        }
+        .unwrap();
+        let mut app = App::new(df, "orders.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.open_map(1);
+        let s = &call(&mut app, "state", json!({}))["result"];
+        assert_eq!(s["folded"], json!(["details"]));
+        assert_eq!(s["hidden"], json!([]));
+        // The open map is not drawn: the cursor does not go there.
+        let reply = call(&mut app, "goto", json!({ "column": "details" }));
+        assert_eq!(code(&reply), "folded");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("details.channel"));
+        assert_ne!(app.state.selected_column(), Some(1));
+        // Closed, its key columns are the folded ones.
+        app.close_map(
+            app.headers
+                .iter()
+                .position(|h| h == "details.items")
+                .unwrap(),
+        );
+        let reply = call(&mut app, "goto", json!({ "column": "details.items" }));
+        assert_eq!(code(&reply), "folded");
+        let s = &call(&mut app, "state", json!({}))["result"];
+        assert_eq!(s["folded"], json!(["details.channel", "details.items"]));
     }
 
     #[test]

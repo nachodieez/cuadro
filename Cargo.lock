@@ -565,6 +565,7 @@ dependencies = [
  "dirs",
  "polars",
  "ratatui",
+ "rayon",
  "serde",
  "serde_json",
  "tempfile",

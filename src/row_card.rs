@@ -170,7 +170,8 @@ impl RowCard {
         table_column: Option<usize>,
     ) {
         let query = self.query.to_lowercase();
-        let hidden = (0..headers.len()).filter(|c| layout.hidden.contains(c));
+        let hidden =
+            (0..headers.len()).filter(|c| layout.hidden.contains(c) && !layout.folded.contains(c));
         self.fields = layout
             .display()
             .iter()

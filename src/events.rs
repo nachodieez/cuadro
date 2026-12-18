@@ -58,6 +58,10 @@ pub fn run_app(
             if !tabs.should_quit && tabs.app().columns_tick() {
                 draw(&mut tabs)?;
             }
+            // A map read off the screen's thread is in: do what it was read for.
+            if !tabs.should_quit && tabs.app().maps_tick() {
+                draw(&mut tabs)?;
+            }
             // A first q's notice goes when a second q would no longer close.
             if tabs.quit_tick() {
                 draw(&mut tabs)?;
@@ -524,6 +528,16 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('p') => open_chart(app),
             event::KeyCode::Char('i') if !app.df.is_empty() => app.open_columns_list(),
             event::KeyCode::Char('u') => open_unique_values(app),
+            event::KeyCode::Char('(') => {
+                if let Some(col) = app.state.selected_column() {
+                    app.open_map(col);
+                }
+            }
+            event::KeyCode::Char(')') => {
+                if let Some(col) = app.state.selected_column() {
+                    app.close_map(col);
+                }
+            }
             event::KeyCode::Char('w') => enter_export_mode(app),
             event::KeyCode::Char('T') => {
                 app.picker = Some(crate::theme_picker::ThemePicker::open(app.theme));
@@ -967,16 +981,19 @@ fn value_view_outcome(app: &mut App, outcome: crate::value_view::Outcome) {
         Outcome::Close => app.close_value_view(),
         Outcome::Copy { text, what } => app.copy_text(&text, &what),
         Outcome::Say(message) => app.status = Some(message),
-        Outcome::AsColumn(key) => {
+        Outcome::AsColumn(path) => {
             let Some(map_col) = app.value_view_col else {
                 return;
             };
-            if let Some(col) = app.add_key_column(map_col, &key) {
-                let name = app.headers[col].clone();
-                app.close_value_view();
-                app.state.select_column(Some(col));
-                app.status = Some(format!(" ✓ {name} is now a column "));
+            if !app.is_map_column(map_col) {
+                app.status = Some(format!(
+                    " ✗ {} is not a column of maps: its keys cannot become columns ",
+                    app.headers[map_col]
+                ));
+                return;
             }
+            app.close_value_view();
+            app.add_path_column(map_col, &path);
         }
     }
 }
@@ -1012,10 +1029,7 @@ fn map_keys_outcome(app: &mut App, outcome: crate::maps::Outcome) {
         }
         Outcome::Say(message) => app.status = Some(message),
         Outcome::AddColumns(keys) => {
-            let added: Vec<usize> = keys
-                .iter()
-                .filter_map(|key| app.add_key_column(map_col, key))
-                .collect();
+            let added = app.add_key_columns(map_col, &keys);
             if let Some(&first) = added.first() {
                 app.map_keys = None;
                 app.mode = Mode::Normal;
@@ -2232,7 +2246,7 @@ mod tests {
             ["id", "attrs", "note", "attrs.plan", "attrs.count"]
         );
         // Both sit after the map, in the order of the list; the cursor is on the first.
-        assert_eq!(app.layout.display(), [0, 1, 4, 3, 2]);
+        assert_eq!(app.layout.display(), [0, 1, 3, 4, 2]);
         assert_eq!(app.state.selected_column(), Some(3));
         assert!(app
             .status

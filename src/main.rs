@@ -153,7 +153,7 @@ pub(crate) fn parse_buf(
             .into_reader_with_file_handle(std::io::Cursor::new(buf))
             .finish()?,
     };
-    Ok(try_parse_date_columns(df))
+    Ok(try_parse_date_columns(nested_as_text(df)))
 }
 
 pub(crate) fn load_dataframe(
@@ -191,7 +191,47 @@ pub(crate) fn load_dataframe(
             }
         }
     };
-    Ok(try_parse_date_columns(df))
+    Ok(try_parse_date_columns(nested_as_text(df)))
+}
+
+/// A map or a list read from Parquet or NDJSON (a struct or list column) becomes its
+/// JSON text, as the same value arrives in a CSV, so the rest of cuadro sees a map or
+/// a list as text: drawn as pairs, its keys read and opened (`crate::maps`).
+pub(crate) fn nested_as_text(mut df: DataFrame) -> DataFrame {
+    let nested: Vec<String> = df
+        .get_columns()
+        .iter()
+        .filter(|c| c.dtype().is_nested())
+        .map(|c| c.name().to_string())
+        .collect();
+    for name in nested {
+        let text = df.column(&name).ok().and_then(json_text);
+        if let Some(text) = text {
+            let _ = df.with_column(text);
+        }
+    }
+    df
+}
+
+/// A nested column as one JSON text per row, written by polars' own JSON writer; an
+/// empty cell stays empty.
+fn json_text(column: &Column) -> Option<Column> {
+    const NAME: &str = "v";
+    let mut one = DataFrame::new(vec![column.clone().with_name(NAME.into())]).ok()?;
+    let mut buf = Vec::new();
+    JsonWriter::new(&mut buf)
+        .with_json_format(JsonFormat::JsonLines)
+        .finish(&mut one)
+        .ok()?;
+    let text = String::from_utf8(buf).ok()?;
+    let values: Vec<Option<String>> = text
+        .lines()
+        .map(|line| {
+            let value = line.strip_prefix("{\"v\":")?.strip_suffix('}')?;
+            (value != "null").then(|| value.to_string())
+        })
+        .collect();
+    (values.len() == column.len()).then(|| Column::new(column.name().clone(), values))
 }
 
 fn load_stdin(delimiter: Option<u8>) -> Result<DataFrame, Box<dyn std::error::Error>> {
@@ -629,6 +669,50 @@ mod tests {
     }
 
     // --- parse_delimiter ---
+
+    #[test]
+    fn an_unsigned_field_of_a_struct_keeps_every_digit_when_its_key_opens() {
+        let fields = [
+            Column::new("tracking".into(), [u64::MAX, 12_345_678_901_234_567]),
+            Column::new("channel".into(), ["web", "app"]),
+        ];
+        let details = StructChunked::from_columns("details".into(), 2, &fields).unwrap();
+        let df = DataFrame::new(vec![details.into_column()]).unwrap();
+        let df = nested_as_text(df);
+        let text = df.column("details").unwrap().str().unwrap().clone();
+        let read = crate::maps::read::read(&text);
+        let tracking = read.column("tracking").unwrap();
+        assert_eq!(tracking.dtype(), &DataType::UInt64);
+        let values: Vec<Option<u64>> = tracking.u64().unwrap().into_iter().collect();
+        assert_eq!(values, [Some(u64::MAX), Some(12_345_678_901_234_567)]);
+    }
+
+    #[test]
+    fn a_struct_or_list_column_loads_as_its_json_text() {
+        let ndjson = concat!(
+            r#"{"order":1,"details":{"channel":"web","total":12.5,"shipping":{"city":"Lyon"}},"tags":["gift","rush"]}"#,
+            "\n",
+            r#"{"order":2,"details":{"channel":"app","total":3,"shipping":{"city":"Porto"}},"tags":[]}"#,
+            "\n",
+            r#"{"order":3}"#,
+            "\n",
+        );
+        let df = parse_buf(ndjson.as_bytes().to_vec(), None).unwrap();
+        let details = df.column("details").unwrap();
+        assert_eq!(details.dtype(), &DataType::String);
+        let first = details.str().unwrap().get(0).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(first).unwrap();
+        assert_eq!(parsed["channel"], "web");
+        assert_eq!(parsed["shipping"]["city"], "Lyon");
+        assert!(crate::maps::is_map_column(details));
+        let tags = df.column("tags").unwrap();
+        assert_eq!(tags.str().unwrap().get(0), Some(r#"["gift","rush"]"#));
+        assert_eq!(tags.str().unwrap().get(1), Some("[]"));
+        // A row without the value has an empty cell.
+        assert_eq!(tags.str().unwrap().get(2), None);
+        assert_eq!(details.str().unwrap().get(2), None);
+        assert_eq!(df.column("order").unwrap().dtype(), &DataType::Int64);
+    }
 
     #[test]
     fn test_parse_delimiter_tab_escape() {

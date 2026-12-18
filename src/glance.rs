@@ -199,9 +199,7 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
                 .str()
                 .map(|t| crate::maps::summarize(t.into_iter()).keys.len())
                 .unwrap_or(0);
-            let word = if keys == 1 { " key" } else { " keys" };
-            let shape = Shape::Words(vec![Part::Value(count(keys)), Part::Word(word.to_string())]);
-            (info::distinct(series), shape)
+            return map_glance(series, keys);
         }
         Kind::Other => (info::distinct(series), Shape::Nothing),
     };
@@ -209,6 +207,16 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
         kind,
         distinct,
         shape,
+    }
+}
+
+/// The line of a map column whose keys were counted: `8 keys`.
+pub fn map_glance(series: &Series, keys: usize) -> Glance {
+    let word = if keys == 1 { " key" } else { " keys" };
+    Glance {
+        kind: Kind::Map,
+        distinct: info::distinct(series),
+        shape: Shape::Words(vec![Part::Value(count(keys)), Part::Word(word.to_string())]),
     }
 }
 
@@ -548,7 +556,9 @@ impl App {
     }
 
     fn columns_unread(&self) -> bool {
-        (0..self.columns_view.profile.len()).any(|col| self.column_glance(col).is_none())
+        (0..self.columns_view.profile.len())
+            .filter(|col| !self.layout.folded.contains(col))
+            .any(|col| self.column_glance(col).is_none())
     }
 
     /// Reads the lines not read yet, those on screen first, until `budget` is spent (one
@@ -567,7 +577,7 @@ impl App {
             .collect();
         let mut done = false;
         for col in order {
-            if self.column_glance(col).is_some() {
+            if self.column_glance(col).is_some() || self.layout.folded.contains(&col) {
                 continue;
             }
             if done && start.elapsed() >= budget {
@@ -582,7 +592,17 @@ impl App {
             else {
                 continue;
             };
-            let line = glance(&series, kind);
+            // A map's keys are counted by the reader, which reads every row once and
+            // keeps what it found; a large map is read off the screen's thread, and its
+            // line waits for it.
+            let line = if kind == Kind::Map && !self.groupby.active {
+                match self.map_read(col, crate::maps::Then::List) {
+                    Some(read) => map_glance(&series, read.keys.len()),
+                    None => continue,
+                }
+            } else {
+                glance(&series, kind)
+            };
             let chosen = self.info.chosen.get(&self.headers[col]).copied();
             self.columns_view
                 .read
@@ -616,14 +636,16 @@ impl App {
         self.read_columns(OPEN_BUDGET);
     }
 
-    /// `a` in the list: every hidden column shown again, each where it was.
+    /// `a` in the list: every hidden column shown again, each where it was. A key
+    /// column of a closed map stays folded away with its map.
     pub fn show_all_columns(&mut self) {
-        let n = self.layout.hidden.len();
+        let hidden = self.layout.hidden_shown();
+        let n = hidden.len();
         if n == 0 {
             self.status = Some(" No column is hidden ".to_string());
             return;
         }
-        for col in self.layout.hidden.clone() {
+        for col in hidden {
             self.show_column(col);
         }
         let columns = if n == 1 { "column" } else { "columns" };
@@ -641,7 +663,10 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     };
     app.refresh_columns_list();
     let rows = app.columns_view.rows;
-    let total = app.columns_view.profile.len();
+    // A column folded away by a map is not in the list.
+    let total = (0..app.columns_view.profile.len())
+        .filter(|c| !app.layout.folded.contains(c))
+        .count();
     let names: Vec<(String, &'static str)> = app
         .columns_view
         .profile
@@ -657,7 +682,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let shape_need = if app.columns_view.wide {
         SHAPE_MAX
     } else {
-        (0..total)
+        (0..app.columns_view.profile.len())
             .filter_map(|col| app.column_glance(col))
             .map(|g| natural_width(&g.shape))
             .max()

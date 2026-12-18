@@ -41,6 +41,42 @@ fn fit_text(text: &str, width: usize) -> String {
     cut
 }
 
+/// A column's name in its header, `width` cells wide, and whether it fits whole. The
+/// first `folder` characters of a key column's name are its map's part (`details.` in
+/// `details.channel`): drawn `dim`, and cut first, from their start, when the name does
+/// not fit, so the key stays readable (`…ls.channel`, then `…channel`).
+fn header_line(
+    label: String,
+    folder: Option<usize>,
+    width: usize,
+    dim: Style,
+) -> (Line<'static>, bool) {
+    let total = label.chars().count();
+    let Some(part) = folder.filter(|&p| p > 0 && p < total) else {
+        let fits = total <= width;
+        return (Line::from(label), fits);
+    };
+    let map: String = label.chars().take(part).collect();
+    let key: String = label.chars().skip(part).collect();
+    if total <= width {
+        return (
+            Line::from(vec![Span::styled(map, dim), Span::raw(key)]),
+            true,
+        );
+    }
+    let key_width = total - part;
+    if key_width < width {
+        let keep = width - key_width - 1;
+        let tail: String = map.chars().skip(part - keep).collect();
+        let line = Line::from(vec![
+            Span::styled(format!("{ELLIPSIS}{tail}"), dim),
+            Span::raw(key),
+        ]);
+        return (line, true);
+    }
+    (Line::from(fit_text(&key, width)), key_width <= width)
+}
+
 /// One cell of the table, `width` cells wide.
 ///
 /// None → muted ∅ glyph so a real null is distinguishable from an empty-string cell.
@@ -207,8 +243,8 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
     let header_cells = Row::new(vis_cols.iter().zip(&numeric).zip(&vis_widths).map(
         |((&i, &numeric), &width)| {
             let label = app.header_label(i);
-            let fits = label.chars().count() <= width as usize;
-            let line = Line::from(label);
+            let dim = Style::default().fg(theme.fg_dim);
+            let (line, fits) = header_line(label, app.folder_part(i), width as usize, dim);
             Cell::from(if numeric && fits {
                 line.right_aligned()
             } else {
@@ -536,6 +572,7 @@ const NORMAL_KEYS: &[(&str, &str, u8)] = &[
     ("p", "Chart", 2),
     ("i", "Inspector", 4),
     ("u", "Unique", 8),
+    ("(", "Open", 1),
     ("y", "Copy", 7),
     ("w", "Export", 5),
     ("?", "Help", 10),
@@ -1330,6 +1367,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Click / drag", "Place the cursor / select"),
         Line::raw(""),
         section("Maps (columns of key and value)"),
+        key("(", "Open the map: its keys become columns in its place"),
+        key("", "  the keys in 10% of the rows or more, at most 30; the"),
+        key("", "  rest in one map.… column, which ( opens too; ( on a"),
+        key("", "  key that holds maps opens it one level deeper"),
+        key(")", "On a key: close its map, the map is back (U undoes)"),
         key(
             "Enter",
             "One map: a line per key; / narrows, c makes a key a column",
@@ -2310,5 +2352,50 @@ mod chart_status_tests {
         );
         // Last of all, the filters lose their end.
         assert_eq!(at(50), " Histogram · log X | stat… | first 3,000 rows only");
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    fn parts(label: &str, folder: Option<usize>, width: usize) -> (Vec<(String, bool)>, bool) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let (line, fits) = header_line(label.to_string(), folder, width, dim);
+        let spans = line
+            .spans
+            .iter()
+            .map(|s| (s.content.to_string(), s.style == dim))
+            .collect();
+        (spans, fits)
+    }
+
+    #[test]
+    fn a_key_columns_map_part_is_dim_and_cut_first() {
+        let name = "details.shipping.method";
+        let pair = |text: &str, dim: bool| (text.to_string(), dim);
+        assert_eq!(
+            parts(name, Some(17), 30),
+            (
+                vec![pair("details.shipping.", true), pair("method", false)],
+                true
+            )
+        );
+        // Narrow: the map's part loses its start first; the key stays whole.
+        assert_eq!(
+            parts(name, Some(17), 12),
+            (vec![pair("…ping.", true), pair("method", false)], true)
+        );
+        assert_eq!(
+            parts(name, Some(17), 7),
+            (vec![pair("…", true), pair("method", false)], true)
+        );
+        // Narrower than the key: the key is cut as any name is.
+        assert_eq!(parts(name, Some(17), 4), (vec![pair("met…", false)], false));
+        // Any other column is one plain span.
+        assert_eq!(
+            parts("customer", None, 5),
+            (vec![pair("customer", false)], false)
+        );
     }
 }

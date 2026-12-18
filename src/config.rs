@@ -39,6 +39,19 @@ pub const MAX_COPY_CELLS: usize = 200_000;
 /// A Markdown table longer than this is not something to paste into a note.
 pub const MAX_MARKDOWN_ROWS: usize = 500;
 
+/// `(` opens the keys of a map found in at least this share of the rows, in percent…
+pub const MAP_OPEN_SHARE: usize = 10;
+/// …and at most this many of them; the other keys stay together in one `map.…` column.
+/// A map with this many keys or fewer is never taken for a map keyed by data.
+pub const MAP_OPEN_MAX: usize = 30;
+/// A map with more distinct keys than this is keyed by data (ids, dates, codes), and so
+/// is one with more than [`MAP_OPEN_MAX`] keys mostly written like data: its keys are
+/// counted, never made columns all at once.
+pub const MAP_DATA_KEYS: usize = 200;
+/// A map column whose text is longer than this (in bytes) is read off the screen's
+/// thread, with a `reading …` line; a shorter one is read at once.
+pub const MAP_READ_BACKGROUND_BYTES: usize = 8 << 20;
+
 /// How long the event loops wait for a key before answering waiting `cuadro ctl`
 /// requests: an idle TUI wakes 20 times a second, and a request waits at most this long.
 pub const CTL_POLL: std::time::Duration = std::time::Duration::from_millis(50);

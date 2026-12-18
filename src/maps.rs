@@ -2,15 +2,15 @@
 //!
 //! A result often carries a column of key and value pairs, so that one column can hold
 //! what would otherwise be many. In the file such a value is one long line of
-//! `{"k":"v",...}`. This module makes it readable at three distances:
+//! `{"k":"v",...}`. This module makes it readable at several distances:
 //!
 //! - one cell in the table: [`preview`] gives the first pairs, drawn as `k: v · k: v`;
 //! - one map: the value viewer ([`crate::value_view`]) lists every key;
-//! - every map of a column: [`summarize`] counts the keys over all rows, shown by the
-//!   [`KeyList`] popup, and [`key_column`] turns one key into a column of its own.
-//!
-//! Only the top level of a map is taken apart: a nested map or list is treated as one
-//! value, written as JSON.
+//! - every map of a column: [`read::read`] parses each map once and makes a typed
+//!   column of every key; the [`KeyList`] popup shows the keys with their counts;
+//! - a map as a folder of columns ([`fold`]): `(` shows its keys as columns in its
+//!   place, `)` puts the map back. A key that holds maps opens the same way, one level
+//!   deeper (`details.shipping.method`).
 
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -25,6 +25,10 @@ use ratatui::{
 use serde::de::{Deserializer as _, MapAccess, Visitor};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+pub mod fold;
+pub mod read;
 
 /// Rows looked at to decide whether a column holds maps.
 const SAMPLE_ROWS: usize = 50;
@@ -71,10 +75,16 @@ fn read_pairs(text: &str, budget: usize) -> Option<(Vec<(String, String)>, bool)
             let mut used = 0;
             while let Some(key) = map.next_key::<String>()? {
                 let value = match map.next_value::<Value>()? {
-                    Value::Object(inner) => format!("{{{} keys}}", inner.len()),
-                    Value::Array(items) => format!("[{} items]", items.len()),
+                    Value::Object(inner) => format!("{{{}}}", counted(inner.len(), "key")),
+                    Value::Array(items) => format!("[{}]", counted(items.len(), "item")),
                     scalar => value_text(&scalar),
                 };
+                // A key written twice has the value written last, as the reader and
+                // the value viewer take it, in the place it was first written.
+                if let Some(pair) = self.pairs.iter_mut().find(|(k, _)| *k == key) {
+                    pair.1 = value;
+                    continue;
+                }
                 used += key.chars().count() + value.chars().count() + 5;
                 self.pairs.push((key, value));
                 if used >= self.budget {
@@ -119,23 +129,133 @@ pub fn pairs(text: &str) -> Option<Vec<(String, Value)>> {
     }
 }
 
+/// `1 key`, `3 keys`, `1,204 items`.
+fn counted(n: usize, what: &str) -> String {
+    let n_text = crate::app::group_digits(&n.to_string());
+    if n == 1 {
+        format!("{n_text} {what}")
+    } else {
+        format!("{n_text} {what}s")
+    }
+}
+
+/// A map with no keys: `{}`.
+fn is_empty_map(text: &str) -> bool {
+    text.trim()
+        .strip_prefix('{')
+        .and_then(|t| t.strip_suffix('}'))
+        .is_some_and(|inside| inside.trim().is_empty())
+}
+
 /// Whether a column holds maps: a text column where nearly every value of a sample is a
-/// JSON object with at least one key.
+/// JSON object, an empty one (`{}`) included, and at least one has a key.
 pub fn is_map_column(column: &Column) -> bool {
     let series = column.as_materialized_series();
     let Ok(text) = series.str() else {
         return false;
     };
     let sample: Vec<&str> = text.into_iter().flatten().take(SAMPLE_ROWS).collect();
-    let maps = sample.iter().filter(|t| preview(t, 1).is_some()).count();
-    !sample.is_empty() && maps * 10 >= sample.len() * 9
+    let with_keys = sample.iter().filter(|t| preview(t, 1).is_some()).count();
+    let empty = sample.iter().filter(|t| is_empty_map(t)).count();
+    with_keys > 0 && (with_keys + empty) * 10 >= sample.len() * 9
+}
+
+/// The name of the column of `key` in the map `map`: `map.key`, or `map["key"]` when the
+/// key is not a plain word (it is empty, or holds a dot, a blank, a slash, a quote or a
+/// bracket, or it is `…`, which would be the name of the map's other keys), so that a
+/// name always reads back as one path.
+pub fn key_name(map: &str, key: &str) -> String {
+    let odd = |c: char| matches!(c, '.' | '/' | '"' | '\'' | '[' | ']') || c.is_whitespace();
+    if key.is_empty() || key == "…" || key.chars().any(odd) {
+        quoted_key_name(map, key)
+    } else {
+        format!("{map}.{key}")
+    }
+}
+
+/// `map["key"]`: the spelling of a key that is not a plain word, and of a key whose
+/// plain name a column of the table already has.
+pub fn quoted_key_name(map: &str, key: &str) -> String {
+    let quoted = serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\""));
+    format!("{map}[{quoted}]")
+}
+
+/// The name of the column holding the keys of `map` that `(` did not open.
+pub fn rest_name(map: &str) -> String {
+    format!("{map}.…")
+}
+
+/// One map opened as columns: the map's place in the table holds these instead.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Folder {
+    /// The column opened: a map column, a key column that holds maps, or a `map.…`
+    /// column.
+    pub map: String,
+    /// The columns shown in its place, in order: its keys, then the `map.…` column
+    /// when some keys were left in it.
+    pub columns: Vec<String>,
+    /// How many of `columns` are keys.
+    pub keys: usize,
+}
+
+/// What a map is read for: what to do once its read is in.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Then {
+    /// `(`: open it.
+    Open,
+    /// `u`: show its keys.
+    Keys,
+    /// `c` in the value viewer: make the key at this path a column.
+    Path(Vec<String>),
+    /// The column list: draw its line. Never waits for its turn: the list asks again.
+    List,
+}
+
+/// A map being read off the screen's thread.
+pub struct Job {
+    /// The map column.
+    pub name: String,
+    pub rx: std::sync::mpsc::Receiver<read::MapRead>,
+}
+
+/// The maps of a table: what was read, what is open.
+pub struct MapsState {
+    /// What the reader found in each map column, by the column's name. Kept for the
+    /// life of the tab, so opening, closing and undoing read nothing again.
+    pub reads: HashMap<String, Arc<read::MapRead>>,
+    /// The read running off the screen's thread, if any: one at a time.
+    pub job: Option<Job>,
+    /// What was asked of maps not read yet, by the map's name, in the order it was
+    /// asked: done once its read is in, or dropped when the column is no longer drawn
+    /// then.
+    pub waiting: Vec<(String, Then)>,
+    /// The maps open as columns, in the order they were opened.
+    pub folders: Vec<Folder>,
+    /// The `map.…` columns: name → the map and the keys it holds.
+    pub rest: HashMap<String, (String, Vec<String>)>,
+    /// A map whose text is longer than this is read off the screen's thread.
+    pub background_from: usize,
+}
+
+impl Default for MapsState {
+    fn default() -> Self {
+        Self {
+            reads: HashMap::new(),
+            job: None,
+            waiting: Vec::new(),
+            folders: Vec::new(),
+            rest: HashMap::new(),
+            background_from: crate::config::MAP_READ_BACKGROUND_BYTES,
+        }
+    }
 }
 
 /// One key of a map column, over all the rows looked at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeySummary {
     pub key: String,
-    /// Rows whose map has the key.
+    /// Rows whose map has a value under the key: not `null`, not an empty text. A key
+    /// that is always `null` or empty is listed with 0.
     pub rows: usize,
     /// Different values under the key, counted up to [`MAX_DISTINCT`].
     pub distinct: usize,
@@ -155,7 +275,8 @@ pub struct Summary {
     pub maps: usize,
 }
 
-/// Count the keys of every map in a column.
+/// Count the keys of every map in a column: every key found, and under each the rows
+/// with a value that is not `null` and not an empty text, as [`read::MapRead`] counts.
 pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
     let mut found: HashMap<String, (usize, HashMap<String, usize>)> = HashMap::new();
     let mut summary = Summary::default();
@@ -167,6 +288,9 @@ pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
         summary.maps += 1;
         for (key, value) in map {
             let (rows, values) = found.entry(key).or_default();
+            if value.is_null() || value.as_str() == Some("") {
+                continue;
+            }
             *rows += 1;
             let text = value_text(&value);
             if values.len() < MAX_DISTINCT || values.contains_key(&text) {
@@ -196,48 +320,6 @@ pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
         .keys
         .sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| a.key.cmp(&b.key)));
     summary
-}
-
-/// The values of one key over a column of maps, as a column named `name`: empty where
-/// the row has no map or the map has no such key.
-///
-/// The column is whole numbers when every value is one, decimal numbers when every
-/// value is a JSON number, and text otherwise. Text that only looks like a number
-/// becomes one when writing it back gives the same text, so `"007"` stays `007`.
-pub fn key_column<'a>(
-    name: &str,
-    key: &str,
-    values: impl Iterator<Item = Option<&'a str>>,
-) -> Column {
-    let found: Vec<Option<Value>> = values
-        .map(|value| {
-            value
-                .and_then(pairs)?
-                .into_iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v)
-                .filter(|v| !v.is_null())
-        })
-        .collect();
-    let present = || found.iter().flatten();
-    let whole = |v: &Value| match v {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.parse::<i64>().ok().filter(|n| n.to_string() == *s),
-        _ => None,
-    };
-    if present().next().is_some() && present().all(|v| whole(v).is_some()) {
-        let numbers: Vec<Option<i64>> = found.iter().map(|v| v.as_ref().and_then(whole)).collect();
-        return Column::new(name.into(), numbers);
-    }
-    if present().next().is_some() && present().all(Value::is_number) {
-        let numbers: Vec<Option<f64>> = found
-            .iter()
-            .map(|v| v.as_ref().and_then(Value::as_f64))
-            .collect();
-        return Column::new(name.into(), numbers);
-    }
-    let texts: Vec<Option<String>> = found.iter().map(|v| v.as_ref().map(value_text)).collect();
-    Column::new(name.into(), texts)
 }
 
 /// What a key or a click in the key list asks of the caller.
@@ -540,15 +622,22 @@ impl KeyList {
 
         frame.render_widget(Clear, popup);
         let maps = self.summary.maps;
+        let digits = |n: usize| crate::app::group_digits(&n.to_string());
         let counted = if self.query.is_empty() {
-            format!("{} keys", self.summary.keys.len())
+            counted(self.summary.keys.len(), "key")
         } else {
-            format!("{} of {} keys", self.shown.len(), self.summary.keys.len())
+            format!(
+                "{} of {}",
+                digits(self.shown.len()),
+                counted(self.summary.keys.len(), "key")
+            )
         };
         let block = Block::default()
             .title(format!(
-                " Keys of {} · {} · {} rows with a map ",
-                self.name, counted, maps
+                " Keys of {} · {} · {} with a map ",
+                self.name,
+                counted,
+                counted_rows(maps)
             ))
             .title_style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
             .borders(Borders::ALL)
@@ -580,9 +669,9 @@ impl KeyList {
                     key.rows as f64 * 100.0 / maps as f64
                 };
                 let distinct = if key.distinct >= MAX_DISTINCT {
-                    format!("{MAX_DISTINCT}+")
+                    format!("{}+", digits(MAX_DISTINCT))
                 } else {
-                    key.distinct.to_string()
+                    digits(key.distinct)
                 };
                 let mark = if self.ticked.contains(&key.key) {
                     "[x]"
@@ -592,10 +681,10 @@ impl KeyList {
                 let row = Row::new([
                     Cell::from(mark).style(Style::default().fg(theme.fg_dim)),
                     Cell::from(key.key.clone()),
-                    Cell::from(Line::from(key.rows.to_string()).right_aligned()),
+                    Cell::from(Line::from(digits(key.rows)).right_aligned()),
                     Cell::from(Line::from(format!("{share:.0}%")).right_aligned()),
                     Cell::from(Line::from(distinct).right_aligned()),
-                    Cell::from(format!("{} ({})", key.top, key.top_rows))
+                    Cell::from(format!("{} ({})", key.top, digits(key.top_rows)))
                         .style(Style::default().fg(theme.fg_dim)),
                 ]);
                 if i == self.cursor {
@@ -610,7 +699,7 @@ impl KeyList {
             [
                 Constraint::Length(3),
                 Constraint::Min(16),
-                Constraint::Length(8),
+                Constraint::Length(10),
                 Constraint::Length(6),
                 Constraint::Length(7),
                 Constraint::Min(20),
@@ -644,6 +733,11 @@ impl KeyList {
             hint_area,
         );
     }
+}
+
+/// `1 row`, `2,000 rows`.
+fn counted_rows(n: usize) -> String {
+    counted(n, "row")
 }
 
 /// The spans of a map cell cut to `width` cells: `key: value · key: value …`, with the
@@ -728,6 +822,22 @@ mod tests {
     }
 
     #[test]
+    fn a_key_written_twice_is_drawn_once_with_its_last_value() {
+        let text = r#"{"channel":"web","items":2,"channel":"app"}"#;
+        let pairs = preview(text, 100).unwrap();
+        assert_eq!(
+            pairs,
+            [
+                ("channel".to_string(), "app".to_string()),
+                ("items".to_string(), "2".to_string())
+            ]
+        );
+        let read = read::read(&StringChunked::new("m".into(), [text]));
+        let channel = read.column("channel").unwrap().str().unwrap().get(0);
+        assert_eq!(channel, Some("app"));
+    }
+
+    #[test]
     fn only_a_json_object_with_keys_is_a_map() {
         for text in ["", "plain", "[1,2]", "{}", "{not json}", "42", r#""{}""#] {
             assert_eq!(preview(text, 100), None, "{text}");
@@ -776,9 +886,36 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_counts_rows_with_a_value_as_the_reader_does() {
+        let maps = [
+            Some(r#"{"a":1,"coupon":null}"#),
+            Some(r#"{"a":2,"coupon":""}"#),
+            Some(r#"{"a":3,"coupon":"SPRING"}"#),
+            Some(r#"{"a":4,"gift":null}"#),
+        ];
+        let rows = |summary: &Summary| -> Vec<(String, usize)> {
+            summary
+                .keys
+                .iter()
+                .map(|k| (k.key.clone(), k.rows))
+                .collect()
+        };
+        let counted = summarize(maps.into_iter());
+        let expected = [
+            ("a".to_string(), 4),
+            ("coupon".to_string(), 1),
+            ("gift".to_string(), 0),
+        ];
+        assert_eq!(rows(&counted), expected);
+        let read = read::read(&StringChunked::new("m".into(), maps));
+        assert_eq!(rows(&read.summary(None).unwrap()), expected);
+    }
+
+    #[test]
     fn a_key_becomes_a_column_with_empty_cells_where_it_is_missing() {
-        let plan = key_column("attrs.plan", "plan", MAPS.into_iter());
-        assert_eq!(plan.name().as_str(), "attrs.plan");
+        let text = StringChunked::new("attrs".into(), MAPS);
+        let read = read::read(&text);
+        let plan = read.column("plan").unwrap();
         assert_eq!(plan.dtype(), &DataType::String);
         let values: Vec<Option<&str>> = plan.str().unwrap().into_iter().collect();
         assert_eq!(
@@ -793,29 +930,57 @@ mod tests {
             ]
         );
         // Text that is a whole number becomes a number column.
-        let count = key_column("attrs.count", "count", MAPS.into_iter());
+        let count = read.column("count").unwrap();
         assert_eq!(count.dtype(), &DataType::Int64);
         let values: Vec<Option<i64>> = count.i64().unwrap().into_iter().collect();
         assert_eq!(values, [Some(1200), Some(80), Some(80), None, None, None]);
     }
 
     #[test]
-    fn numbers_keep_their_text_unless_it_survives_the_round_trip() {
+    fn numbers_keep_their_text_unless_they_are_written_as_numbers() {
         let column = |values: &[&str]| {
-            key_column("k", "k", values.iter().map(|v| Some(*v)))
-                .dtype()
-                .clone()
+            let text = StringChunked::new("m".into(), values);
+            read::read(&text).column("k").unwrap().dtype().clone()
         };
         assert_eq!(
             column(&[r#"{"k":"007"}"#, r#"{"k":"12"}"#]),
             DataType::String
         );
-        assert_eq!(column(&[r#"{"k":"12.50"}"#]), DataType::String);
+        assert_eq!(column(&[r#"{"k":"12.50"}"#]), DataType::Float64);
         assert_eq!(column(&[r#"{"k":12.5}"#, r#"{"k":3}"#]), DataType::Float64);
         assert_eq!(column(&[r#"{"k":12}"#, r#"{"k":"3"}"#]), DataType::Int64);
-        assert_eq!(column(&[r#"{"k":true}"#]), DataType::String);
-        // A key that no row has is an empty text column.
-        assert_eq!(column(&[r#"{"other":1}"#]), DataType::String);
+        assert_eq!(column(&[r#"{"k":true}"#]), DataType::Boolean);
+    }
+
+    #[test]
+    fn an_empty_map_counts_as_a_map_and_a_key_is_named_by_its_path() {
+        let half = Column::new(
+            "extra".into(),
+            [r#"{"note":"gift"}"#, "{}", "{}", r#"{"note":"rush"}"#],
+        );
+        assert!(is_map_column(&half));
+        let only_empty = Column::new("e".into(), ["{}", "{ }"]);
+        assert!(!is_map_column(&only_empty));
+        assert_eq!(key_name("details", "total"), "details.total");
+        assert_eq!(key_name("details", "gift wrap"), r#"details["gift wrap"]"#);
+        assert_eq!(key_name("details", "a.b"), r#"details["a.b"]"#);
+        assert_eq!(key_name("details", ""), r#"details[""]"#);
+        assert_eq!(
+            key_name("details", r#"say "hi""#),
+            r#"details["say \"hi\""]"#
+        );
+        assert_eq!(key_name("details", "x/y"), r#"details["x/y"]"#);
+        assert_eq!(key_name("details", "P-0015"), "details.P-0015");
+        assert_eq!(rest_name("details"), "details.…");
+        // A key named `…` never takes the name of the map's other keys.
+        assert_eq!(key_name("details", "…"), r#"details["…"]"#);
+    }
+
+    #[test]
+    fn a_nested_map_of_one_key_says_key() {
+        let pairs = preview(r#"{"shipping":{"city":"Lyon"},"tags":["gift"]}"#, 100).unwrap();
+        assert_eq!(pairs[0].1, "{1 key}");
+        assert_eq!(pairs[1].1, "[1 item]");
     }
 
     #[test]
@@ -916,6 +1081,26 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn the_key_list_writes_counts_with_thousands_separators() {
+        let maps: Vec<String> = (0..2_000)
+            .map(|i| format!(r#"{{"order":{i},"channel":"web"}}"#))
+            .collect();
+        let refs: Vec<Option<&str>> = maps.iter().map(|m| Some(m.as_str())).collect();
+        // Counted as the app counts them: by the reader.
+        let read = read::read(&StringChunked::new("details".into(), refs));
+        let mut list = KeyList::new(0, "details".to_string(), read.summary(None).unwrap());
+        let screen = draw(&mut list);
+        assert!(
+            screen.contains("Keys of details · 2 keys · 2,000 rows with a map"),
+            "{screen}"
+        );
+        let order = screen.lines().find(|l| l.contains("order")).unwrap();
+        assert!(order.contains("2,000"), "{order}");
+        let channel = screen.lines().find(|l| l.contains("channel")).unwrap();
+        assert!(channel.contains("web (2,000)"), "{channel}");
     }
 
     #[test]

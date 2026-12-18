@@ -64,8 +64,7 @@ name,qty
 solitary,7
 CSV
 
-# A list-typed column: CsvWriter rejects nested dtypes mid-write, which is the
-# failure path that must not destroy an existing destination file.
+# A list-typed column: it loads as its JSON text, so it is saved as that text.
 cat > "$QA_TMP/nested.ndjson" <<'JSON'
 {"a": 1, "b": [1, 2]}
 {"a": 2, "b": [3]}
@@ -86,6 +85,54 @@ with open(sys.argv[1], "w") as f:
     f.write("ord_2,12|75|3|48|64|20,short note\n")
     f.write(f"ord_3,6.34|3.32|-3|ord_12|2025-03-01,{wide}\n")
     f.write('ord_4,"",""\n')
+PY
+
+# A shop's orders with maps (2,000 rows): `details` holds channel, items and total in
+# every row (total as text with decimals), a nested `shipping` map in 90%, `gift wrap`
+# in 30%, a coupon in 4% and a gift note in 1%; `qty_by_product` is keyed by product
+# codes; `extra_b` is a map in half the rows and `{}` in the rest; `meta` holds JSON
+# inside a text; `latency` is a record of three percentiles; `device` holds an app
+# version written as text (`1.10` beside `2.0-beta`), a parcel number past the signed
+# 64-bit range and a promo code that is always null. The same orders as NDJSON, where
+# `details` is a real nested object.
+python3 - "$QA_TMP/shop_maps.csv" "$QA_TMP/shop_maps.ndjson" <<'PY'
+import csv, json, random, sys
+random.seed(7)
+names = ["ana", "ben", "cai", "dov", "eli", "fay", "gus", "hal", "ida", "jo"]
+rows = []
+for i in range(2000):
+    d = {"channel": random.choice(["web", "web", "app", "store"]),
+         "items": random.randint(1, 6),
+         "total": f"{random.randint(5, 300)}.{random.randint(0, 99):02d}"}
+    if i % 10 != 9:
+        d["shipping"] = {"method": random.choice(["post", "pickup", "courier"]),
+                         "days": random.randint(0, 5)}
+    if i % 10 < 3:
+        d["gift wrap"] = random.choice(["yes", "no"])
+    if i % 25 == 4:
+        d["coupon"] = random.choice(["SPRING", "WELCOME"])
+    if i % 100 == 42:
+        d["gift_note"] = "Happy birthday"
+    codes = random.sample(range(1, 301), random.randint(1, 3))
+    qty = {f"P-{c:04d}": random.randint(1, 4) for c in sorted(codes)}
+    extra = {"note": random.choice(["leave at door", "call first"])} if i % 2 == 0 else {}
+    meta = {"source": json.dumps({"site": random.choice(["shop", "blog"]), "page": random.randint(1, 9)})}
+    latency = {"p50": random.randint(10, 40), "p90": random.randint(40, 90), "p99": random.randint(90, 300)}
+    device = {"app_ver": ["1.10", "1.9", "1.1", "2.0-beta"][i % 4],
+              "tracking": 18446744073709551615 - i, "promo": None}
+    rows.append({"order_id": 5000 + i, "order_date": f"2026-03-{1 + i % 28:02d}",
+                 "customer": names[i % 10], "amount": round(random.uniform(5, 300), 2),
+                 "details": d, "qty_by_product": qty, "extra_b": extra, "meta": meta,
+                 "latency": latency, "device": device})
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(list(rows[0].keys()))
+    for r in rows:
+        w.writerow([json.dumps(v, separators=(",", ":")) if isinstance(v, dict) else v
+                    for v in r.values()])
+with open(sys.argv[2], "w") as f:
+    for r in rows[:300]:
+        f.write(json.dumps({k: r[k] for k in ["order_id", "customer", "details"]}) + "\n")
 PY
 
 # Helpers
@@ -2311,9 +2358,10 @@ send "s" 0.30      # add a sort on top
 assert_contains "P/sorted-bar-has-w" "Export"
 quit
 
-# P10: a failed export must not destroy the file it was overwriting. CsvWriter emits
-# the header before rejecting a nested column, so an in-place write would truncate.
+# P10: a failed export must not destroy the file it was overwriting: the CSV is written
+# beside it first. A folder in the way of that file makes the write fail.
 printf 'keep,me\n1,2\n' > "$QA_TMP/precious.csv"
+mkdir -p "$QA_TMP/precious.csv.tmp"
 start_app "$QA_TMP/nested.ndjson"
 send "w" 0.25
 clear_line
@@ -2323,6 +2371,15 @@ enter 0.50
 assert_contains  "P/nested-write-fails"     "Export failed"
 assert_file_head "P/nested-target-survives" "$QA_TMP/precious.csv" "keep,me"
 assert_file_lines "P/nested-target-intact"  "$QA_TMP/precious.csv" 2
+# P10b: a list read from NDJSON is its JSON text, so it is saved as that text.
+rmdir "$QA_TMP/precious.csv.tmp"
+send "w" 0.25
+clear_line
+send "$QA_TMP/nested.csv" 0.30
+enter 0.50
+assert_file_head "P/nested-list-as-text" "$QA_TMP/nested.csv" "a,b"
+assert_file_lines "P/nested-list-rows"   "$QA_TMP/nested.csv" 3
+if grep -q '"\[1,2\]"' "$QA_TMP/nested.csv"; then ok "P/nested-list-json"; else bad "P/nested-list-json" "no [1,2] in the saved file"; fi
 quit
 
 # ── Suite Y: Theme picker ─────────────────────────────────────────────────────
@@ -2774,6 +2831,153 @@ send "M" 0.25
 assert_contains        "MAP/keys-M"      "Copied 5 keys of attrs as a Markdown table"
 assert_buffer_contains "MAP/keys-M-head" "| key of attrs | rows | share of rows with a map |"
 esc
+quit
+
+# ── Suite FOLD: a map as a folder of columns ─────────────────────────────────
+echo ""
+echo "=== Suite FOLD: a map as a folder of columns ==="
+
+start_app "$QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "llll" 0.20     # details
+
+# FOLD1: ( opens the map: its common keys take its place, the rare ones one map.… column.
+send "(" 0.40
+assert_contains "FOLD/open-status"   "details: 5 keys opened, 2 more in details.…"
+assert_contains "FOLD/open-order"    "details.channel.*details.items.*details.total"
+assert_not_contains "FOLD/map-folded" "channel: web ·"
+# Decimal text is a number column: its info box is a measure's.
+send "ll" 0.20
+send "e" 0.40
+assert_contains "FOLD/total-measure" "details.total · measure"
+esc
+
+# FOLD2: a filter on a key; ) closes the map and the filter stays, named in the bar.
+send "hh" 0.20
+send "f" 0.20
+send "= web" 0.20
+enter 0.40
+assert_contains "FOLD/filter-on-key" "details.channel: = web"
+send ")" 0.40
+assert_contains "FOLD/closed"         "details closed"
+assert_contains "FOLD/map-back"       "channel: web ·"
+assert_contains "FOLD/filter-kept"    "details.channel: = web"
+
+# FOLD3: open and close are one step each for U, and Ctrl-r makes them again.
+send "U" 0.40
+assert_contains "FOLD/undo-close"     "undid: close details"
+send "U" 0.40
+send "U" 0.40
+assert_contains "FOLD/undo-open"      "undid: open details (5 keys)"
+rx send-key -s "$QA_SESSION" ctrl+r; sleep 0.40
+assert_contains "FOLD/redo-open"      "redid: open details (5 keys)"
+
+# FOLD4: ( on a key that holds maps opens it one level deeper; ) closes only that one.
+send "lll" 0.20      # details.shipping
+send "(" 0.40
+assert_contains "FOLD/nested-open"    "details.shipping: 2 keys opened"
+assert_contains "FOLD/nested-name"    "details.shipping.method"
+send ")" 0.40
+assert_contains "FOLD/nested-closed"  "details.shipping closed"
+assert_contains "FOLD/parent-open"    "details.channel"
+
+# FOLD5: the map.… column opens its keys under the map.
+send "ll" 0.20       # details.…
+send "(" 0.40
+assert_contains "FOLD/rest-open"      "details.…: 2 keys opened"
+assert_contains "FOLD/rest-key"       "details.coupon"
+
+# FOLD6: a narrow column cuts the map's part of its name first, so the key stays.
+send "0" 0.20
+send "llllll" 0.20   # details.total
+send "------" 0.30
+assert_contains     "FOLD/narrow-key"     "…total"
+assert_not_contains "FOLD/narrow-no-head" "details.tot…"
+send "_" 0.30
+
+# FOLD7: a map keyed by product codes is not opened; it says why.
+send '$' 0.20
+send "hhhh" 0.20     # qty_by_product
+send "(" 0.40
+assert_contains "FOLD/by-data"        "qty_by_product has .* keys, keyed by data: not opened"
+
+# FOLD8: half {} and half maps is a map; JSON inside a text opens one level deeper.
+send "l" 0.20        # extra_b
+send "(" 0.40
+assert_contains "FOLD/empty-maps"     "extra_b: 1 key opened"
+send "l" 0.20        # meta
+send "(" 0.40
+assert_contains "FOLD/json-in-text"   "meta: 1 key opened"
+send "(" 0.40
+assert_contains "FOLD/json-in-text-2" "meta.source: 2 keys opened"
+assert_contains "FOLD/json-in-text-k" "meta.source.page"
+
+# FOLD9: the key list writes counts with thousands separators.
+send "0" 0.20
+send "llll" 0.20     # details.channel
+send ")" 0.40
+send "u" 0.40
+assert_contains "FOLD/keys-digits"    "2,000 rows with a map"
+esc
+quit
+
+# FOLD10: c in the key list makes the ticked keys columns in the order of the list; c
+# in the value viewer makes a nested key a column.
+start_app "$QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "llll" 0.20
+send "u" 0.40
+send " j " 0.30
+send "c" 0.40
+assert_contains "FOLD/ticked-order"   "details.channel.*details.items"
+send "h" 0.20        # details
+enter 0.40
+send "/method" 0.25
+enter 0.25
+send "c" 0.40
+assert_contains "FOLD/viewer-nested"  "details.shipping.method is now a column"
+send "U" 0.40
+assert_contains "FOLD/viewer-undo"    "undid: column details.shipping.method"
+quit
+
+# FOLD11: a map read from NDJSON (a nested object) is a map, drawn as pairs, and opens.
+start_app "$QA_TMP/shop_maps.ndjson"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+assert_contains     "FOLD/ndjson-pairs"   "channel: "
+assert_not_contains "FOLD/ndjson-no-null" "∅"
+send "ll" 0.20
+send "(" 0.40
+assert_contains "FOLD/ndjson-open"    "details: 5 keys opened"
+quit
+
+# FOLD12: a text value keeps its spelling in a text key column; a parcel number past the
+# signed range keeps every digit; a record of percentiles opens; a key column hidden and
+# then folded with its map is not counted as hidden; a key that is always null is in the
+# key list and is not opened.
+start_app "$QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send '$' 0.20        # device
+send "(" 0.40
+assert_contains     "FOLD/null-key-not-opened" "device: 2 keys opened"
+assert_contains     "FOLD/text-spelling"       "[^0-9.]1\.10[^0-9]"
+send "l" 0.20        # device.tracking
+assert_contains     "FOLD/big-id-digits"       "18446744073709551615"
+assert_not_contains "FOLD/big-id-no-exponent"  "e+19"
+send "H" 0.30
+assert_contains     "FOLD/hidden-key"          "1 hidden"
+send ")" 0.40
+assert_contains     "FOLD/hidden-closed"       "device closed"
+assert_not_contains "FOLD/hidden-not-counted"  "1 hidden"
+send "u" 0.40
+assert_contains     "FOLD/null-key-listed"     "promo"
+esc
+send "h" 0.20        # latency
+send "(" 0.40
+assert_contains     "FOLD/percentiles-open"    "latency: 3 keys opened"
 quit
 
 # ── Suite VIM: a plain value moves with Vim's keys ───────────────────────────

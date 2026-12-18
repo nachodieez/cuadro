@@ -45,6 +45,11 @@ pub struct Entry {
     pub path: String,
     /// The last part of `path`.
     pub key: String,
+    /// The keys from the top of the value down to this line: what `path` says, with no
+    /// doubt about a key that holds a dot.
+    pub trail: Vec<String>,
+    /// The line is an item of a list, or inside one.
+    pub in_list: bool,
     /// What is shown: the value, or `{3 keys}` / `[5 items]` for a nested one.
     pub value: String,
     /// What `y` copies: the value itself, or the JSON of a nested one.
@@ -63,8 +68,9 @@ pub enum Outcome {
         text: String,
         what: String,
     },
-    /// Make this key of the map a column of the table.
-    AsColumn(String),
+    /// Make the key at this path of the map a column of the table: one key for a key
+    /// of the map itself, more for a nested one.
+    AsColumn(Vec<String>),
     /// Say this in the status line.
     Say(String),
 }
@@ -143,7 +149,21 @@ fn scalar_text(value: &Value) -> String {
     }
 }
 
-fn walk(value: &Value, depth: usize, path: &str, out: &mut Vec<Entry>) {
+/// Where a line sits in the value: its keys from the top, and whether a list is on the way.
+struct Place<'a> {
+    depth: usize,
+    path: &'a str,
+    trail: &'a [String],
+    in_list: bool,
+}
+
+fn walk(value: &Value, at: Place, out: &mut Vec<Entry>) {
+    let Place {
+        depth,
+        path,
+        trail,
+        in_list,
+    } = at;
     let children: Vec<(String, &Value)> = match value {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
         Value::Array(items) => items
@@ -167,10 +187,15 @@ fn walk(value: &Value, depth: usize, path: &str, out: &mut Vec<Entry>) {
             Value::Array(items) => (format!("[{}]", counted(items.len(), "item")), false),
             scalar => (scalar_text(scalar), true),
         };
+        let mut child_trail = trail.to_vec();
+        child_trail.push(key.clone());
+        let child_in_list = in_list || value.is_array();
         out.push(Entry {
             depth,
             path: child_path.clone(),
             key,
+            trail: child_trail.clone(),
+            in_list: child_in_list,
             value: shown,
             copy: if leaf {
                 scalar_text(child)
@@ -179,7 +204,16 @@ fn walk(value: &Value, depth: usize, path: &str, out: &mut Vec<Entry>) {
             },
             leaf,
         });
-        walk(child, depth + 1, &child_path, out);
+        walk(
+            child,
+            Place {
+                depth: depth + 1,
+                path: &child_path,
+                trail: &child_trail,
+                in_list: child_in_list,
+            },
+            out,
+        );
     }
 }
 
@@ -190,6 +224,8 @@ pub fn entries_of(value: Option<&str>) -> (Vec<Entry>, bool) {
             depth: 0,
             path: String::new(),
             key: String::new(),
+            trail: Vec::new(),
+            in_list: false,
             value: text.to_string(),
             copy: text.to_string(),
             leaf: true,
@@ -202,12 +238,20 @@ pub fn entries_of(value: Option<&str>) -> (Vec<Entry>, bool) {
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         if let Ok(parsed) = serde_json::from_str::<Value>(text) {
             let mut out = Vec::new();
-            walk(&parsed, 0, "", &mut out);
+            let top = Place {
+                depth: 0,
+                path: "",
+                trail: &[],
+                in_list: parsed.is_array(),
+            };
+            walk(&parsed, top, &mut out);
             if out.len() >= MAX_ENTRIES {
                 out.push(Entry {
                     depth: 0,
                     path: String::new(),
                     key: String::new(),
+                    trail: Vec::new(),
+                    in_list: false,
                     value: format!("… only the first {MAX_ENTRIES} lines are shown; Y copies all"),
                     copy: String::new(),
                     leaf: true,
@@ -507,11 +551,14 @@ impl ValueView {
             KeyCode::Char('/') if self.structured => self.searching = true,
             KeyCode::Char('c') if self.map => {
                 return match self.current() {
-                    Some(entry) if entry.depth == 0 => Outcome::AsColumn(entry.key.clone()),
-                    _ => Outcome::Say(
-                        " ✗ Only a key of the map itself can become a column, not a nested one "
+                    Some(entry) if entry.in_list => Outcome::Say(
+                        " ✗ An item of a list cannot become a column: only a key of a map can "
                             .to_string(),
                     ),
+                    Some(entry) if !entry.trail.is_empty() => {
+                        Outcome::AsColumn(entry.trail.clone())
+                    }
+                    _ => Outcome::Stay,
                 }
             }
             KeyCode::Char('y') => return self.copy_current(),

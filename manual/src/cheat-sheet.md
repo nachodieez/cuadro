@@ -17,9 +17,11 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>F</kbd> | Clear all filters |
 | <kbd>*</kbd> | Keep the rows with the value under the cursor (with a selection: any value of the selected rows) |
 | <kbd>x</kbd> | Drop the rows with the value under the cursor (again on the same column: one `not in` filter) |
-| <kbd>U</kbd> / <kbd>Ctrl-r</kbd> | Undo / redo the last change to the table: a filter, sort, hidden or pinned column, group-by |
+| <kbd>U</kbd> / <kbd>Ctrl-r</kbd> | Undo / redo the last change to the table: a filter, sort, hidden or pinned column, group-by, a map opened or closed |
 | Paste | Filter the column by a pasted list (one per line, or `('a', 'b')`); <kbd>Enter</kbd> keeps it |
 | <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
+| <kbd>(</kbd> | Open a column of maps: its keys become columns in its place (those in 10% of the rows or more, at most 30; the rest in one `map.…` column). On a key that holds maps: one level deeper |
+| <kbd>)</kbd> | On a key column: close its map, the map is back |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
 | <kbd>S</kbd> | Clear all sorts |
 | <kbd>b</kbd> | Make the column a group key |
@@ -81,7 +83,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move. A map in the value viewer takes <kbd>gg</kbd> for the top (as Vim, <kbd>g</kbd> waits for the next key), a count (<kbd>3</kbd><kbd>j</kbd>) and <kbd>Ctrl-d</kbd> / <kbd>Ctrl-u</kbd> |
 | <kbd>/</kbd> | Narrow: the keys of a map, the fields of the card, the keys of the list |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Value viewer: copy the value on this line / the whole value |
-| <kbd>c</kbd> | Value viewer and key list: make the key a column |
+| <kbd>c</kbd> | Value viewer and key list: make the key a column (in the viewer, a nested key too; in the list, the ticked keys in list order) |
 | <kbd>Enter</kbd> | Row card: go to the column. Key list: the values of the key |
 | <kbd>l</kbd> | Row card: open the whole value of the field |
 | <kbd>Space</kbd>, <kbd>a</kbd> | Key list: tick the key, tick all or none |

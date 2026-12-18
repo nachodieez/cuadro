@@ -313,6 +313,9 @@ pub struct ColumnLayout {
     /// Columns kept at the left while the rest scrolls, in the order they were pinned.
     pub pinned: Vec<usize>,
     pub hidden: HashSet<usize>,
+    /// Columns folded away by a map ([`crate::maps::fold`]): an open map, and the key
+    /// columns of a map that is closed. Not drawn, and not counted as hidden.
+    pub folded: HashSet<usize>,
     /// Every column, in the order the unpinned ones are drawn. It is the order of the
     /// data, except that a column made from a map key sits right after its map.
     order: Vec<usize>,
@@ -326,6 +329,7 @@ impl ColumnLayout {
     pub fn rebuild(&mut self, columns: usize) {
         self.pinned.retain(|c| *c < columns);
         self.hidden.retain(|c| *c < columns);
+        self.folded.retain(|c| *c < columns);
         self.order.retain(|c| *c < columns);
         for col in 0..columns {
             if !self.order.contains(&col) {
@@ -333,11 +337,9 @@ impl ColumnLayout {
             }
         }
         self.display = self.pinned.clone();
-        self.display.extend(
-            self.order
-                .iter()
-                .filter(|c| !self.hidden.contains(c) && !self.pinned.contains(c)),
-        );
+        self.display.extend(self.order.iter().filter(|c| {
+            !self.hidden.contains(c) && !self.pinned.contains(c) && !self.folded.contains(c)
+        }));
     }
 
     /// Draw `col` right after `after`. Takes effect at the next [`ColumnLayout::rebuild`].
@@ -350,6 +352,27 @@ impl ColumnLayout {
 
     pub fn display(&self) -> &[usize] {
         &self.display
+    }
+
+    /// The hidden columns that a map has not folded away: the ones the user hid, which
+    /// the bar counts and `a` shows again, in the order of the data.
+    pub fn hidden_shown(&self) -> Vec<usize> {
+        let mut cols: Vec<usize> = self
+            .hidden
+            .iter()
+            .copied()
+            .filter(|c| !self.folded.contains(c))
+            .collect();
+        cols.sort_unstable();
+        cols
+    }
+
+    /// `columns` in the order the unpinned columns are drawn (hidden ones where they
+    /// would be): a column made from a map key comes right after its map.
+    pub fn order_of(&self, columns: impl Iterator<Item = usize>) -> Vec<usize> {
+        let mut columns: Vec<usize> = columns.collect();
+        columns.sort_by_key(|c| self.order.iter().position(|o| o == c).unwrap_or(usize::MAX));
+        columns
     }
 
     /// Where a column is drawn, counting from the left; `None` for a hidden one.
@@ -424,6 +447,8 @@ pub struct Shape {
     marks: Grouping,
     /// Columns made from map keys, by name, in the order they were made.
     added: Vec<String>,
+    /// The maps open as columns.
+    folders: Vec<crate::maps::Folder>,
     /// The names of the columns, to say what a step changed.
     headers: Vec<String>,
 }
@@ -443,6 +468,7 @@ impl Shape {
             && self.layout == other.layout
             && self.group == other.group
             && self.added == other.added
+            && self.folders == other.folders
     }
 
     fn name(&self, col: usize) -> &str {
@@ -463,8 +489,27 @@ fn describe(before: &Shape, after: &Shape) -> String {
         };
     }
     let mut parts = Vec::new();
-    if let Some(name) = after.added.iter().find(|n| !before.added.contains(n)) {
+    let opened = after.folders.iter().find(|f| !before.folders.contains(f));
+    let closed = before.folders.iter().find(|f| !after.folders.contains(f));
+    let made: Vec<&String> = after
+        .added
+        .iter()
+        .filter(|n| !before.added.contains(n))
+        .collect();
+    if let Some(folder) = opened {
+        let keys = if folder.keys == 1 { "key" } else { "keys" };
+        parts.push(format!("open {} ({} {keys})", folder.map, folder.keys));
+    } else if let Some(folder) = closed {
+        parts.push(format!("close {}", folder.map));
+    } else if let [name] = made[..] {
         parts.push(format!("column {name}"));
+    } else if let [first, .., last] = made[..] {
+        let middle = &made[1..made.len() - 1];
+        let names: Vec<&str> = std::iter::once(first)
+            .chain(middle.iter().copied())
+            .map(String::as_str)
+            .collect();
+        parts.push(format!("columns {} and {last}", names.join(", ")));
     }
     let added: Vec<&(String, String)> = after
         .filters
@@ -729,8 +774,11 @@ pub struct App {
     /// the value, and dragging away from it selects, as after any press.
     pub double_click_pending: bool,
     /// Columns made from a key of a map: name → (map column, key). The filters on them
-    /// are written as the map's element when copied as SQL.
+    /// are written as the map's element when copied as SQL. The map may itself be a key
+    /// column, for a nested key.
     pub key_columns: HashMap<String, (String, String)>,
+    /// What was read of the map columns, and which maps are open as columns.
+    pub maps: crate::maps::MapsState,
     /// Light or dark screen, when cuadro follows the system: a theme picked with `T` is
     /// kept for it.
     pub appearance: Option<crate::theme::Appearance>,
@@ -1147,6 +1195,7 @@ impl App {
             last_click: None,
             double_click_pending: false,
             key_columns: HashMap::new(),
+            maps: crate::maps::MapsState::default(),
             appearance: None,
             status: None,
             export_path: String::new(),
@@ -1425,7 +1474,7 @@ impl App {
         self.update_filter();
     }
 
-    fn compute_column_width(&self, col_idx: usize) -> u16 {
+    pub(crate) fn compute_column_width(&self, col_idx: usize) -> u16 {
         self.compute_column_width_in(col_idx, None)
     }
 
@@ -1510,7 +1559,7 @@ impl App {
 
     /// Where the cursor's column is drawn, counting from the left. A cursor on a
     /// column that is not drawn (none is selected yet) counts as the first.
-    fn cursor_position(&self) -> usize {
+    pub(crate) fn cursor_position(&self) -> usize {
         self.state
             .selected_column()
             .and_then(|c| self.layout.position(c))
@@ -1518,7 +1567,7 @@ impl App {
     }
 
     /// Put the cursor on the column drawn at `position`, kept inside the table.
-    fn select_position(&mut self, position: usize) {
+    pub(crate) fn select_position(&mut self, position: usize) {
         let display = self.layout.display();
         if let Some(&col) = display.get(position.min(display.len().saturating_sub(1))) {
             self.state.select_column(Some(col));
@@ -1552,7 +1601,7 @@ impl App {
             Some(_) => (self.cursor_position() + 1).min(shown),
             None => 0,
         };
-        match self.layout.hidden.len() {
+        match self.layout.hidden_shown().len() {
             0 => format!("Col {at}/{shown}"),
             hidden => format!("Col {at}/{shown} · {hidden} hidden"),
         }
@@ -1580,7 +1629,7 @@ impl App {
         self.status = Some(format!(
             " ✓ Hid {} — {} hidden · i lists them, Space there shows one ",
             self.headers[col],
-            self.layout.hidden.len()
+            self.layout.hidden_shown().len()
         ));
     }
 
@@ -1606,7 +1655,7 @@ impl App {
                 self.status = Some(format!(
                     " ✓ Hid {} — {} hidden · Space shows it again, a shows all ",
                     self.headers[col],
-                    self.layout.hidden.len()
+                    self.layout.hidden_shown().len()
                 ));
             }
         }
@@ -1720,68 +1769,71 @@ impl App {
             .is_some_and(crate::maps::is_map_column)
     }
 
-    /// Opens the key list of a map column: every key found in the rows of the view.
+    /// Opens the key list of a map column: every key found in the rows of the view,
+    /// counted from what the reader made of the map (read first when it was not yet).
     pub fn open_map_keys(&mut self, col: usize) {
-        let Some(column) = self.view.get_columns().get(col) else {
+        let Some(read) = self.map_read(col, crate::maps::Then::Keys) else {
             return;
         };
-        let Ok(text) = column.as_materialized_series().str().cloned() else {
+        let all_rows = self.filter.filters.is_empty() && self.view.height() == self.df.height();
+        let summary = if all_rows {
+            read.summary(None)
+        } else {
+            self.view_row_ids().and_then(|ids| read.summary(Some(&ids)))
+        };
+        // A map keyed by data keeps no values: its keys are counted from the text.
+        let summary = summary.or_else(|| {
+            let column = self.view.get_columns().get(col)?;
+            let text = column.as_materialized_series().str().ok()?.clone();
+            Some(crate::maps::summarize(text.into_iter()))
+        });
+        let Some(summary) = summary else {
             return;
         };
-        let summary = crate::maps::summarize(text.into_iter());
         let name = self.headers[col].clone();
         self.map_keys = Some(crate::maps::KeyList::new(col, name, summary));
         self.mode = Mode::MapKeys;
     }
 
-    /// Makes a column of its own out of a key of a map column, named `map.key`, drawn
-    /// right after the map, and returns it. A key that already has its column is not
-    /// added twice. `None` while the table is grouped: the maps are not in that table.
+    /// Makes a column of its own out of a key of a map column and returns it: see
+    /// [`App::add_key_columns`].
     pub fn add_key_column(&mut self, map_col: usize, key: &str) -> Option<usize> {
-        if self.groupby.active {
-            self.status = Some(" ✗ Ungroup first (B): a key becomes a column of the rows ".into());
-            return None;
-        }
-        let map_name = self.headers.get(map_col)?.clone();
-        let name = format!("{map_name}.{key}");
-        if let Some(existing) = self.headers.iter().position(|h| *h == name) {
-            self.show_column(existing);
-            return Some(existing);
-        }
-        // From the table as it was loaded, so the column has a value for every row,
-        // filtered out or not.
-        let text = self
-            .df
-            .column(&map_name)
-            .ok()?
-            .as_materialized_series()
-            .str()
-            .ok()?
-            .clone();
-        let column = crate::maps::key_column(&name, key, text.into_iter());
-        self.key_columns.insert(name, (map_name, key.to_string()));
-        Some(self.add_column(column, map_col))
+        self.add_key_columns(map_col, &[key.to_string()])
+            .first()
+            .copied()
     }
 
-    /// Adds a column to the table, drawn right after the column `after`, and returns
-    /// its index. The only place a column is added: the loaded table, the view, the
-    /// names, the widths and the layout change together, and since the new column is
-    /// the last one in the data, no index that is kept elsewhere moves.
-    pub fn add_column(&mut self, column: Column, after: usize) -> usize {
-        let name = column.name().to_string();
-        let index = self.headers.len();
-        if self.df.with_column(column).is_err() {
-            return after;
+    /// Adds columns to the table, drawn one after the other right after the column
+    /// `after`, and returns their indexes. The only place a column is added: the loaded
+    /// table, the view, the names, the widths and the layout change together, and since
+    /// the new columns are the last ones in the data, no index that is kept elsewhere
+    /// moves.
+    pub fn add_columns(&mut self, columns: Vec<Column>, after: usize) -> Vec<usize> {
+        let mut added = Vec::new();
+        let mut placed = after;
+        for column in columns {
+            let name = column.name().to_string();
+            let index = self.headers.len();
+            if self.df.with_column(column).is_err() {
+                continue;
+            }
+            self.headers.push(name);
+            self.column_widths.push(config::DEFAULT_COLUMN_WIDTH);
+            self.layout.place_after(index, placed);
+            placed = index;
+            added.push(index);
         }
-        self.headers.push(name);
-        self.column_widths.push(config::DEFAULT_COLUMN_WIDTH);
-        self.layout.place_after(index, after);
+        if added.is_empty() {
+            return added;
+        }
         self.layout.rebuild(self.headers.len());
         self.update_filter();
-        self.column_widths[index] = self
-            .compute_column_width(index)
-            .min(config::FIT_ALL_MAX_WIDTH);
-        index
+        for &index in &added {
+            self.column_widths[index] = self
+                .compute_column_width(index)
+                .min(config::FIT_ALL_MAX_WIDTH);
+        }
+        added
     }
 
     /// Opens the row card with the keys in it, or closes it.
@@ -2271,8 +2323,9 @@ impl App {
                 .get_column_names()
                 .iter()
                 .map(|n| n.to_string())
-                .filter(|n| self.key_columns.contains_key(n))
+                .filter(|n| self.key_columns.contains_key(n) || self.maps.rest.contains_key(n))
                 .collect(),
+            folders: self.maps.folders.clone(),
             headers: self.headers.clone(),
         }
     }
@@ -2438,6 +2491,7 @@ impl App {
         if !self.groupby.active {
             self.restore_added(&s.added);
         }
+        self.maps.folders = s.folders.clone();
         if let (Some((g, raw_layout)), false) = (&s.group, self.groupby.active) {
             self.layout = raw_layout.clone();
             self.layout.rebuild(self.headers.len());
@@ -2503,14 +2557,18 @@ impl App {
                 self.layout.rebuild(self.headers.len());
             }
         }
-        for name in added.iter().filter(|n| !present.contains(n)) {
-            let Some((map, key)) = self.key_columns.get(name).cloned() else {
-                continue;
-            };
-            if let Some(map_col) = self.headers.iter().position(|h| *h == map) {
-                self.add_key_column(map_col, &key);
-            }
-        }
+        // Made again from what was read, in the order they were made, so each comes
+        // back at the index it had.
+        let missing: Vec<String> = added
+            .iter()
+            .filter(|n| !present.contains(n))
+            .cloned()
+            .collect();
+        let columns: Vec<Column> = missing
+            .iter()
+            .filter_map(|name| self.made_column(name))
+            .collect();
+        self.add_columns(columns, 0);
     }
 
     /// `m` in the value list: sum the next number column for each value (then none),
@@ -3322,7 +3380,11 @@ impl App {
         self.columns_view.on_screen = (0, 0);
         self.columns_view.query.clear();
         self.columns_view.searching = false;
-        self.columns_view.filtered = (0..self.columns_view.profile.len()).collect();
+        // A column folded away by a map is in its map's place, not in the list; a key
+        // column is listed where it is drawn, after its map.
+        self.columns_view.filtered = self.layout.order_of(
+            (0..self.columns_view.profile.len()).filter(|c| !self.layout.folded.contains(c)),
+        );
         self.columns_view
             .state
             .select(if self.columns_view.filtered.is_empty() {
@@ -3334,17 +3396,17 @@ impl App {
 
     pub fn filter_columns_profile(&mut self) {
         let q = self.columns_view.query.to_lowercase();
-        self.columns_view.filtered = if q.is_empty() {
-            (0..self.columns_view.profile.len()).collect()
-        } else {
+        self.columns_view.filtered = self.layout.order_of(
             self.columns_view
                 .profile
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.name.to_lowercase().contains(&q))
-                .map(|(i, _)| i)
-                .collect()
-        };
+                .filter(|(i, p)| {
+                    !self.layout.folded.contains(i)
+                        && (q.is_empty() || p.name.to_lowercase().contains(&q))
+                })
+                .map(|(i, _)| i),
+        );
         self.columns_view
             .state
             .select(if self.columns_view.filtered.is_empty() {
