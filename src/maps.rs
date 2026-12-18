@@ -191,7 +191,7 @@ pub fn list_line(text: &str, width: usize) -> Option<String> {
 }
 
 /// A JSON list: `["gift","rush"]`.
-fn is_list(text: &str) -> bool {
+pub(crate) fn is_list(text: &str) -> bool {
     text.trim_start().starts_with('[')
         && serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_array())
 }
@@ -274,11 +274,85 @@ pub fn key_name(map: &str, key: &str) -> String {
     }
 }
 
+/// The name of the column of the key at `path` below `map`, each step spelled as
+/// [`key_name`] spells it: `details.shipping.method`.
+pub fn key_path_shown(map: &str, path: &[String]) -> String {
+    path.iter()
+        .fold(map.to_string(), |name, key| key_name(&name, key))
+}
+
 /// `map["key"]`: the spelling of a key that is not a plain word, and of a key whose
 /// plain name a column of the table already has.
 pub fn quoted_key_name(map: &str, key: &str) -> String {
     let quoted = serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\""));
     format!("{map}[{quoted}]")
+}
+
+/// The ways a key path can be split into a column and the keys below it, the longest
+/// column first: `details.shipping.method` is `details.shipping` then `method`, or
+/// `details` then `shipping`, `method`; `details["gift wrap"]` is `details` then
+/// `gift wrap`. A key after a dot runs to the next dot or bracket; a key in brackets is
+/// a JSON string, as [`key_name`] writes an odd key.
+pub fn split_path(name: &str) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    for (at, c) in name.char_indices().rev() {
+        if at == 0 || !matches!(c, '.' | '[') {
+            continue;
+        }
+        if let Some(keys) = path_keys(&name[at..]) {
+            found.push((name[..at].to_string(), keys));
+        }
+    }
+    found
+}
+
+/// The keys of `.shipping.method` or `["gift wrap"].note`; `None` when the text is not
+/// such a run of keys.
+fn path_keys(mut rest: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('.') {
+            let end = after.find(['.', '[']).unwrap_or(after.len());
+            if end == 0 {
+                return None;
+            }
+            keys.push(after[..end].to_string());
+            rest = &after[end..];
+        } else {
+            // A JSON string in brackets.
+            let after = rest.strip_prefix('[')?;
+            let mut stream = serde_json::Deserializer::from_str(after).into_iter::<String>();
+            let key = stream.next()?.ok()?;
+            let used = stream.byte_offset();
+            rest = after[used..].strip_prefix(']')?;
+            keys.push(key);
+        }
+    }
+    (!keys.is_empty()).then_some(keys)
+}
+
+/// Where a column comes from, as the query that sent the table has it: what `W` writes
+/// for a filter on it, and what `D` looks for in another tab.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    /// A column of the query, by its name.
+    Plain,
+    /// A key of a map column of the query: the map, and the keys from it down to the
+    /// value (`["shipping", "method"]`).
+    Key { map: String, path: Vec<String> },
+    /// Made here and held by no column of the query (a `map.…` column, a column `L`
+    /// made, a key of one of those), and why.
+    Made(String),
+}
+
+/// What a rows tab ([`rows`]) knows of a column it took from its source, or made: the
+/// source's columns are plain columns of the new table, and only this says that one
+/// was a key of a map, or made by hand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carried {
+    pub origin: Origin,
+    /// It was a key column, so a filter on it says `has` and `no`.
+    pub key: bool,
 }
 
 /// The name of the column holding the keys of `map` that `(` did not open.
@@ -310,7 +384,7 @@ pub enum Then {
     Path(Vec<String>),
     /// The column list: draw its line. Never waits for its turn: the list asks again.
     List,
-    /// `f`, `s` or `b` on the closed map: ask which key.
+    /// `f`, `s`, `b` or `D` on the closed map: ask which key.
     Pick(Pick),
     /// `p` on the closed map: its keys as bars.
     Chart,
@@ -326,6 +400,8 @@ pub enum Pick {
     Sort,
     /// `b`: a key of the group-by.
     Group,
+    /// `D`: compare with another tab.
+    Compare,
 }
 
 impl Pick {
@@ -335,6 +411,7 @@ impl Pick {
             Pick::Filter => "Filter on",
             Pick::Sort => "Sort by",
             Pick::Group => "Group by",
+            Pick::Compare => "Compare on",
         }
     }
 
@@ -344,6 +421,7 @@ impl Pick {
             Pick::Filter => "Filter on it",
             Pick::Sort => "Sort by it",
             Pick::Group => "Group by it",
+            Pick::Compare => "Compare on it",
         }
     }
 }
@@ -1096,6 +1174,56 @@ pub fn cell_line(text: &str, width: usize, theme: &Theme) -> Option<Line<'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_path_splits_into_a_column_and_its_keys_longest_column_first() {
+        let keys = |ks: &[&str]| ks.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            split_path("details.shipping.method"),
+            [
+                ("details.shipping".to_string(), keys(&["method"])),
+                ("details".to_string(), keys(&["shipping", "method"])),
+            ]
+        );
+        assert_eq!(
+            split_path(r#"details["gift wrap"]"#),
+            [("details".to_string(), keys(&["gift wrap"]))]
+        );
+        // Every split is offered; only one whose column is in the table is used.
+        let odd = split_path(r#"order details["a.b"].note"#);
+        assert_eq!(
+            odd[0],
+            (r#"order details["a.b"]"#.to_string(), keys(&["note"]))
+        );
+        assert_eq!(
+            odd.last().unwrap(),
+            &("order details".to_string(), keys(&["a.b", "note"]))
+        );
+        assert_eq!(
+            split_path(r#"d["say \"hi\""]"#),
+            [("d".to_string(), keys(&["say \"hi\""]))]
+        );
+        // Not a run of keys: an empty key, an open bracket, a bracket not a JSON string.
+        assert!(split_path("details.").is_empty());
+        assert!(split_path("details..x")
+            .iter()
+            .all(|(m, _)| m == "details."));
+        assert!(split_path("details[x]").is_empty());
+        assert!(split_path(r#"details["x""#).is_empty());
+        assert!(split_path("plain").is_empty());
+        // Every name a key column gets reads back as its path.
+        for key in ["total", "gift wrap", "a.b", "", "…", "x\"y", "P-0001"] {
+            let name = key_name("details", key);
+            assert!(
+                split_path(&name).contains(&("details".to_string(), vec![key.to_string()])),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            key_path_shown("details", &keys(&["shipping", "the box"])),
+            r#"details.shipping["the box"]"#
+        );
+    }
     use crossterm::event::KeyModifiers;
     use ratatui::{backend::TestBackend, Terminal};
 

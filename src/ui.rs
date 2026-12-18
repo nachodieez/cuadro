@@ -1490,11 +1490,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("", "  filter by; Space ticks, c makes columns, y / M copy;"),
         key("", "  each key's type; p charts a key, f filters on it"),
         key(
-            "f s b",
+            "f s b D",
             "On a closed map: which key? Type to narrow, Enter; the",
         ),
         key("", "  key's column comes beside the map and is filtered,"),
-        key("", "  sorted or grouped as any column"),
+        key("", "  sorted, grouped or compared as any column"),
         key(
             "has / no",
             "In the filter of a key: rows whose map has it / not",
@@ -1638,6 +1638,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "D",
             "Compare the column with another tab: o only here, b both",
         ),
+        key("", "  a map's key is found there by its path, made or not;"),
+        key("", "  on a closed map: which key? first"),
         key(
             "q q",
             "Close this tab (the last one quits); not a pinned tab",
@@ -1692,6 +1694,9 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("C", "Copy the column's values as a SQL list: ('a', 'b')"),
         key("", "  with a selection: the values of the block"),
         key("W", "Copy the filters as a SQL WHERE"),
+        key("", "  a map's key as element_at(map, 'key'), cast to a"),
+        key("", "  number when compared with one; a deeper key through"),
+        key("", "  json_extract_scalar"),
         key("M", "Copy the view (or the selection) as a Markdown table"),
         key("v", "Select a block: move to grow it, Esc ends it"),
         key("", "  the bottom line shows its count, and for numbers"),

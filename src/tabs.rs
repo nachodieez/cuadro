@@ -182,7 +182,22 @@ impl Tabs {
     /// The user is typing: in a prompt of the active table, a new name for its tab, or
     /// the compare prompt.
     pub fn is_typing(&self) -> bool {
-        self.rename.is_some() || self.compare.is_some() || self.tabs[self.active].app.is_typing()
+        self.prompt_open() || self.tabs[self.active].app.is_typing()
+    }
+
+    /// A prompt of the tabs is open (a new name, the compare line): it names a tab, so
+    /// nothing may change the tabs under it.
+    pub fn prompt_open(&self) -> bool {
+        self.rename.is_some() || self.compare.is_some()
+    }
+
+    /// The tabs change under the prompts of the tabs: they close, a compare line with
+    /// what its pick made, so none is left naming another tab than it did.
+    fn drop_prompts(&mut self) {
+        self.rename = None;
+        if self.compare.take().is_some() {
+            self.end_compare(false);
+        }
     }
 
     /// Give a tab another name. An empty name, or a tab that is not there, changes nothing.
@@ -246,6 +261,7 @@ impl Tabs {
     /// `<tab> ▸ <column>`, and shown. Refused at [`MAX_TABS`], with the reason in the
     /// active tab's status line.
     pub fn open_rows(&mut self, new: crate::maps::rows::NewTab) {
+        self.drop_prompts();
         if self.tabs.len() >= MAX_TABS {
             self.app().status = Some(format!(
                 " ✗ {MAX_TABS} tabs are open: close one first (q closes a tab, P unpins it) "
@@ -276,12 +292,16 @@ impl Tabs {
         if index >= self.tabs.len() {
             return false;
         }
+        if index != self.active {
+            self.drop_prompts();
+        }
         self.active = index;
         true
     }
 
     /// Go `by` tabs to the right (negative: left), around the ends.
     pub fn step(&mut self, by: isize) {
+        self.drop_prompts();
         let n = self.tabs.len() as isize;
         self.active = (self.active as isize + by).rem_euclid(n) as usize;
     }
@@ -302,6 +322,7 @@ impl Tabs {
             self.should_quit = true;
             return true;
         }
+        self.drop_prompts();
         self.tabs.remove(index);
         if index < self.active || (index == self.active && index > 0) {
             self.active -= 1;
@@ -319,9 +340,13 @@ impl Tabs {
         self.compare.is_some()
     }
 
-    /// The tab before `from` (`step` -1) or after it (1), skipping the active one.
+    /// The tab before `from` (`step` -1) or after it (1), skipping the active one;
+    /// `from` itself when there is no other.
     fn other_tab(&self, from: usize, step: isize) -> usize {
         let n = self.tabs.len() as isize;
+        if n < 2 {
+            return from;
+        }
         let mut i = from as isize;
         loop {
             i = (i + step).rem_euclid(n);
@@ -332,29 +357,71 @@ impl Tabs {
     }
 
     /// `D`: compare the cursor's column with the column of the same name in another tab.
+    /// On a closed map the key list opens first, to pick the key compared on.
     fn open_compare(&mut self) {
         if self.tabs.len() < 2 {
+            self.app().ask_compare = false;
             self.app().status = Some(
                 " ✗ Comparing needs a second tab: send another table, or pin this one ".into(),
             );
             return;
         }
         self.app().status = None;
+        if !self.app().ask_compare && self.app().pick_on_map(crate::maps::Pick::Compare) {
+            return;
+        }
         self.compare = Some(self.other_tab(self.active, -1));
+    }
+
+    /// The compare prompt was left: a key column made by a pick for it goes with the
+    /// pick's step when nothing was kept, or joins the filter's step. Every other tab
+    /// forgets a pick for it too, so no compare line opens there by itself later.
+    fn end_compare(&mut self, kept: bool) {
+        let active = self.active;
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            let app = &mut tab.app;
+            if !std::mem::take(&mut app.ask_compare) {
+                continue;
+            }
+            if kept && i == active {
+                app.join_pick();
+            } else {
+                app.drop_pick();
+            }
+        }
+    }
+
+    /// The tab the compare line names, or `None` when it names no other tab any more:
+    /// then the line closes and says so.
+    fn compared(&mut self) -> Option<usize> {
+        let other = self.compare?;
+        if other < self.tabs.len() && other != self.active {
+            return Some(other);
+        }
+        self.compare = None;
+        self.end_compare(false);
+        self.app().status = Some(" ✗ The tab compared with is gone: D compares again ".into());
+        None
     }
 
     /// A key while the compare prompt is open.
     fn compare_key(&mut self, key: &event::KeyEvent) {
-        let Some(other) = self.compare else {
+        let Some(other) = self.compared() else {
             return;
         };
         match key.code {
-            event::KeyCode::Esc | event::KeyCode::Char('q') => self.compare = None,
+            event::KeyCode::Esc | event::KeyCode::Char('q') => {
+                self.compare = None;
+                self.end_compare(false);
+            }
             event::KeyCode::Char(']') => self.compare = Some(self.other_tab(other, 1)),
             event::KeyCode::Char('[') => self.compare = Some(self.other_tab(other, -1)),
             event::KeyCode::Char(c @ ('o' | 'b')) => {
                 self.compare = None;
+                let before = self.app().filter.filters.len();
                 self.compare_with(other, c == 'o');
+                let kept = self.app().filter.filters.len() > before;
+                self.end_compare(kept);
             }
             _ => {}
         }
@@ -362,9 +429,15 @@ impl Tabs {
 
     /// Keep the rows of the active tab whose value in the cursor's column is in the
     /// same column of tab `other` (as that tab shows it, its filters applied), or with
-    /// `only_here` the rows whose value is not.
+    /// `only_here` the rows whose value is not. A key column of a map is found in the
+    /// other tab by its path ([`App::path_values`]): the same key of the same map,
+    /// whether that tab shows it as a column, has it folded or never made it.
     pub fn compare_with(&mut self, other: usize, only_here: bool) {
         let active = self.active;
+        if other >= self.tabs.len() || other == active {
+            self.app().status = Some(" ✗ The tab compared with is gone: D compares again ".into());
+            return;
+        }
         let Some(name) = self.tabs[active]
             .app
             .state
@@ -374,26 +447,53 @@ impl Tabs {
             return;
         };
         let title = self.tabs[other].title.clone();
-        let values: Option<Vec<Option<String>>> = (|| {
-            let column = self.tabs[other].app.view.column(&name).ok()?;
+        let here = &self.tabs[active].app;
+        let found = match here.origin(&name) {
+            crate::maps::Origin::Key { map, path } if here.is_key_column(&name) => {
+                let dtype = here.df.column(&name).map(|c| c.dtype().clone()).ok();
+                let there = &self.tabs[other].app;
+                there
+                    .path_values(&map, &path)
+                    // A file saved with `w` holds the key as a column of that name.
+                    .or_else(|why| {
+                        there
+                            .view
+                            .column(&name)
+                            .map(|c| c.as_materialized_series().clone())
+                            .map_err(|_| why)
+                    })
+                    .map(|values| match dtype {
+                        Some(dtype) => spelled_as(&values, &dtype),
+                        None => values,
+                    })
+                    .map_err(|why| format!(" ✗ {title} {why} "))
+            }
+            _ => self.tabs[other]
+                .app
+                .view
+                .column(&name)
+                .map(|c| c.as_materialized_series().clone())
+                .map_err(|_| format!(" ✗ {title} has no column {name} ")),
+        };
+        let values: Result<Vec<Option<String>>, String> = found.and_then(|column| {
             let text = column
-                .as_materialized_series()
                 .cast(&polars::prelude::DataType::String)
-                .ok()?;
+                .map_err(|e| format!(" ✗ {e} "))?;
+            let text = text.str().map_err(|e| format!(" ✗ {e} "))?;
             let mut seen = std::collections::HashSet::new();
-            Some(
-                text.str()
-                    .ok()?
-                    .into_iter()
-                    .filter(|v| seen.insert(v.map(str::to_string)))
-                    .map(|v| v.map(str::to_string))
-                    .collect(),
-            )
-        })();
+            Ok(text
+                .into_iter()
+                .filter(|v| seen.insert(v.map(str::to_string)))
+                .map(|v| v.map(str::to_string))
+                .collect())
+        });
         let app = &mut self.tabs[active].app;
-        let Some(values) = values else {
-            app.status = Some(format!(" ✗ {title} has no column {name} "));
-            return;
+        let values = match values {
+            Ok(values) => values,
+            Err(why) => {
+                app.status = Some(why);
+                return;
+            }
         };
         let list: Vec<Option<&str>> = values.iter().map(|v| v.as_deref()).collect();
         let query = crate::app::value_list_query(&list, only_here);
@@ -524,6 +624,10 @@ impl Tabs {
         if let Some(new) = self.tabs[self.active].app.new_tab.take() {
             self.open_rows(*new);
         }
+        // A key was picked for `D` on a closed map: compare on its column now.
+        if self.tabs[self.active].app.ask_compare && self.compare.is_none() {
+            self.open_compare();
+        }
         if let Some(follow) = self.follow.as_mut() {
             follow.keep(theme);
         }
@@ -605,7 +709,7 @@ impl Tabs {
             );
             return;
         }
-        if let Some(other) = self.compare {
+        if let Some(other) = self.compared() {
             self.strip.clear();
             self.strip_row = Some(area.y);
             let name = {
@@ -681,6 +785,51 @@ impl Tabs {
             area,
         );
     }
+}
+
+/// The values of a key from another tab, written as a column of `dtype` writes them,
+/// so a key that holds whole numbers in one result and decimals in another still
+/// matches (`8` and `8.0`); a value such a column cannot hold (`8.5` for whole numbers,
+/// a number past the type's range) is left out, since no row here has it. Whole numbers
+/// go to whole numbers directly, every digit kept, whatever type each tab gave them.
+/// Text is compared as it is spelled, on either side.
+fn spelled_as(
+    values: &polars::prelude::Series,
+    dtype: &polars::prelude::DataType,
+) -> polars::prelude::Series {
+    use polars::prelude::*;
+    let numeric = |d: &DataType| d.is_primitive_numeric();
+    if values.dtype() == dtype || !numeric(values.dtype()) || !numeric(dtype) {
+        return values.clone();
+    }
+    if values.dtype().is_integer() && dtype.is_integer() {
+        // A cast that does not fit gives an empty cell: such a value is left out.
+        let whole = (|| {
+            let cast = values.cast(dtype).ok()?;
+            let keep: BooleanChunked = values
+                .is_null()
+                .into_iter()
+                .zip(&cast.is_not_null())
+                .map(|(was_empty, fits)| was_empty == Some(true) || fits == Some(true))
+                .collect();
+            cast.filter(&keep).ok()
+        })();
+        return whole.unwrap_or_else(|| values.clone());
+    }
+    let spelled = (|| {
+        let wide = values.cast(&DataType::Float64).ok()?;
+        let cast = wide.cast(dtype).ok()?;
+        let back = cast.cast(&DataType::Float64).ok()?;
+        let keep: BooleanChunked = wide
+            .f64()
+            .ok()?
+            .into_iter()
+            .zip(back.f64().ok()?)
+            .map(|(a, b)| a.is_none() || a == b)
+            .collect();
+        cast.filter(&keep).ok()
+    })();
+    spelled.unwrap_or_else(|| values.clone())
 }
 
 /// Cut labels so that all of them fit in `width` columns (each takes two spaces of
@@ -838,6 +987,396 @@ mod tests {
 
     fn key(c: char) -> event::KeyEvent {
         event::KeyEvent::new(event::KeyCode::Char(c), event::KeyModifiers::NONE)
+    }
+
+    /// A key as the event loop takes it: the tabs first, then the table, then the step.
+    fn hit(tabs: &mut Tabs, code: event::KeyCode) {
+        let key = event::KeyEvent::new(code, event::KeyModifiers::NONE);
+        if !tabs.handle_key(&key) {
+            crate::events::dispatch_viewer_key(tabs.app(), &key);
+            tabs.after_key();
+        }
+        tabs.app().checkpoint();
+    }
+
+    fn typed(tabs: &mut Tabs, keys: &str) {
+        for c in keys.chars() {
+            hit(tabs, event::KeyCode::Char(c));
+        }
+    }
+
+    /// Orders of a made-up shop in two results: the second has other orders, its
+    /// totals all whole (so a column of whole numbers there, of decimals here), no
+    /// coupon, and no `extra` map.
+    fn two_results() -> Tabs {
+        let first = crate::maps::fold::tests::shop();
+        let df = df! {
+            "order" => [20i64, 21, 22],
+            "details" => [
+                r#"{"channel":"web","items":2,"total":"8","shipping":{"method":"post"}}"#,
+                r#"{"channel":"app","items":1,"total":41}"#,
+                r#"{"channel":"web","items":7,"total":"500","shipping":{"method":"drone"}}"#,
+            ],
+        }
+        .unwrap();
+        let second = App::new(
+            df,
+            "/tmp/second.csv".to_string(),
+            crate::theme::default_theme(),
+        );
+        let mut tabs = Tabs::new(second, "second".to_string(), None);
+        tabs.set_pinned(0, Some(true));
+        tabs.open(first, "orders".to_string(), None).unwrap();
+        tabs
+    }
+
+    #[test]
+    fn d_on_a_key_column_finds_the_same_key_in_the_other_tab_made_or_not() {
+        let mut tabs = two_results();
+        assert_eq!(tabs.active, 1);
+        let second_headers = tabs.tabs[0].app.headers.clone();
+        let app = tabs.app();
+        app.state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('('));
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.channel")
+            .unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        // web and app are in the second result; store is not.
+        assert_eq!(tabs.app().view.height(), 9);
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ 9 rows whose details.channel is in second too ")
+        );
+        assert_eq!(
+            tabs.tabs[0].app.headers, second_headers,
+            "nothing is made there"
+        );
+        // Whole numbers there, decimals here: 8 and 41 still match.
+        tabs.app().filter.filters.clear();
+        tabs.app().update_filter();
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.total")
+            .unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        assert_eq!(tabs.app().view.height(), 2, "{:?}", tabs.app().status);
+        tabs.app().filter.filters.clear();
+        tabs.app().update_filter();
+        // A nested key, by its path.
+        let details = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details")
+            .unwrap();
+        let path = vec!["shipping".to_string(), "method".to_string()];
+        let col = tabs.app().key_path_column(details, &path).unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Do");
+        // drone is only there; courier and pickup only here. An order there has no
+        // shipping, so the rows here without one are in both.
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ 5 rows whose details.shipping.method is not in second ")
+        );
+        // A key the other tab made a column of is read from that column.
+        tabs.app().filter.filters.clear();
+        tabs.app().update_filter();
+        tabs.select(0);
+        tabs.app().open_map(1);
+        tabs.select(1);
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.items")
+            .unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().view.height(),
+            6,
+            "items 1 and 2 are there, 7 is not here"
+        );
+    }
+
+    #[test]
+    fn d_says_when_the_other_tab_has_no_such_map_or_key() {
+        let mut tabs = two_results();
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('('));
+        hit(&mut tabs, event::KeyCode::Char('$'));
+        // The rare coupon: open the rest column, then compare on the key.
+        let rest = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.…")
+            .unwrap();
+        tabs.app().state.select_column(Some(rest));
+        hit(&mut tabs, event::KeyCode::Char('('));
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.coupon")
+            .unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ second has no key details.coupon ")
+        );
+        assert!(tabs.app().filter.filters.is_empty());
+        // A map the other tab does not have.
+        let mut other = App::new(
+            df! { "order" => [1i64] }.unwrap(),
+            "/tmp/third.csv".to_string(),
+            crate::theme::default_theme(),
+        );
+        other.autofit_all_columns();
+        tabs.tabs[0].app = other;
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ second has no map details ")
+        );
+        // An ordinary column the other tab lacks is said as before.
+        let customer = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "customer")
+            .unwrap();
+        tabs.app().state.select_column(Some(customer));
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ second has no column customer ")
+        );
+    }
+
+    #[test]
+    fn d_on_a_closed_map_asks_which_key_then_compares_in_one_step() {
+        let mut tabs = two_results();
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('D'));
+        assert_eq!(tabs.app().mode, Mode::MapKeys);
+        assert_eq!(
+            tabs.app().map_keys.as_ref().and_then(|k| k.pick),
+            Some(crate::maps::Pick::Compare)
+        );
+        typed(&mut tabs, "chan");
+        hit(&mut tabs, event::KeyCode::Enter);
+        assert!(tabs.comparing(), "the compare prompt opens on the key");
+        let name = |tabs: &mut Tabs| {
+            let app = tabs.app();
+            app.headers[app.state.selected_column().unwrap()].clone()
+        };
+        assert_eq!(name(&mut tabs), "details.channel");
+        hit(&mut tabs, event::KeyCode::Char('o'));
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ 3 rows whose details.channel is not in second ")
+        );
+        // One step: U takes back the filter and the column the pick made.
+        hit(&mut tabs, event::KeyCode::Char('U'));
+        assert!(tabs.app().filter.filters.is_empty());
+        assert!(!tabs.app().headers.contains(&"details.channel".to_string()));
+        // Esc at the prompt drops the column the pick made, and the cursor is on the map.
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('D'));
+        typed(&mut tabs, "items");
+        hit(&mut tabs, event::KeyCode::Enter);
+        assert!(tabs.comparing());
+        hit(&mut tabs, event::KeyCode::Esc);
+        assert!(!tabs.comparing());
+        assert!(!tabs.app().headers.contains(&"details.items".to_string()));
+        assert_eq!(name(&mut tabs), "details");
+        hit(&mut tabs, event::KeyCode::Char('U'));
+        assert_eq!(tabs.app().status.as_deref(), Some(" ✗ Nothing to undo "));
+        // Esc in the key list leaves the map as it was.
+        hit(&mut tabs, event::KeyCode::Char('D'));
+        hit(&mut tabs, event::KeyCode::Esc);
+        assert_eq!(tabs.app().mode, Mode::Normal);
+        assert!(!tabs.comparing());
+    }
+
+    #[test]
+    fn the_compare_line_closes_when_the_tabs_change_and_leaves_no_pick_behind() {
+        // A key picked for D on a closed map, then the tabs change under the line.
+        let mut tabs = two_results();
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('D'));
+        typed(&mut tabs, "chan");
+        hit(&mut tabs, event::KeyCode::Enter);
+        assert!(tabs.comparing() && tabs.app().ask_compare);
+        assert!(tabs.select(0));
+        assert!(
+            !tabs.comparing(),
+            "the line goes with the tab it was opened in"
+        );
+        assert!(tabs.tabs.iter().all(|t| !t.app.ask_compare));
+        assert!(
+            !tabs.tabs[1]
+                .app
+                .headers
+                .contains(&"details.channel".to_string()),
+            "the column the pick made goes too"
+        );
+        // Back there, a key opens no compare line by itself.
+        tabs.select(1);
+        hit(&mut tabs, event::KeyCode::Char('j'));
+        assert!(!tabs.comparing());
+
+        // A tab closed under the line: no frame or key panics on the index.
+        tabs.app().state.select_column(Some(0));
+        hit(&mut tabs, event::KeyCode::Char('D'));
+        assert!(tabs.comparing());
+        assert!(tabs.close(0));
+        assert!(!tabs.comparing());
+        draw(&mut tabs, 100);
+        // Whatever the order of events: a line that names a tab no longer there closes
+        // and says so.
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        tabs.compare = Some(7);
+        let strip = draw(&mut tabs, 100);
+        assert!(!tabs.comparing());
+        assert!(strip.contains(" b "), "the strip again: {strip}");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ The tab compared with is gone: D compares again ")
+        );
+        for c in ['b', ']'] {
+            tabs.compare = Some(7);
+            hit(&mut tabs, event::KeyCode::Char(c));
+            assert!(!tabs.comparing());
+        }
+        tabs.compare_with(7, false);
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ The tab compared with is gone: D compares again ")
+        );
+        // The rename prompt goes with a change of tab too.
+        hit(&mut tabs, event::KeyCode::Char('R'));
+        assert!(tabs.renaming());
+        tabs.step(1);
+        assert!(!tabs.renaming());
+    }
+
+    #[test]
+    fn d_matches_long_whole_numbers_digit_for_digit_whatever_their_type() {
+        // Here the parcels are past a signed 64-bit integer (unsigned); there they fit.
+        let here = df! {
+            "order" => [1i64, 2, 3],
+            "m" => [
+                r#"{"parcel":9007199254740993}"#,
+                r#"{"parcel":18446744073709551615}"#,
+                r#"{"parcel":9007199254740992}"#,
+            ],
+        }
+        .unwrap();
+        let there = df! {
+            "order" => [7i64, 8],
+            "m" => [r#"{"parcel":9007199254740993}"#, r#"{"parcel":-4}"#],
+        }
+        .unwrap();
+        let theme = crate::theme::default_theme();
+        let mut tabs = Tabs::new(
+            App::new(there, "/tmp/b.csv".into(), theme),
+            "b".into(),
+            None,
+        );
+        tabs.set_pinned(0, Some(true));
+        tabs.open(App::new(here, "/tmp/a.csv".into(), theme), "a".into(), None)
+            .unwrap();
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('('));
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "m.parcel")
+            .unwrap();
+        assert_eq!(
+            tabs.app().df.column("m.parcel").unwrap().dtype(),
+            &polars::prelude::DataType::UInt64
+        );
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ 1 row whose m.parcel is in b too ")
+        );
+        assert_eq!(
+            tabs.app().filter.filters[0].1,
+            r#"in ["9007199254740993"]"#,
+            "-4 cannot be a parcel here: left out"
+        );
+        // The other way round: unsigned there, signed here.
+        let values = polars::prelude::Series::new(
+            "v".into(),
+            [Some(9007199254740993u64), None, Some(u64::MAX)],
+        );
+        let spelled = spelled_as(&values, &polars::prelude::DataType::Int64);
+        assert_eq!(
+            spelled.i64().unwrap().into_iter().collect::<Vec<_>>(),
+            [Some(9007199254740993), None]
+        );
+    }
+
+    #[test]
+    fn d_falls_back_to_a_column_of_the_keys_name_and_says_when_the_other_is_grouped() {
+        let mut tabs = two_results();
+        // There: a file saved with w, where the open key is a column of that name.
+        let saved = df! {
+            "order" => [20i64, 21],
+            "details.channel" => ["web", "fax"],
+        }
+        .unwrap();
+        tabs.tabs[0].app = App::new(
+            saved,
+            "/tmp/saved.csv".into(),
+            crate::theme::default_theme(),
+        );
+        tabs.app().state.select_column(Some(1));
+        hit(&mut tabs, event::KeyCode::Char('('));
+        let col = tabs
+            .app()
+            .headers
+            .iter()
+            .position(|h| h == "details.channel")
+            .unwrap();
+        tabs.app().state.select_column(Some(col));
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ 6 rows whose details.channel is in second too ")
+        );
+        // There grouped by another column: the map is in its rows, not its groups.
+        tabs.app().filter.filters.clear();
+        tabs.app().update_filter();
+        let mut grouped = two_results().tabs.remove(0).app;
+        grouped.state.select_column(Some(0));
+        grouped.toggle_groupby_key();
+        grouped.state.select_column(Some(1));
+        grouped.cycle_groupby_agg();
+        grouped.apply_groupby();
+        assert!(grouped.groupby.active);
+        tabs.tabs[0].app = grouped;
+        typed(&mut tabs, "Db");
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✗ second is grouped: its maps are in its rows, not in its groups (q ungroups) ")
+        );
     }
 
     fn titles(tabs: &Tabs) -> Vec<&str> {

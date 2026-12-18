@@ -494,7 +494,7 @@ fn a_date_with_times_has_a_busiest_hour_and_keeps_its_day_by_its_start() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.view.height(), 3);
     let kind_of = |name: &str| Some(crate::sql::Kind::of(app.df.column(name).ok()?.dtype()));
-    let (sql, _) = crate::sql::where_clause(&app.filter.filters, kind_of, &app.key_columns);
+    let (sql, _) = crate::sql::where_clause(&app.filter.filters, kind_of, |n| app.sql_column(n));
     assert_eq!(
         sql,
         "WHERE at >= DATE '2026-01-02'\n  AND at < DATE '2026-01-03'"

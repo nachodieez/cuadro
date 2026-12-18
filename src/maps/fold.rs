@@ -355,32 +355,7 @@ impl App {
         self.add_columns(new, col);
 
         // The key columns where the map was, in order; the map folded away.
-        let on_map = self.state.selected_column() == Some(col);
-        let indexes: Vec<usize> = names
-            .iter()
-            .filter_map(|n| self.headers.iter().position(|h| h == n))
-            .collect();
-        let mut placed = col;
-        for &index in &indexes {
-            self.layout.place_after(index, placed);
-            self.layout.folded.remove(&index);
-            self.layout.hidden.remove(&index);
-            placed = index;
-        }
-        self.layout.folded.insert(col);
-        self.layout.pinned.retain(|c| *c != col);
-        self.layout.rebuild(self.headers.len());
-        if on_map {
-            if let Some(&first) = indexes.first() {
-                self.state.select_column(Some(first));
-            }
-        }
-        self.clear_selection();
-        self.maps.folders.push(Folder {
-            map: name.clone(),
-            columns: names,
-            keys: chosen.len(),
-        });
+        self.fold_into(col, names);
         let keys = if chosen.len() == 1 { "key" } else { "keys" };
         self.status = Some(if rest_keys.is_empty() {
             format!(" ✓ {name}: {} {keys} opened ", chosen.len())
@@ -606,6 +581,270 @@ impl App {
         let dot = usize::from(rest.starts_with('.'));
         Some(parent.chars().count() + dot)
     }
+
+    /// Where the column `name` comes from ([`super::Origin`]): a column of the query, a
+    /// key of one of its maps (through the key columns it was made from, for a nested
+    /// key), or made here: a `map.…` column, a column `L` made, a key of one of those.
+    pub fn origin(&self, name: &str) -> super::Origin {
+        use super::Origin;
+        if let Some(carried) = self.carried.get(name) {
+            return carried.origin.clone();
+        }
+        if let Some((map, _)) = self.maps.rest.get(name) {
+            return Origin::Made(format!("a map cuadro made of the rare keys of {map}"));
+        }
+        let Some((parent, key)) = self.key_columns.get(name) else {
+            return Origin::Plain;
+        };
+        match self.origin(parent) {
+            Origin::Plain => Origin::Key {
+                map: parent.clone(),
+                path: vec![key.clone()],
+            },
+            Origin::Key { map, mut path } => {
+                path.push(key.clone());
+                Origin::Key { map, path }
+            }
+            Origin::Made(_) => Origin::Made(format!("a key of {parent}, which cuadro made")),
+        }
+    }
+
+    /// The name of the column of the key at `path` below the map column `map_col`
+    /// (`details` and `["shipping", "method"]`: `details.shipping.method`), once every
+    /// key on the way is found. The maps on the way are read and their key columns
+    /// named, but nothing is added to the table.
+    pub fn key_path_name(&mut self, map_col: usize, path: &[String]) -> Result<String, PathMiss> {
+        if self.groupby.active {
+            return Err(PathMiss::Grouped);
+        }
+        let map = self.headers.get(map_col).cloned().unwrap_or_default();
+        if !self.is_map_column(map_col) {
+            return Err(PathMiss::NotAMap(map));
+        }
+        let Some(mut read) = self.map_read(map_col, Then::List) else {
+            return Err(match &self.maps.job {
+                Some(job) => PathMiss::Reading(job.name.clone()),
+                None => PathMiss::NotAMap(map),
+            });
+        };
+        let mut parent = self.parent_of(&map);
+        for (i, key) in path.iter().enumerate() {
+            if i > 0 {
+                // The key above is a map in its turn: read it as one.
+                let column = match self.df.column(&parent) {
+                    Ok(column) => Some(column.clone()),
+                    Err(_) => self.made_column(&parent),
+                };
+                let text = column
+                    .filter(super::is_map_column)
+                    .and_then(|c| c.str().ok().cloned())
+                    .ok_or_else(|| PathMiss::NotAMap(parent.clone()))?;
+                read = match self.maps.reads.get(&parent) {
+                    Some(read) => read.clone(),
+                    None => {
+                        let made = Arc::new(read::read(&text));
+                        self.maps.reads.insert(parent.clone(), made.clone());
+                        made
+                    }
+                };
+            }
+            if !read.keys.iter().any(|(k, _)| k == key) {
+                return Err(PathMiss::NoKey(super::key_name(&parent, key)));
+            }
+            let name = self.key_column_name(&parent, key);
+            self.key_columns
+                .insert(name.clone(), (parent.clone(), key.clone()));
+            parent = name;
+        }
+        Ok(parent)
+    }
+
+    /// The column of the key at `path` below the map column `map_col`, made when it is
+    /// not yet and shown beside its map when it is folded away or hidden, as a pick on
+    /// a closed map does; the cursor stays where it is. What a ctl request that names a
+    /// key by its path acts on.
+    pub fn key_path_column(&mut self, map_col: usize, path: &[String]) -> Result<usize, PathMiss> {
+        let name = self.key_path_name(map_col, path)?;
+        if let Some(index) = self.headers.iter().position(|h| *h == name) {
+            self.show_key_column(index);
+            return Ok(index);
+        }
+        let column = self
+            .made_column(&name)
+            .ok_or_else(|| PathMiss::NoKey(name.clone()))?;
+        self.add_columns(vec![column], map_col)
+            .first()
+            .copied()
+            .ok_or(PathMiss::NoKey(name))
+    }
+
+    /// The keys of the key column `name` that holds maps, over the rows of the view, as
+    /// the key list counts them, and whether it is keyed by data; the column need not
+    /// be in the table (a nested key named by [`App::key_path_name`]). `None` when it
+    /// holds no maps.
+    pub fn key_summary(&mut self, name: &str) -> Option<(super::Summary, bool)> {
+        let column = match self.df.column(name) {
+            Ok(column) => column.clone(),
+            Err(_) => self.made_column(name)?,
+        };
+        if !super::is_map_column(&column) {
+            return None;
+        }
+        let text = column.str().ok()?.clone();
+        let read = match self.maps.reads.get(name) {
+            Some(read) => read.clone(),
+            None => {
+                let made = Arc::new(read::read(&text));
+                self.maps.reads.insert(name.to_string(), made.clone());
+                made
+            }
+        };
+        let ids = self.view_row_ids()?;
+        let summary = read.summary(Some(&ids)).or_else(|| {
+            let idx = IdxCa::from_vec("rows".into(), ids.clone());
+            let taken = text.take(&idx).ok()?;
+            Some(super::summarize(taken.into_iter()))
+        })?;
+        Some((summary, read.by_data))
+    }
+
+    /// Shows a key column folded away with its map closed (or hidden) beside its map.
+    pub fn show_key_column(&mut self, index: usize) {
+        if self.layout.folded.remove(&index) {
+            self.layout.rebuild(self.headers.len());
+        }
+        self.show_column(index);
+    }
+
+    /// Opens the map column `col` as the columns of `keys` alone, in that order: what
+    /// ctl's `open` with keys does. Every key must be found in the map (the caller
+    /// checks); a map keyed by data opens so too, one key at a time.
+    pub fn open_keys(&mut self, col: usize, keys: &[String]) {
+        let Some(name) = self.headers.get(col).cloned() else {
+            return;
+        };
+        let indexes = self.add_key_columns(col, keys);
+        let names: Vec<String> = indexes.iter().map(|&i| self.headers[i].clone()).collect();
+        if names.is_empty() {
+            return;
+        }
+        let count = names.len();
+        self.fold_into(col, names);
+        let word = if count == 1 { "key" } else { "keys" };
+        self.status = Some(format!(" ✓ {name}: {count} {word} opened "));
+    }
+
+    /// Draws the columns `names` where the map column `col` was, in order, folds the
+    /// map away and records the folder.
+    fn fold_into(&mut self, col: usize, names: Vec<String>) {
+        let name = self.headers[col].clone();
+        let keys = names
+            .iter()
+            .filter(|n| self.key_columns.contains_key(*n))
+            .count();
+        let on_map = self.state.selected_column() == Some(col);
+        let indexes: Vec<usize> = names
+            .iter()
+            .filter_map(|n| self.headers.iter().position(|h| h == n))
+            .collect();
+        let mut placed = col;
+        for &index in &indexes {
+            self.layout.place_after(index, placed);
+            self.layout.folded.remove(&index);
+            self.layout.hidden.remove(&index);
+            placed = index;
+        }
+        self.layout.folded.insert(col);
+        self.layout.pinned.retain(|c| *c != col);
+        self.layout.rebuild(self.headers.len());
+        if on_map {
+            if let Some(&first) = indexes.first() {
+                self.state.select_column(Some(first));
+            }
+        }
+        self.clear_selection();
+        self.maps.folders.push(Folder {
+            map: name,
+            columns: names,
+            keys,
+        });
+    }
+
+    /// The values of the key at `path` of the map column `map`, over the rows of the
+    /// view, as text, each once (an empty cell as `None`), in a column typed as the
+    /// reader types a key: what `D` compares with when another tab's key column asks
+    /// for this key. A key column of this table with that origin is used as it is;
+    /// otherwise the key is read from the map's text, and nothing is added here.
+    /// `Err` says what this table lacks: the map, or the key in every row.
+    pub fn path_values(&self, map: &str, path: &[String]) -> Result<Series, String> {
+        let wanted = super::Origin::Key {
+            map: map.to_string(),
+            path: path.to_vec(),
+        };
+        let made = self
+            .headers
+            .iter()
+            .find(|h| self.is_key_column(h) && self.origin(h) == wanted);
+        if let Some(column) = made.and_then(|h| self.view.column(h).ok()) {
+            return Ok(column.as_materialized_series().clone());
+        }
+        if self.groupby.active {
+            return Err(
+                "is grouped: its maps are in its rows, not in its groups (q ungroups)".into(),
+            );
+        }
+        let shown = super::key_path_shown(map, path);
+        let col = self
+            .headers
+            .iter()
+            .position(|h| h == map)
+            .filter(|&c| self.view.column(map).is_ok() && self.is_map_column(c))
+            .ok_or_else(|| format!("has no map {map}"))?;
+        let read_path = |text: StringChunked| -> Option<Column> {
+            let mut text = text;
+            let mut column = None;
+            for (i, key) in path.iter().enumerate() {
+                if i > 0 {
+                    text = column
+                        .as_ref()
+                        .and_then(|c: &Column| c.str().ok().cloned())?;
+                }
+                column = Some(read::read_one(&text, key));
+            }
+            column
+        };
+        let view_text = self.view.get_columns()[col].str().ok().cloned();
+        let values = view_text
+            .and_then(read_path)
+            .ok_or_else(|| format!("has no key {shown}"))?;
+        if values.null_count() == values.len() {
+            // None in the view: is the key anywhere in the table?
+            let anywhere = self
+                .df
+                .column(map)
+                .ok()
+                .and_then(|c| c.str().ok().cloned())
+                .and_then(read_path)
+                .is_some_and(|c| c.null_count() < c.len());
+            if !anywhere {
+                return Err(format!("has no key {shown}"));
+            }
+        }
+        Ok(values.as_materialized_series().clone())
+    }
+}
+
+/// Why a key path names no column that can be made ([`App::key_path_name`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PathMiss {
+    /// A map is being read off the screen's thread: ask again in a moment.
+    Reading(String),
+    /// This column holds no maps.
+    NotAMap(String),
+    /// No row of the map has this key (named as its column would be).
+    NoKey(String),
+    /// The table is grouped: its maps are not in it.
+    Grouped,
 }
 
 /// The `map.…` column: for each row, a map of only the keys `at` (indexes into
@@ -742,6 +981,34 @@ pub(crate) mod tests {
     pub(crate) fn go_to(app: &mut App, name: &str) {
         let col = at(app, name);
         app.state.select_column(Some(col));
+    }
+
+    #[test]
+    fn a_save_writes_what_is_shown_open_keys_by_their_path_a_closed_map_as_its_text() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("out.csv");
+        let mut app = shop();
+        press(&mut app, '(');
+        app.export_view(path.to_str().unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text.lines().next(),
+            Some(
+                r#"order,details.channel,details.items,details.total,details.shipping,"details[""gift wrap""]",details.…,customer"#
+            )
+        );
+        assert!(text.lines().nth(1).unwrap().starts_with("1,web,2,12.5,"));
+        // Closed, the map is its JSON text again, and its key columns are not written.
+        let col = at(&app, "details.total");
+        app.close_map(col);
+        app.export_view(path.to_str().unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().next(), Some("order,details,customer"));
+        assert!(text
+            .lines()
+            .nth(1)
+            .unwrap()
+            .contains(r#""{""channel"":""web"""#));
     }
 
     #[test]

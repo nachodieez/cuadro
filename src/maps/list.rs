@@ -1559,7 +1559,7 @@ mod tests {
             ("amount".to_string(), "> 10".to_string()),
         ];
         let (text, left_out) =
-            crate::sql::where_lists(&filters, kind_of, &app.key_columns, elements_of).unwrap();
+            crate::sql::where_lists(&filters, kind_of, |n| app.sql_column(n), elements_of).unwrap();
         assert_eq!(
             text,
             "WHERE arrays_overlap(tags, ARRAY['ab', 'say \"hi\"'])\n  AND amount > 10"
@@ -1569,8 +1569,8 @@ mod tests {
             "lines".to_string(),
             r#"holds ["{\"sku\":\"A-1\"}"]"#.to_string(),
         )];
-        let why =
-            crate::sql::where_lists(&filters, kind_of, &app.key_columns, elements_of).unwrap_err();
+        let why = crate::sql::where_lists(&filters, kind_of, |n| app.sql_column(n), elements_of)
+            .unwrap_err();
         assert_eq!(
             why,
             r#"No SQL keeps the rows of lines holds ["{\"sku\":\"A-1\"}"]: its elements are maps or lists"#
@@ -1580,15 +1580,15 @@ mod tests {
             .unwrap();
         assert_eq!(app.view.height(), 4);
         press(&mut app, 'W');
+        // What happened comes first, so a narrow pane never cuts it off.
         assert!(
             app.status
                 .as_deref()
                 .unwrap()
-                .ends_with("· nothing copied "),
+                .starts_with(" ✗ Nothing copied: no SQL keeps the rows of lines holds"),
             "{:?}",
             app.status
         );
-        assert!(app.status.as_deref().unwrap().contains("✗"));
     }
 
     #[test]

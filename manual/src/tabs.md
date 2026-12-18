@@ -84,6 +84,21 @@ asks how:
 | <kbd>[</kbd> / <kbd>]</kbd> | (picks another tab to compare with) |
 | <kbd>Esc</kbd> | (changes nothing) |
 
+On a column made from a [key of a map](maps.md) (`details.channel`), the other tab is
+searched for the same key of the same map, by its path: it does not need to show it, or
+even to have made it a column, and nothing is added there. When that tab has no such
+map, or no row there has the key, the bottom line says so (`second has no key
+details.coupon`). A tab with a column of the key's name instead (a file saved with
+<kbd>w</kbd>, which writes an open key as a column) is compared on that column, and a
+grouped tab says that its maps are in its rows. Numbers match by value: a key that
+holds whole numbers in one tab and decimals in the other still matches (`8` and
+`8.0`), and long ids match digit for digit. A key that is text in the other tab (some
+of its values are not numbers) matches by spelling, so `8` there does not match `8.0`
+here. <kbd>D</kbd> on a closed map first asks which key, with
+the key list <kbd>f</kbd> uses there, then opens the line above; the key's column and
+the filter are one step for <kbd>U</kbd>, and <kbd>Esc</kbd> on that line takes the
+column away again.
+
 The result is an ordinary filter, a list of the other tab's values, so <kbd>F</kbd>
 clears it and <kbd>W</kbd> copies it as SQL. Pin last month's orders, run the query
 again, and <kbd>D</kbd> <kbd>o</kbd> on `order_id` shows the new orders.

@@ -30,10 +30,21 @@ pub const METHODS: &[&str] = &[
     "sort",
     "goto",
     "export",
+    "keys",
+    "close",
 ];
 
 /// Methods that act on the tabs, not on one table: [`respond_tabs`] runs them.
-pub const TAB_METHODS: &[&str] = &["open", "tabs", "tab", "pin", "rename", "close_tab", "quit"];
+pub const TAB_METHODS: &[&str] = &[
+    "open",
+    "tabs",
+    "tab",
+    "pin",
+    "rename",
+    "close_tab",
+    "quit",
+    "long",
+];
 
 /// `rows` refuses more than this per call: past it, `export` and read the file.
 const MAX_ROWS: usize = 1000;
@@ -47,7 +58,10 @@ Examples:
 
 Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pass):
   state                                 file, columns and dtypes, filters, sorts, hidden,
-                                        folded and pinned columns, cursor, partial
+                                        folded and pinned columns, open maps, cursor,
+                                        partial. A column made from a map's key says
+                                        its "map" and "path"; a column of maps or lists
+                                        says "holds"
   rows           {"offset":0,"limit":50}
                                         rows of the current view, at most 1000 per call
   filter         {"column":"region","query":"= North"}
@@ -56,12 +70,35 @@ Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pas
   sort           {"column":"total_amount","direction":"desc"}
                                         asc or desc, or none to drop that column's sort
   goto           {"row":0,"column":"region"}
-                                        move the cursor; either key may be left out. A
-                                        folded column (an open map, a key of a closed
-                                        one) is refused
+                                        move the cursor; either key may be left out. An
+                                        open map (drawn as its key columns) is refused
   export         {"path":"/tmp/view.csv"}
                                         write the current view as CSV (absolute path)
   Methods that change the view return the new state, as `state` does.
+
+Maps (a column of JSON objects; a key is named by its path: details.total,
+details.shipping.method, details["gift wrap"]):
+  keys           {"column":"details","limit":200}
+                                        the keys of a map over the rows in view: key,
+                                        its column's name, shown, rows, share, type;
+                                        by_data says it is keyed by data (ids or dates
+                                        as keys). A key holding maps works too
+  open           {"column":"details","keys":["total","channel"]}
+                                        open the map as ( does: its common keys become
+                                        columns in its place; with keys, only those. A
+                                        map keyed by data opens only with keys
+  close          {"column":"details"}  close an open map as ) does on one of its key
+                                        columns: a nested map (details.shipping) alone,
+                                        the outer map with every map open inside it; a
+                                        key column closes the map it belongs to
+  long           {"column":"qty_by_product"}
+                                        one row per entry of a map or a list, in a new
+                                        tab after the active one, as L does; returns
+                                        its index, title and rows, with the tabs
+  filter, sort and goto take a key path for column, shown or not: its column is
+  made and shown beside its map, as f on a closed map does. keys, open and close
+  take a key path too. A request that fails changes nothing on screen. On a
+  grouped table the map methods and key paths answer "grouped": ungroup first.
 
 Tabs (the plain viewer; every method here returns the list that `tabs` returns):
   tabs                                  the open tabs: index, title, file, pinned, rows,
@@ -103,8 +140,12 @@ Filter queries (each applies to one column):
 
 Replies: the result goes to stdout (exit 0). An error goes to stderr as
 {"code","message"} (exit 1). Codes: parse_error, unknown_method, invalid_params,
-unknown_column, out_of_range, invalid_filter, busy, failed.
-"busy" means the user is typing in a prompt: retry in a second.
+unknown_column, out_of_range, invalid_filter, folded, not_a_map, no_such_key,
+keyed_by_data, already_open, not_open, grouped, busy, failed.
+"busy" means the user is typing in a prompt, or a large map is being read: retry
+in a second. While a prompt of the tabs is open (a tab's new name, the compare
+line), the tab methods answer "busy" too; tabs, state, rows, keys and export
+still answer.
 
 Sessions: --socket PATH, else --socket-name NAME, else $CUADRO_SOCKET, else the
 only cuadro running. Sockets are named <pid>.sock, or NAME.sock for a viewer that
@@ -218,19 +259,69 @@ pub fn serve_tabs(rx: &Receiver<Request>, tabs: &mut Tabs) -> bool {
 /// Answer one request line about a single table, without tabs.
 #[cfg(test)]
 pub fn respond(app: &mut App, line: &str) -> String {
-    reply(line, |method, params| dispatch(app, method, params))
+    let typing = app.is_typing();
+    reply(line, |method, params| {
+        let before = app.snapshot();
+        let result = if method == "open" && opens_a_map(&params)? {
+            open_map(app, parse(params)?, typing)
+        } else {
+            dispatch(app, method, params, typing)
+        };
+        if result.is_err() {
+            app.put_back(before);
+        }
+        result
+    })
 }
 
+/// Methods that only read: they answer while the user types.
+const READING: &[&str] = &["state", "rows", "export", "keys", "tabs"];
+
 /// Answer one request line: a tab method acts on the tabs, any other on the table of
-/// the active tab.
+/// the active tab. A request that fails changes nothing on screen.
 pub fn respond_tabs(tabs: &mut Tabs, line: &str) -> String {
+    // The tabs' own prompts (a new name, the compare line) count as typing too, and
+    // as they name a tab, no method may change the tabs under them either.
+    let typing = tabs.is_typing();
+    let prompt = tabs.prompt_open();
     reply(line, |method, params| {
-        if TAB_METHODS.contains(&method) {
+        let known = METHODS.contains(&method) || TAB_METHODS.contains(&method);
+        if prompt && known && !READING.contains(&method) {
+            return Err(busy());
+        }
+        let active = tabs.active();
+        let before = tabs.app().snapshot();
+        let result = if method == "open" && opens_a_map(&params)? {
+            open_map(tabs.app(), parse(params)?, typing)
+        } else if method == "long" {
+            long(tabs, parse(params)?)
+        } else if TAB_METHODS.contains(&method) {
             tab_dispatch(tabs, method, params)
         } else {
-            dispatch(tabs.app(), method, params)
+            dispatch(tabs.app(), method, params, typing)
+        };
+        if result.is_err() && tabs.active() == active {
+            tabs.app().put_back(before);
         }
+        result
     })
+}
+
+/// Which `open` a request is: a map of the table (`column`) or a file (`path`). Both,
+/// or neither, is a request that cannot be read.
+fn opens_a_map(params: &Value) -> Result<bool, Error> {
+    match (params.get("column").is_some(), params.get("path").is_some()) {
+        (true, false) => Ok(true),
+        (false, true) => Ok(false),
+        (true, true) => Err(err(
+            "invalid_params",
+            "open takes column (a map to open) or path (a file to show), not both",
+        )),
+        (false, false) => Err(err(
+            "invalid_params",
+            "open needs column (a map to open) or path (a file to show)",
+        )),
+    }
 }
 
 /// Parse a request line, run it, and wrap what comes back as the reply line.
@@ -353,7 +444,7 @@ fn tab_list(tabs: &Tabs) -> Value {
     json!({ "active": tabs.active(), "tabs": list })
 }
 
-fn dispatch(app: &mut App, method: &str, params: Value) -> Result<Value, Error> {
+fn dispatch(app: &mut App, method: &str, params: Value, typing: bool) -> Result<Value, Error> {
     let unknown = || {
         err(
             "unknown_method",
@@ -368,13 +459,15 @@ fn dispatch(app: &mut App, method: &str, params: Value) -> Result<Value, Error> 
         return Err(unknown());
     }
     // A half-typed prompt would be applied along with our change, or wiped by it.
-    if !matches!(method, "state" | "rows" | "export") && app.is_typing() {
-        return Err(err("busy", "the user is typing in a prompt; retry shortly"));
+    if !matches!(method, "state" | "rows" | "export" | "keys") && typing {
+        return Err(busy());
     }
     let done = match method {
         "state" => return Ok(state(app)),
         "rows" => return rows(app, parse(params)?),
         "export" => return export(app, parse(params)?),
+        "keys" => return keys(app, parse(params)?),
+        "close" => close_map(app, parse(params)?)?,
         "filter" => filter(app, parse(params)?)?,
         "clear_filters" => {
             app.filter.filters.clear();
@@ -387,6 +480,10 @@ fn dispatch(app: &mut App, method: &str, params: Value) -> Result<Value, Error> 
     };
     app.status = Some(format!(" ✓ ctl: {done} "));
     Ok(state(app))
+}
+
+fn busy() -> Error {
+    err("busy", "the user is typing in a prompt; retry shortly")
 }
 
 fn parse<T: DeserializeOwned>(params: Value) -> Result<T, Error> {
@@ -403,14 +500,378 @@ fn column(app: &App, name: &str) -> Result<usize, Error> {
     })
 }
 
+/// The column a request that acts on it names: a column of the table, or a key of one
+/// of its maps by its path (`details.total`, `details.shipping.method`,
+/// `details["gift wrap"]`), made when it is not yet a column, whether or not the key is
+/// shown. A key column of a closed map is shown beside the map, as a pick on the map
+/// does; the cursor stays where it is.
+fn target(app: &mut App, name: &str) -> Result<usize, Error> {
+    if app.groupby.active && !app.headers.iter().any(|h| h == name) {
+        // A key of a map, by its path or as a column made from it, is not in the groups.
+        let of_a_map = app.is_key_column(name)
+            || crate::maps::split_path(name).iter().any(|(map, _)| {
+                app.groupby.saved_headers.contains(map) || app.key_columns.contains_key(map)
+            });
+        if of_a_map {
+            return Err(grouped());
+        }
+    }
+    if let Some(col) = app.headers.iter().position(|h| h == name) {
+        let open = app.maps.folders.iter().any(|f| f.map == name);
+        if app.layout.folded.contains(&col) && app.is_key_column(name) && !open {
+            app.show_key_column(col);
+        }
+        return Ok(col);
+    }
+    for (map, path) in crate::maps::split_path(name) {
+        if let Some(col) = app.headers.iter().position(|h| *h == map) {
+            return app.key_path_column(col, &path).map_err(path_error);
+        }
+    }
+    column(app, name)
+}
+
+/// A key path that names nothing, as the API's error.
+fn path_error(miss: crate::maps::fold::PathMiss) -> Error {
+    use crate::maps::fold::PathMiss;
+    match miss {
+        PathMiss::Reading(map) => err("busy", format!("{map} is being read; retry in a second")),
+        PathMiss::NotAMap(name) => err("not_a_map", format!("column '{name}' holds no maps")),
+        PathMiss::NoKey(name) => err(
+            "no_such_key",
+            format!("no row of its map has the key {name}; keys lists them"),
+        ),
+        PathMiss::Grouped => grouped(),
+    }
+}
+
+/// A map method or a key path on a grouped table: the maps are in its rows, not in
+/// its groups.
+fn grouped() -> Error {
+    err(
+        "grouped",
+        "the table is grouped: its maps and their keys are in the rows, not in the groups; ungroup first (q in the viewer)",
+    )
+}
+
+/// Why a column is not a map, as the API's error: a list says how it opens.
+fn not_a_map(app: &App, col: usize) -> Error {
+    let name = &app.headers[col];
+    if app.list_form(col).is_some() {
+        err(
+            "not_a_map",
+            format!("column '{name}' holds lists, not maps: long opens it as rows"),
+        )
+    } else {
+        err("not_a_map", format!("column '{name}' holds no maps"))
+    }
+}
+
+/// The map column `col` read, or the error that says it is not yet: `busy` while a map
+/// is being read off the screen's thread.
+fn read_map(
+    app: &mut App,
+    col: usize,
+) -> Result<std::sync::Arc<crate::maps::read::MapRead>, Error> {
+    if !app.is_map_column(col) {
+        return Err(not_a_map(app, col));
+    }
+    app.map_read(col, crate::maps::Then::List)
+        .ok_or_else(|| match &app.maps.job {
+            Some(job) => err(
+                "busy",
+                format!("{} is being read; retry in a second", job.name),
+            ),
+            None => not_a_map(app, col),
+        })
+}
+
+#[derive(Deserialize)]
+struct KeysParams {
+    column: String,
+    limit: Option<usize>,
+}
+
+/// `keys`: the keys of a map column (or of a key holding maps, by its path, made or
+/// not) over the rows of the view, as the key list counts them. Reads, changes nothing.
+fn keys(app: &mut App, p: KeysParams) -> Result<Value, Error> {
+    if app.groupby.active {
+        return Err(grouped());
+    }
+    let limit = p.limit.unwrap_or(200);
+    let (name, summary, by_data) = match app.headers.iter().position(|h| *h == p.column) {
+        Some(col) => {
+            let read = read_map(app, col)?;
+            let summary = app
+                .map_summary(col)
+                .ok_or_else(|| err("failed", format!("{} could not be counted", p.column)))?;
+            (p.column.clone(), summary, read.by_data)
+        }
+        None => {
+            let (map, path) = crate::maps::split_path(&p.column)
+                .into_iter()
+                .find(|(map, _)| app.headers.contains(map))
+                .ok_or_else(|| column(app, &p.column).err().unwrap_or_else(busy))?;
+            let map_col = app.headers.iter().position(|h| *h == map).unwrap_or(0);
+            let name = app.key_path_name(map_col, &path).map_err(path_error)?;
+            let (summary, by_data) = app
+                .key_summary(&name)
+                .ok_or_else(|| err("not_a_map", format!("key {name} holds no maps")))?;
+            (name, summary, by_data)
+        }
+    };
+    let parent = app.parent_of(&name);
+    let keys: Vec<Value> = summary
+        .keys
+        .iter()
+        .take(limit)
+        .map(|k| {
+            let column = app.key_column_name(&parent, &k.key);
+            let shown = app
+                .headers
+                .iter()
+                .position(|h| *h == column)
+                .is_some_and(|c| app.layout.position(c).is_some());
+            let share = if summary.rows == 0 {
+                0.0
+            } else {
+                (k.rows as f64 / summary.rows as f64 * 10_000.0).round() / 10_000.0
+            };
+            json!({
+                "key": k.key,
+                "column": column,
+                "shown": shown,
+                "rows": k.rows,
+                "share": share,
+                "type": k.kind.word(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "column": name,
+        "rows": summary.rows,
+        "maps": summary.maps,
+        "by_data": by_data,
+        "open": app.maps.folders.iter().any(|f| f.map == name),
+        "total_keys": summary.keys.len(),
+        "keys": keys,
+    }))
+}
+
+#[derive(Deserialize)]
+struct OpenMapParams {
+    column: String,
+    #[serde(default)]
+    keys: Vec<String>,
+}
+
+/// `open` with a column: opens the map as `(` does, or as the columns of the keys named.
+fn open_map(app: &mut App, p: OpenMapParams, typing: bool) -> Result<Value, Error> {
+    if typing {
+        return Err(busy());
+    }
+    if app.groupby.active {
+        return Err(grouped());
+    }
+    let col = target(app, &p.column)?;
+    let name = app.headers[col].clone();
+    if app.maps.folders.iter().any(|f| f.map == name) {
+        return Err(err(
+            "already_open",
+            format!("{name} is open already: close it first"),
+        ));
+    }
+    let read = read_map(app, col)?;
+    let mut wanted: Vec<String> = Vec::new();
+    for key in p.keys {
+        if !wanted.contains(&key) {
+            wanted.push(key);
+        }
+    }
+    let done = if wanted.is_empty() {
+        if read.by_data {
+            return Err(err(
+                "keyed_by_data",
+                format!(
+                    "{name} has {} keys, keyed by data: long opens it as rows, or name the keys to open",
+                    read.keys.len()
+                ),
+            ));
+        }
+        app.open_map(col);
+        format!("open {name}")
+    } else {
+        let missing: Vec<&String> = wanted
+            .iter()
+            .filter(|k| !read.keys.iter().any(|(key, _)| key == *k))
+            .collect();
+        if !missing.is_empty() {
+            let names: Vec<String> = missing
+                .iter()
+                .map(|k| crate::maps::key_name(&app.parent_of(&name), k))
+                .collect();
+            return Err(err(
+                "no_such_key",
+                format!("no row of {name} has {}; keys lists them", names.join(", ")),
+            ));
+        }
+        app.open_keys(col, &wanted);
+        format!("open {name} {}", wanted.join(", "))
+    };
+    if let Some(failed) = app.status.as_deref().filter(|s| s.contains('✗')) {
+        return Err(err("failed", failed.trim().trim_start_matches("✗ ")));
+    }
+    app.status = Some(format!(" ✓ ctl: {done} "));
+    Ok(state(app))
+}
+
+/// The params of a request about one column (`close`, `long`).
+#[derive(Deserialize)]
+struct ColumnParams {
+    column: String,
+}
+
+/// `close`: closes the open map named, or the one a key column named belongs to, as `)`
+/// does on one of its key columns: a nested map alone, the outer map with every map
+/// open inside it.
+fn close_map(app: &mut App, p: ColumnParams) -> Result<String, Error> {
+    if app.groupby.active {
+        return Err(grouped());
+    }
+    let Some(col) = app.headers.iter().position(|h| *h == p.column) else {
+        let made = crate::maps::split_path(&p.column)
+            .iter()
+            .any(|(map, _)| app.headers.contains(map));
+        return Err(if made {
+            err(
+                "not_open",
+                format!("{} is not a column: no map of it is open", p.column),
+            )
+        } else {
+            column(app, &p.column).err().unwrap_or_else(busy)
+        });
+    };
+    let name = app.headers[col].clone();
+    let key_of = |folders: &[crate::maps::Folder]| {
+        folders
+            .iter()
+            .rev()
+            .find(|f| f.map == name)
+            .and_then(|f| f.columns.first().cloned())
+    };
+    // An open map is closed by its own key column first: a nested map that is also a
+    // key column of the map around it closes alone.
+    let key = key_of(&app.maps.folders).or_else(|| {
+        app.maps
+            .folders
+            .iter()
+            .any(|f| f.columns.contains(&name))
+            .then(|| name.clone())
+    });
+    let Some(key) = key else {
+        return Err(if app.is_map_column(col) || app.is_key_column(&name) {
+            err("not_open", format!("{name} is not open"))
+        } else {
+            not_a_map(app, col)
+        });
+    };
+    let Some(at) = app.headers.iter().position(|h| *h == key) else {
+        return Err(err("failed", format!("{key} is gone")));
+    };
+    let cursor = app.state.selected_column();
+    app.close_map(at);
+    // `)` puts the cursor on the map; a request leaves it where it was, when it is drawn.
+    if let Some(c) = cursor.filter(|&c| app.layout.position(c).is_some()) {
+        app.state.select_column(Some(c));
+    }
+    Ok(format!("close {name}"))
+}
+
+/// `long`: the rows view of a map or a list (`L`), in a new tab right after the active
+/// one; the reply says its index, title and rows, with the tabs.
+fn long(tabs: &mut Tabs, p: ColumnParams) -> Result<Value, Error> {
+    if tabs.is_typing() {
+        return Err(busy());
+    }
+    if tabs.app().groupby.active {
+        return Err(grouped());
+    }
+    let col = target(tabs.app(), &p.column)?;
+    if tabs.len() >= crate::tabs::MAX_TABS {
+        return Err(err(
+            "failed",
+            format!("{} tabs are open: close one first", crate::tabs::MAX_TABS),
+        ));
+    }
+    let app = tabs.app();
+    if !app.is_map_column(col) && app.list_form(col).is_none() {
+        let name = &app.headers[col];
+        return Err(err(
+            "not_a_map",
+            format!("column '{name}' holds neither maps nor lists"),
+        ));
+    }
+    let new = app.rows_tab(col).map_err(|why| err("failed", why))?;
+    // A key column made for it is a step of the source, apart from the new tab.
+    app.checkpoint();
+    tabs.open_rows(new);
+    let index = tabs.active();
+    let mut reply = tab_list(tabs);
+    reply["index"] = json!(index);
+    reply["title"] = json!(tabs.tabs()[index].title);
+    reply["rows"] = json!(tabs.tabs()[index].app.view.height());
+    Ok(reply)
+}
+
+/// A key column's map and path, from the map column of the table (or the column it was
+/// made from in a rows tab's source).
+fn key_path(app: &App, name: &str) -> Option<(String, Vec<String>)> {
+    if let Some(crate::maps::Carried {
+        origin: crate::maps::Origin::Key { map, path },
+        ..
+    }) = app.carried.get(name)
+    {
+        return Some((map.clone(), path.clone()));
+    }
+    let mut path = Vec::new();
+    let mut at = name;
+    while let Some((parent, key)) = app.key_columns.get(at) {
+        path.insert(0, key.clone());
+        at = parent;
+    }
+    (!path.is_empty()).then(|| (at.to_string(), path))
+}
+
 fn state(app: &App) -> Value {
     let columns: Vec<Value> = app
         .headers
         .iter()
-        .map(|h| {
+        .enumerate()
+        .map(|(i, h)| {
             let dtype = app.view.column(h).map(|c| c.dtype().to_string());
-            json!({ "name": h, "dtype": dtype.unwrap_or_default() })
+            let mut column = json!({ "name": h, "dtype": dtype.unwrap_or_default() });
+            // What a column made from a map is, and which columns hold maps or lists.
+            if let Some((map, path)) = key_path(app, h) {
+                column["map"] = json!(map);
+                column["path"] = json!(path);
+            } else if let Some((map, _)) = app.maps.rest.get(h) {
+                column["rest_of"] = json!(map);
+            }
+            if !app.groupby.active {
+                if app.is_map_column(i) {
+                    column["holds"] = json!("maps");
+                } else if app.list_form(i).is_some() {
+                    column["holds"] = json!("lists");
+                }
+            }
+            column
         })
+        .collect();
+    let open_maps: Vec<Value> = app
+        .maps
+        .folders
+        .iter()
+        .map(|f| json!({ "map": f.map, "columns": f.columns }))
         .collect();
     let filters: Vec<Value> = app
         .filter
@@ -468,6 +929,7 @@ fn state(app: &App) -> Value {
         "hidden": hidden,
         "folded": folded,
         "pinned": pinned,
+        "open_maps": open_maps,
         "grouped": app.groupby.active,
         "cursor": cursor,
     })
@@ -514,15 +976,16 @@ fn rows(app: &App, p: RowsParams) -> Result<Value, Error> {
 }
 
 fn filter(app: &mut App, p: FilterParams) -> Result<String, Error> {
-    column(app, &p.column)?;
-    app.add_filter(&p.column, &p.query)
+    let col = target(app, &p.column)?;
+    let name = app.headers[col].clone();
+    app.add_filter(&name, &p.query)
         .map_err(|e| err("invalid_filter", format!("{e}; see cuadro ctl --help")))?;
-    Ok(format!("filter {} {}", p.column, p.query))
+    Ok(format!("filter {name} {}", p.query))
 }
 
 /// The direction changes in place, so a re-sorted column keeps its priority.
 fn sort(app: &mut App, p: SortParams) -> Result<String, Error> {
-    let idx = column(app, &p.column)?;
+    let idx = target(app, &p.column)?;
     let dir = match p.direction {
         Direction::Asc => Some(SortDirection::Ascending),
         Direction::Desc => Some(SortDirection::Descending),
@@ -543,14 +1006,14 @@ fn sort(app: &mut App, p: SortParams) -> Result<String, Error> {
         Direction::Desc => "desc",
         Direction::None => "none",
     };
-    Ok(format!("sort {} {name}", p.column))
+    Ok(format!("sort {} {name}", app.headers[idx]))
 }
 
 fn goto(app: &mut App, p: GotoParams) -> Result<String, Error> {
     if p.row.is_none() && p.column.is_none() {
         return Err(err("invalid_params", "goto needs row, column or both"));
     }
-    let col = p.column.as_deref().map(|c| column(app, c)).transpose()?;
+    let col = p.column.as_deref().map(|c| target(app, c)).transpose()?;
     if let Some(c) = col.filter(|c| app.layout.folded.contains(c)) {
         let open = app.maps.folders.iter().find(|f| f.map == app.headers[c]);
         let why = match open.and_then(|f| f.columns.first()) {
@@ -1267,10 +1730,12 @@ mod tests {
                 .position(|h| h == "details.items")
                 .unwrap(),
         );
-        let reply = call(&mut app, "goto", json!({ "column": "details.items" }));
-        assert_eq!(code(&reply), "folded");
         let s = &call(&mut app, "state", json!({}))["result"];
         assert_eq!(s["folded"], json!(["details.channel", "details.items"]));
+        // A key of the closed map is shown beside it, and the cursor goes there.
+        let reply = call(&mut app, "goto", json!({ "column": "details.items" }));
+        assert_eq!(reply["result"]["cursor"]["column"], "details.items");
+        assert_eq!(reply["result"]["folded"], json!(["details.channel"]));
     }
 
     #[test]
@@ -1350,5 +1815,719 @@ mod tests {
         drop(socket);
         assert!(!path.exists(), "dropping the guard removes the socket file");
         assert!(UnixStream::connect(&path).is_err());
+    }
+
+    // --- maps: keys, open, close, long, and key paths in the other methods ---
+
+    /// The made-up shop of the map tests, with a map keyed by product codes, a list of
+    /// tags and a plain status.
+    fn shop() -> App {
+        let base = crate::maps::fold::tests::shop();
+        let qty: Vec<String> = (0..12)
+            .map(|i| {
+                format!(
+                    r#"{{"P-{:04}":1,"P-{:04}":2,"P-{:04}":"3"}}"#,
+                    3 * i,
+                    3 * i + 1,
+                    3 * i + 2
+                )
+            })
+            .collect();
+        let tags: Vec<&str> = (0..12)
+            .map(|i| [r#"["gift"]"#, r#"["rush","gift"]"#, "[]"][i % 3])
+            .collect();
+        let status: Vec<&str> = (0..12).map(|i| ["paid", "sent"][i % 2]).collect();
+        let mut df = base.df.clone();
+        df.with_column(Series::new("qty_by_product".into(), qty))
+            .unwrap();
+        df.with_column(Series::new("tags".into(), tags)).unwrap();
+        df.with_column(Series::new("status".into(), status))
+            .unwrap();
+        let mut app = App::new(df, "orders.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app
+    }
+
+    fn names(reply: &Value, field: &str) -> Vec<String> {
+        reply["result"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    fn drawn(app: &App) -> Vec<&str> {
+        app.layout
+            .display()
+            .iter()
+            .map(|&c| app.headers[c].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn keys_lists_a_maps_keys_with_rows_share_and_type_and_changes_nothing() {
+        let mut app = shop();
+        let before = app.headers.clone();
+        let r = &call(&mut app, "keys", json!({ "column": "details" }))["result"];
+        assert_eq!(r["column"], "details");
+        assert_eq!(r["rows"], 12);
+        assert_eq!(r["by_data"], false);
+        assert_eq!(r["open"], false);
+        assert_eq!(r["total_keys"], 7);
+        assert_eq!(
+            r["keys"][0],
+            json!({ "key": "channel", "column": "details.channel", "shown": false,
+                    "rows": 11, "share": 0.9167, "type": "text" })
+        );
+        let key = |name: &str| {
+            r["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|k| k["key"] == name)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(key("total")["type"], "number");
+        assert_eq!(key("shipping")["type"], "map");
+        assert_eq!(key("gift wrap")["column"], "details[\"gift wrap\"]");
+        assert_eq!(key("coupon")["rows"], 1);
+        // Over the rows in view.
+        call(
+            &mut app,
+            "filter",
+            json!({ "column": "status", "query": "= paid" }),
+        );
+        let r = &call(&mut app, "keys", json!({ "column": "details", "limit": 2 }))["result"];
+        assert_eq!(r["rows"], 6);
+        assert_eq!(r["keys"].as_array().unwrap().len(), 2);
+        // A nested map by its path, never made a column.
+        let r = &call(&mut app, "keys", json!({ "column": "details.shipping" }))["result"];
+        assert_eq!(r["column"], "details.shipping");
+        let found: Vec<&str> = r["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(found, ["days", "method"]);
+        assert_eq!(r["keys"][1]["column"], "details.shipping.method");
+        assert_eq!(app.headers, before, "keys adds no column");
+        // A map keyed by data says so, and still lists its keys.
+        let r = &call(&mut app, "keys", json!({ "column": "qty_by_product" }))["result"];
+        assert_eq!(r["by_data"], true);
+        assert_eq!(r["total_keys"], 18, "the six paid orders' keys");
+    }
+
+    #[test]
+    fn keys_says_why_on_a_list_a_plain_column_an_unknown_key_or_column() {
+        let mut app = shop();
+        let reply = call(&mut app, "keys", json!({ "column": "tags" }));
+        assert_eq!(code(&reply), "not_a_map");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("long opens it as rows"));
+        assert_eq!(
+            code(&call(&mut app, "keys", json!({ "column": "status" }))),
+            "not_a_map"
+        );
+        assert_eq!(
+            code(&call(
+                &mut app,
+                "keys",
+                json!({ "column": "details.total" })
+            )),
+            "not_a_map",
+            "a key of numbers holds no maps"
+        );
+        let reply = call(&mut app, "keys", json!({ "column": "details.nope" }));
+        assert_eq!(code(&reply), "no_such_key");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("details.nope"));
+        assert_eq!(
+            code(&call(&mut app, "keys", json!({ "column": "nope" }))),
+            "unknown_column"
+        );
+        assert_eq!(code(&call(&mut app, "keys", json!({}))), "invalid_params");
+    }
+
+    #[test]
+    fn open_and_close_a_map_as_the_keys_do_and_state_lists_open_maps() {
+        let mut app = shop();
+        let reply = call(&mut app, "open", json!({ "column": "details" }));
+        let s = &reply["result"];
+        assert_eq!(s["open_maps"][0]["map"], "details");
+        assert!(drawn(&app).contains(&"details.total") && !drawn(&app).contains(&"details"));
+        assert_eq!(app.status.as_deref(), Some(" ✓ ctl: open details "));
+        // State marks each key column with its map and path, the rest column too.
+        let column = |name: &str| {
+            s["columns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["name"] == name)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(column("details.total")["map"], "details");
+        assert_eq!(column("details.total")["path"], json!(["total"]));
+        assert_eq!(column("details.…")["rest_of"], "details");
+        assert_eq!(column("details")["holds"], "maps");
+        assert_eq!(column("tags")["holds"], "lists");
+        assert!(column("status").get("holds").is_none());
+        assert_eq!(
+            code(&call(&mut app, "open", json!({ "column": "details" }))),
+            "already_open"
+        );
+        // Close by the map or by one of its key columns.
+        let r = call(&mut app, "close", json!({ "column": "details.items" }));
+        assert_eq!(r["result"]["open_maps"], json!([]));
+        assert!(drawn(&app).contains(&"details"));
+        assert_eq!(
+            code(&call(&mut app, "close", json!({ "column": "details" }))),
+            "not_open"
+        );
+        assert_eq!(
+            code(&call(&mut app, "close", json!({ "column": "status" }))),
+            "not_a_map"
+        );
+        assert_eq!(
+            code(&call(
+                &mut app,
+                "close",
+                json!({ "column": "details.shipping.days" })
+            )),
+            "not_open"
+        );
+        call(&mut app, "open", json!({ "column": "details" }));
+        let r = call(&mut app, "close", json!({ "column": "details" }));
+        assert_eq!(r["result"]["open_maps"], json!([]));
+    }
+
+    #[test]
+    fn open_with_keys_shows_those_keys_alone_and_names_a_missing_one() {
+        let mut app = shop();
+        let reply = call(
+            &mut app,
+            "open",
+            json!({ "column": "details", "keys": ["total", "coupon", "total"] }),
+        );
+        assert_eq!(names(&reply, "open_maps").len(), 1);
+        assert_eq!(
+            drawn(&app),
+            [
+                "order",
+                "details.total",
+                "details.coupon",
+                "customer",
+                "qty_by_product",
+                "tags",
+                "status"
+            ]
+        );
+        call(&mut app, "close", json!({ "column": "details" }));
+        let reply = call(
+            &mut app,
+            "open",
+            json!({ "column": "details", "keys": ["nope", "total"] }),
+        );
+        assert_eq!(code(&reply), "no_such_key");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("details.nope"));
+        assert!(drawn(&app).contains(&"details"), "nothing opened");
+        // A map keyed by data opens only with keys.
+        let reply = call(&mut app, "open", json!({ "column": "qty_by_product" }));
+        assert_eq!(code(&reply), "keyed_by_data");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("long"));
+        call(
+            &mut app,
+            "open",
+            json!({ "column": "qty_by_product", "keys": ["P-0004"] }),
+        );
+        assert!(drawn(&app).contains(&"qty_by_product.P-0004"));
+        let col = app
+            .headers
+            .iter()
+            .position(|h| h == "qty_by_product.P-0004")
+            .unwrap();
+        let values = app
+            .view
+            .column(&app.headers[col])
+            .unwrap()
+            .i64()
+            .unwrap()
+            .clone();
+        assert_eq!(values.get(1), Some(2));
+        // A list, a plain column.
+        let reply = call(&mut app, "open", json!({ "column": "tags" }));
+        assert_eq!(code(&reply), "not_a_map");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("long"));
+        assert_eq!(
+            code(&call(&mut app, "open", json!({ "column": "status" }))),
+            "not_a_map"
+        );
+        assert_eq!(
+            code(&call(&mut app, "open", json!({ "column": "nope" }))),
+            "unknown_column"
+        );
+    }
+
+    #[test]
+    fn open_on_a_nested_map_by_its_path_makes_it_and_opens_it() {
+        let mut app = shop();
+        let r = call(&mut app, "open", json!({ "column": "details.shipping" }));
+        assert_eq!(r["result"]["open_maps"][0]["map"], "details.shipping");
+        let shown = drawn(&app);
+        let at = shown
+            .iter()
+            .position(|n| *n == "details.shipping.days")
+            .unwrap();
+        assert_eq!(
+            shown[at - 1],
+            "details",
+            "beside its map, which stays closed"
+        );
+        let column = r["result"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "details.shipping.method")
+            .cloned()
+            .unwrap();
+        assert_eq!(column["map"], "details");
+        assert_eq!(column["path"], json!(["shipping", "method"]));
+    }
+
+    #[test]
+    fn filter_sort_and_goto_take_a_key_path_shown_or_not() {
+        let mut app = shop();
+        app.state.select_column(Some(0));
+        // Not shown, not made: the key's column is made beside its map.
+        let r = call(
+            &mut app,
+            "filter",
+            json!({ "column": "details.total", "query": "> 20" }),
+        );
+        assert_eq!(r["result"]["rows"], 5);
+        let shown = drawn(&app);
+        let at = shown.iter().position(|n| *n == "details.total").unwrap();
+        assert_eq!(shown[at - 1], "details");
+        assert_eq!(app.state.selected_column(), Some(0), "the cursor stays");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ ctl: filter details.total > 20 ")
+        );
+        // A nested key, and an odd key with has.
+        let r = call(
+            &mut app,
+            "filter",
+            json!({ "column": "details.shipping.method", "query": "= post" }),
+        );
+        assert_eq!(r["result"]["rows"], 2);
+        call(&mut app, "clear_filters", json!({}));
+        let r = call(
+            &mut app,
+            "filter",
+            json!({ "column": "details[\"gift wrap\"]", "query": "has" }),
+        );
+        assert_eq!(r["result"]["rows"], 4);
+        assert_eq!(
+            r["result"]["filters"][0],
+            json!({ "column": "details[\"gift wrap\"]", "query": "!= (null)" })
+        );
+        assert_eq!(
+            code(&call(
+                &mut app,
+                "filter",
+                json!({ "column": "details.nope", "query": "has" })
+            )),
+            "no_such_key"
+        );
+        assert_eq!(
+            code(&call(
+                &mut app,
+                "filter",
+                json!({ "column": "status.x", "query": "has" })
+            )),
+            "not_a_map"
+        );
+        call(&mut app, "clear_filters", json!({}));
+        // Sort by a key, and go to one: open the map, close it, go to a folded key.
+        let r = call(
+            &mut app,
+            "sort",
+            json!({ "column": "details.items", "direction": "desc" }),
+        );
+        assert_eq!(r["result"]["sorts"][0]["column"], "details.items");
+        let r = call(&mut app, "goto", json!({ "column": "details.channel" }));
+        assert_eq!(r["result"]["cursor"]["column"], "details.channel");
+        // A real column of a list or a plain one is as before.
+        let r = call(&mut app, "goto", json!({ "column": "tags" }));
+        assert_eq!(r["result"]["cursor"]["column"], "tags");
+    }
+
+    #[test]
+    fn long_opens_the_rows_view_in_a_new_tab_and_says_its_index_and_rows() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        let r = tab_call(&mut tabs, "long", json!({ "column": "qty_by_product" }));
+        assert_eq!(r["result"]["index"], 1);
+        assert_eq!(r["result"]["title"], "orders ▸ qty_by_product");
+        assert_eq!(r["result"]["rows"], 36);
+        assert_eq!(r["result"]["active"], 1);
+        assert_eq!(tabs.len(), 2);
+        // A list, and a nested map by its path, from the source.
+        tab_call(&mut tabs, "tab", json!({ "index": 0 }));
+        let r = tab_call(&mut tabs, "long", json!({ "column": "tags" }));
+        assert_eq!(
+            r["result"]["rows"], 16,
+            "four rows of each list, [] kept once"
+        );
+        tab_call(&mut tabs, "tab", json!({ "index": 0 }));
+        let r = tab_call(&mut tabs, "long", json!({ "column": "details.shipping" }));
+        assert_eq!(r["result"]["title"], "orders ▸ details.shipping");
+        assert_eq!(
+            r["result"]["rows"], 22,
+            "ten maps of two keys and two rows with none"
+        );
+        tab_call(&mut tabs, "tab", json!({ "index": 0 }));
+        let reply = tab_call(&mut tabs, "long", json!({ "column": "status" }));
+        assert_eq!(code(&reply), "not_a_map");
+        assert_eq!(
+            code(&tab_call(&mut tabs, "long", json!({ "column": "nope" }))),
+            "unknown_column"
+        );
+        assert_eq!(
+            code(&tab_call(&mut tabs, "long", json!({}))),
+            "invalid_params"
+        );
+        // While the user types, nothing opens.
+        tabs.app().mode = crate::app::Mode::Filter;
+        assert_eq!(
+            code(&tab_call(&mut tabs, "long", json!({ "column": "tags" }))),
+            "busy"
+        );
+    }
+
+    #[test]
+    fn a_request_waits_while_the_user_types_and_while_a_large_map_is_read() {
+        let mut app = shop();
+        app.mode = Mode::Filter;
+        for (method, params) in [
+            (
+                "filter",
+                json!({ "column": "details.total", "query": "> 20" }),
+            ),
+            ("open", json!({ "column": "details" })),
+            ("close", json!({ "column": "details" })),
+            (
+                "sort",
+                json!({ "column": "details.items", "direction": "asc" }),
+            ),
+        ] {
+            assert_eq!(code(&call(&mut app, method, params)), "busy", "{method}");
+        }
+        // Reading changes nothing: keys still answers.
+        assert_eq!(
+            call(&mut app, "keys", json!({ "column": "details" }))["result"]["rows"],
+            12
+        );
+        app.mode = Mode::Normal;
+
+        // A map read off the screen's thread: busy until the read is in.
+        let mut app = shop();
+        app.maps.background_from = 0;
+        let reply = call(&mut app, "keys", json!({ "column": "details" }));
+        assert_eq!(code(&reply), "busy");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("details is being read"));
+        let reply = call(
+            &mut app,
+            "filter",
+            json!({ "column": "details.total", "query": "> 20" }),
+        );
+        assert_eq!(code(&reply), "busy");
+        assert!(app.filter.filters.is_empty());
+        let start = std::time::Instant::now();
+        while app.maps.job.is_some() && start.elapsed().as_secs() < 10 {
+            app.maps_tick();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let r = call(
+            &mut app,
+            "filter",
+            json!({ "column": "details.total", "query": "> 20" }),
+        );
+        assert_eq!(r["result"]["rows"], 5);
+    }
+
+    #[test]
+    fn the_compare_prompt_counts_as_typing_for_requests() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        tabs.set_pinned(0, Some(true));
+        tabs.open(shop(), "again".to_string(), None).unwrap();
+        tabs.handle_key(&crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('D'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(tabs.comparing());
+        let reply = tab_call(
+            &mut tabs,
+            "filter",
+            json!({ "column": "status", "query": "= paid" }),
+        );
+        assert_eq!(code(&reply), "busy");
+        assert_eq!(
+            tab_call(&mut tabs, "state", json!({}))["result"]["rows"],
+            12
+        );
+    }
+
+    #[test]
+    fn a_tab_prompt_makes_every_method_that_changes_the_tabs_or_a_view_wait() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        tabs.set_pinned(0, Some(true));
+        tabs.open(shop(), "again".to_string(), None).unwrap();
+        let press = |tabs: &mut Tabs, c: crossterm::event::KeyCode| {
+            tabs.handle_key(&crossterm::event::KeyEvent::new(
+                c,
+                crossterm::event::KeyModifiers::NONE,
+            ))
+        };
+        let changing = [
+            ("tab", json!({ "index": 0 })),
+            ("tab", json!({ "step": 1 })),
+            ("close_tab", json!({ "index": 0 })),
+            ("open", json!({ "path": "/tmp/orders.csv" })),
+            ("pin", json!({})),
+            ("rename", json!({ "title": "x" })),
+            ("quit", json!({})),
+            ("long", json!({ "column": "tags" })),
+            ("open", json!({ "column": "details" })),
+            ("close", json!({ "column": "details" })),
+            ("filter", json!({ "column": "status", "query": "= paid" })),
+            ("clear_filters", json!({})),
+            ("sort", json!({ "column": "status", "direction": "asc" })),
+            ("goto", json!({ "row": 1 })),
+        ];
+        for prompt in ['D', 'R'] {
+            press(&mut tabs, crossterm::event::KeyCode::Char(prompt));
+            assert!(tabs.prompt_open(), "{prompt}");
+            for (method, params) in &changing {
+                let reply = tab_call(&mut tabs, method, params.clone());
+                assert_eq!(code(&reply), "busy", "{prompt}: {method} {params}");
+            }
+            assert_eq!(tabs.len(), 2);
+            assert_eq!(tabs.active(), 1);
+            assert!(!tabs.should_quit && tabs.prompt_open());
+            // What only reads still answers.
+            assert_eq!(
+                tab_call(&mut tabs, "tabs", json!({}))["result"]["active"],
+                1
+            );
+            assert_eq!(
+                tab_call(&mut tabs, "state", json!({}))["result"]["rows"],
+                12
+            );
+            let rows = tab_call(&mut tabs, "rows", json!({ "limit": 1 }));
+            assert_eq!(rows["result"]["rows"].as_array().unwrap().len(), 1);
+            let keys = tab_call(&mut tabs, "keys", json!({ "column": "details" }));
+            assert_eq!(keys["result"]["rows"], 12);
+            press(&mut tabs, crossterm::event::KeyCode::Esc);
+            assert!(!tabs.prompt_open());
+        }
+        // With the prompts closed, the tabs answer again.
+        let r = tab_call(&mut tabs, "tab", json!({ "index": 0 }));
+        assert_eq!(r["result"]["active"], 0);
+    }
+
+    #[test]
+    fn close_on_a_nested_map_closes_it_alone_as_the_key_does() {
+        let mut app = shop();
+        call(&mut app, "open", json!({ "column": "details" }));
+        call(&mut app, "open", json!({ "column": "details.shipping" }));
+        let maps = |r: &Value| -> Vec<String> {
+            r["result"]["open_maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["map"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let r = call(&mut app, "state", json!({}));
+        assert_eq!(maps(&r), ["details", "details.shipping"]);
+        let r = call(&mut app, "close", json!({ "column": "details.shipping" }));
+        assert_eq!(maps(&r), ["details"], "only the nested map closes");
+        assert!(drawn(&app).contains(&"details.shipping"));
+        assert!(drawn(&app).contains(&"details.channel"));
+        assert!(!drawn(&app).contains(&"details.shipping.days"));
+        // By one of its key columns, as ) on it: the nearest map closes.
+        call(&mut app, "open", json!({ "column": "details.shipping" }));
+        let r = call(
+            &mut app,
+            "close",
+            json!({ "column": "details.shipping.days" }),
+        );
+        assert_eq!(maps(&r), ["details"]);
+        // The outer map closes with every map open inside it.
+        call(&mut app, "open", json!({ "column": "details.shipping" }));
+        let r = call(&mut app, "close", json!({ "column": "details" }));
+        assert_eq!(maps(&r), Vec::<String>::new());
+        assert!(drawn(&app).contains(&"details"));
+        assert!(!drawn(&app).contains(&"details.shipping.days"));
+    }
+
+    #[test]
+    fn a_request_that_fails_changes_nothing_on_screen() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        tabs.app().state.select_column(Some(0));
+        tabs.app().checkpoint();
+        let failing = [
+            ("open", json!({ "column": "details.total" }), "not_a_map"),
+            (
+                "open",
+                json!({ "column": "details.shipping", "keys": ["nope"] }),
+                "no_such_key",
+            ),
+            (
+                "filter",
+                json!({ "column": "details.channel", "query": "> 5" }),
+                "invalid_filter",
+            ),
+            (
+                "goto",
+                json!({ "column": "details.total", "row": 999 }),
+                "out_of_range",
+            ),
+            ("long", json!({ "column": "details.total" }), "not_a_map"),
+            ("keys", json!({ "column": "details.items" }), "not_a_map"),
+            ("close", json!({ "column": "details.total" }), "not_open"),
+        ];
+        let check = |tabs: &mut Tabs, failing: &[(&str, Value, &str)]| {
+            for (method, params, wanted) in failing {
+                let headers = tabs.app().headers.clone();
+                let shown: Vec<String> = drawn(tabs.app()).iter().map(|s| s.to_string()).collect();
+                let cursor = (
+                    tabs.app().state.selected(),
+                    tabs.app().state.selected_column(),
+                );
+                let status = tabs.app().status.clone();
+                let reply = tab_call(tabs, method, params.clone());
+                // What the server does after every request.
+                let stepped = tabs.app().checkpoint();
+                assert_eq!(code(&reply), *wanted, "{method} {params}");
+                let app = tabs.app();
+                assert_eq!(app.headers, headers, "{method} {params}: no column made");
+                assert_eq!(drawn(app), shown, "{method} {params}: nothing shown");
+                assert_eq!(
+                    (app.state.selected(), app.state.selected_column()),
+                    cursor,
+                    "{method} {params}: the cursor stays"
+                );
+                assert_eq!(app.status, status, "{method} {params}");
+                assert!(!stepped, "{method} {params}: nothing to undo");
+            }
+        };
+        check(&mut tabs, &failing);
+        assert!(tabs.app().history_is_empty());
+        // A key column folded away with its map closed is not left shown either.
+        tab_call(&mut tabs, "open", json!({ "column": "details" }));
+        tab_call(&mut tabs, "close", json!({ "column": "details" }));
+        tabs.app().checkpoint();
+        check(
+            &mut tabs,
+            &[(
+                "filter",
+                json!({ "column": "details.channel", "query": "> 5" }),
+                "invalid_filter",
+            )],
+        );
+        // The tab cap, after the key column was made for it.
+        tabs.set_pinned(0, Some(true));
+        for i in 1..crate::tabs::MAX_TABS {
+            tabs.open(shop(), format!("t{i}"), None).unwrap();
+            tabs.set_pinned(i, Some(true));
+        }
+        tabs.select(0);
+        check(
+            &mut tabs,
+            &[("long", json!({ "column": "details.shipping" }), "failed")],
+        );
+    }
+
+    #[test]
+    fn open_takes_a_column_or_a_path_never_both_or_neither() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        let reply = tab_call(
+            &mut tabs,
+            "open",
+            json!({ "column": "details", "path": "/tmp/x.csv" }),
+        );
+        assert_eq!(code(&reply), "invalid_params");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not both"));
+        assert!(tabs.app().maps.folders.is_empty(), "the map is not opened");
+        assert_eq!(tabs.len(), 1);
+        let reply = tab_call(&mut tabs, "open", json!({}));
+        assert_eq!(code(&reply), "invalid_params");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("column") && message.contains("path"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn map_methods_and_key_paths_on_a_grouped_table_say_to_ungroup() {
+        let mut tabs = Tabs::new(shop(), "orders".to_string(), None);
+        let app = tabs.app();
+        let status = app.headers.iter().position(|h| h == "status").unwrap();
+        app.state.select_column(Some(status));
+        app.toggle_groupby_key();
+        app.state.select_column(Some(0));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        assert!(app.groupby.active);
+        for (method, params) in [
+            ("keys", json!({ "column": "details" })),
+            ("open", json!({ "column": "details" })),
+            ("close", json!({ "column": "details" })),
+            ("long", json!({ "column": "details" })),
+            (
+                "filter",
+                json!({ "column": "details.total", "query": "> 5" }),
+            ),
+            (
+                "sort",
+                json!({ "column": "details.shipping.method", "direction": "asc" }),
+            ),
+            ("goto", json!({ "column": "details[\"gift wrap\"]" })),
+        ] {
+            let reply = tab_call(&mut tabs, method, params.clone());
+            assert_eq!(code(&reply), "grouped", "{method} {params}");
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ungroup first"),
+                "{method}"
+            );
+        }
+        // A column that is in no map is said as before.
+        let reply = tab_call(
+            &mut tabs,
+            "filter",
+            json!({ "column": "nope", "query": "has" }),
+        );
+        assert_eq!(code(&reply), "unknown_column");
     }
 }

@@ -501,6 +501,15 @@ pub struct Shape {
     headers: Vec<String>,
 }
 
+/// The view with the cursor and the status line, as [`App::snapshot`] takes them.
+pub struct Snapshot {
+    shape: Shape,
+    row: Option<usize>,
+    column: Option<usize>,
+    viewport: (usize, usize),
+    status: Option<String>,
+}
+
 /// Keys and summaries of a group-by, by column index in the table as loaded.
 #[derive(Clone, Default, PartialEq)]
 struct Grouping {
@@ -837,6 +846,12 @@ pub struct App {
     pub key_columns: HashMap<String, (String, String)>,
     /// What was read of the map columns, and which maps are open as columns.
     pub maps: crate::maps::MapsState,
+    /// In a rows tab (`L`): the columns taken from the source that were keys of its
+    /// maps or made by hand there, and the columns `L` made, by name. Empty elsewhere.
+    pub carried: HashMap<String, crate::maps::Carried>,
+    /// A key was picked for `D` on a closed map: the tabs open the compare prompt on
+    /// its column after the key, and its answer joins the pick's step.
+    pub ask_compare: bool,
     /// Light or dark screen, when cuadro follows the system: a theme picked with `T` is
     /// kept for it.
     pub appearance: Option<crate::theme::Appearance>,
@@ -1316,6 +1331,8 @@ impl App {
             double_click_pending: false,
             key_columns: HashMap::new(),
             maps: crate::maps::MapsState::default(),
+            carried: HashMap::new(),
+            ask_compare: false,
             appearance: None,
             status: None,
             export_path: String::new(),
@@ -1416,9 +1433,10 @@ impl App {
         }
     }
 
-    /// Whether a column was made from a key of a map (not a `map.…` column).
+    /// Whether a column was made from a key of a map (not a `map.…` column), here or,
+    /// in a rows tab, in its source.
     pub fn is_key_column(&self, name: &str) -> bool {
-        self.key_columns.contains_key(name)
+        self.key_columns.contains_key(name) || self.carried.get(name).is_some_and(|c| c.key)
     }
 
     /// A kept filter on `col_name` as the bar says it: [`filter_words`].
@@ -2562,12 +2580,37 @@ impl App {
         }
     }
 
+    /// The view, the cursor and the status line now: what a ctl request that fails puts
+    /// back ([`App::put_back`]), so an error changes nothing on screen.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            shape: self.shape(),
+            row: self.state.selected(),
+            column: self.state.selected_column(),
+            viewport: (self.viewport.row, self.viewport.col),
+            status: self.status.clone(),
+        }
+    }
+
+    /// Puts back what [`App::snapshot`] took: a key column a failed request made goes
+    /// away, a column it showed is folded again, and nothing is left to undo.
+    pub fn put_back(&mut self, s: Snapshot) {
+        if !self.shape().same_view(&s.shape) {
+            self.restore(&s.shape);
+        }
+        self.state.select(s.row);
+        self.state.select_column(s.column);
+        (self.viewport.row, self.viewport.col) = s.viewport;
+        self.status = s.status;
+    }
+
     /// Records a change to the view as a step that `U` takes back, and says whether
     /// there was one. Every way the view changes (a key, a click, a paste, a ctl
     /// request) passes here afterwards, so no handler has to remember to; a key that
     /// changed nothing records nothing.
     pub fn checkpoint(&mut self) -> bool {
-        if self.mode != Mode::Filter {
+        // The pick's step waits for the filter prompt, or for the compare prompt of `D`.
+        if self.mode != Mode::Filter && !self.ask_compare {
             self.history.pick = None;
         }
         let now = self.shape();
@@ -2593,7 +2636,8 @@ impl App {
     }
 
     /// The key column a pick made for the filter prompt (`f` on a closed map, `map`
-    /// the map's column) is recorded as a step that the filter will join.
+    /// the map's column), or for the compare prompt (`D`), is recorded as a step that
+    /// the filter will join.
     pub fn pick_step(&mut self, map: usize) {
         if self.checkpoint() {
             self.history.pick = Some(map);
@@ -3089,6 +3133,67 @@ impl App {
         });
     }
 
+    /// How a filter on the column `name` is written in SQL: by its name, as a key of a
+    /// map of the query ([`App::origin`], its values numbers or not by the column's
+    /// type), or refused with the reason when no expression reads it as cuadro does: a
+    /// column made here, or a path a JSON path does not read the same
+    /// ([`crate::sql::json_path_refusal`]).
+    pub fn sql_column(&self, name: &str) -> crate::sql::Written {
+        use crate::sql::Written;
+        let key = self.is_key_column(name);
+        let (map, path) = match self.origin(name) {
+            crate::maps::Origin::Plain => return Written::Plain,
+            crate::maps::Origin::Made(why) => return Written::Refused { why, key },
+            crate::maps::Origin::Key { map, path } => (map, path),
+        };
+        let column = self.df.column(name).ok();
+        // A rows tab was given the source's verdict on the path when it was made.
+        if path.len() > 1 && !self.carried.contains_key(name) {
+            let refusal = match self.df.column(&map).ok().and_then(|c| c.str().ok()) {
+                Some(text) => crate::sql::json_path_refusal(text.into_iter(), &path),
+                None if path.len() > 2 => Some(format!(
+                    "its map {map} is not in this tab to check the path"
+                )),
+                // One step of JSON path below the first key: only the values matter.
+                None => column
+                    .and_then(|c| c.str().ok())
+                    .filter(|text| {
+                        text.into_iter().flatten().any(|v| {
+                            crate::maps::pairs(v).is_some()
+                                || crate::maps::is_empty_map(v)
+                                || crate::maps::is_list(v)
+                        })
+                    })
+                    .map(|_| "its values are maps or lists".to_string()),
+            };
+            if let Some(why) = refusal {
+                return Written::Refused { why, key };
+            }
+        }
+        let number = column.and_then(|c| crate::sql::Number::of(c.dtype()));
+        // A first-level key whose values are maps or lists: cuadro spells them its own
+        // way. Looked for in the map's text only when a value looks like one.
+        let looks_nested = path.len() == 1
+            && column.and_then(|c| c.str().ok()).is_some_and(|text| {
+                text.into_iter().flatten().any(|v| {
+                    let v = v.trim_start();
+                    v.starts_with('{') || v.starts_with('[')
+                })
+            });
+        let nested = looks_nested
+            && match self.df.column(&map).ok().and_then(|c| c.str().ok()) {
+                Some(text) => crate::sql::holds_nested(text.into_iter(), &path[0]),
+                // A rows tab without the map: the values decide, as they look.
+                None => true,
+            };
+        Written::Key(crate::sql::Key {
+            map,
+            path,
+            number,
+            nested,
+        })
+    }
+
     /// Copies the filters as a SQL `WHERE`, and reports it in `status`. A filter on a
     /// column of the grouped table has no place there and is left out.
     pub fn copy_sql_where(&mut self) {
@@ -3102,18 +3207,17 @@ impl App {
             let column = self.df.column(name).map_err(|e| e.to_string())?;
             crate::maps::list::sql_elements(column.as_materialized_series(), form)
         };
-        let (text, left_out) = match crate::sql::where_lists(
-            &self.filter.filters,
-            kind_of,
-            &self.key_columns,
-            elements_of,
-        ) {
-            Ok(written) => written,
-            Err(why) => {
-                self.status = Some(format!(" ✗ {why} · nothing copied "));
-                return;
-            }
-        };
+        let column_of = |name: &str| self.sql_column(name);
+        let (text, left_out) =
+            match crate::sql::where_lists(&self.filter.filters, kind_of, column_of, elements_of) {
+                Ok(written) => written,
+                // What happened first, so a narrow pane never cuts it off.
+                Err(why) => {
+                    let why = why.replacen("No SQL", "no SQL", 1);
+                    self.status = Some(format!(" ✗ Nothing copied: {why} "));
+                    return;
+                }
+            };
         let copied = self.filter.filters.len() - left_out;
         if copied == 0 {
             self.status =

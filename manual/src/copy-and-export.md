@@ -86,10 +86,46 @@ A filter typed as text (a pattern) becomes `regexp_like`; on a number or a date
 column it reads the value as text, `regexp_like(CAST(ordered_at AS varchar), '^2026-03')`.
 A value of a date column is a typed literal, as in the list. A filter on a list of
 values keeps the empty cells the same way cuadro does: `not in` keeps them, so the
-condition says `OR region IS NULL`. A filter on a column made from a
-[key of a map](maps.md) is written as the map's element, `attrs['plan']`. A filter on a
+condition says `OR region IS NULL`. A filter on a
 column of the grouped table has no place in a `WHERE` and is left out; the bottom line
 says so.
+
+A filter on a column made from a [key of a map](maps.md) is written as the map's
+element, shown or not, open or closed:
+
+```sql
+WHERE TRY_CAST(element_at(details, 'total') AS DOUBLE) > 100
+  AND element_at(details, 'channel') = 'web'
+  AND NULLIF(element_at(details, 'coupon'), '') IS NOT NULL
+  AND json_extract_scalar(element_at(details, 'shipping'), '$.method') = 'post'
+```
+
+- **Numbers.** A key that holds numbers (also when the map writes them as text,
+  `"12.50"`) is cast before it is compared: `TRY_CAST(… AS BIGINT)` for whole numbers,
+  `DOUBLE` for decimals, `DECIMAL(20,0)` for whole numbers past the 64-bit range. A
+  whole number past that range is written as a decimal literal,
+  `DECIMAL '18446744073709551615'`, on any number column. Any other key is compared as
+  text, a flag as `'true'` or `'false'`.
+- **`has` and `no`.** cuadro reads a missing key, a JSON `null` and an empty text as an
+  empty cell, so `has` is `NULLIF(…, '') IS NOT NULL` and `no` is `… IS NULL`; the same
+  `NULLIF` comes wherever an empty cell counts (`!=`, `not in`, a pattern). On a number
+  key `TRY_CAST(…) IS NOT NULL` does it.
+- **Deeper keys.** `details.shipping.method` is the first key's element read with a JSON
+  path; a key that is not a plain name goes in brackets: `'$["the box"]'`.
+- **The map column.** `element_at` takes the map column to be a SQL
+  `map(varchar, varchar)`. When the query has it as JSON text (a `varchar`) or as a row
+  type (a Parquet struct, which cuadro reads as JSON text), the copied `WHERE` fails
+  there; cuadro cannot tell these apart from the screen.
+- **Refused.** When no condition keeps the same rows, nothing is copied and the bottom
+  line starts with `Nothing copied:` and says why: a filter on the `map.…` column (a
+  map cuadro made of the rare keys; filter on one of its keys instead), on a column `L`
+  made or a key of one, `holds` on a key's list (JSON text in SQL, not an array), a
+  pattern on a decimal key (the map may spell the number otherwise), a value or a
+  pattern on a key whose values are maps or lists (cuadro writes those with their keys
+  sorted and no blanks, which the map's text may not have; `has` and `no` on a first
+  key are kept), and a deeper key whose values are maps or that goes through a map
+  written as text, which a JSON path does not open. In a rows tab, the columns that
+  came from the table keep their SQL.
 
 ## Save the view as CSV
 

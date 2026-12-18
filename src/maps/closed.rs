@@ -1,10 +1,10 @@
 //! Working with a closed map: a column command on it asks which key, and `p` draws its
 //! keys.
 //!
-//! `f`, `s` and `b` pressed on a closed map open its key list to pick one key
+//! `f`, `s`, `b` and `D` pressed on a closed map open its key list to pick one key
 //! ([`super::Pick`]); the key's column is then made (or shown) beside the map, the
 //! cursor goes to it, and the command runs there as on any column, so the filter, the
-//! sort or the group has a name on screen. `p` draws one bar per key
+//! sort, the group or the comparison has a name on screen. `p` draws one bar per key
 //! ([`crate::plot::keys`]): the share of the rows of the view that have it, or with
 //! `Tab` the sum of each key's numbers. A map keyed by data draws the sum of its values
 //! per key, read from its text over the rows of the view ([`data_bars`]), and a list
@@ -19,7 +19,7 @@ use polars::prelude::*;
 use rayon::prelude::*;
 
 impl App {
-    /// `f`, `s` or `b` on the cursor's column: when it is a closed map, its key list
+    /// `f`, `s`, `b` or `D` on the cursor's column: when it is a closed map, its key list
     /// opens to pick the key the command runs on, and this returns true. False (the
     /// command runs on the column itself) for any other column, on a grouped table, and
     /// when the command takes back what was done to the map itself: `s` on a map sorted
@@ -35,7 +35,7 @@ impl App {
         let undoing = match pick {
             Pick::Sort => self.sort.sorts.iter().any(|(c, _)| *c == col),
             Pick::Group => self.groupby.keys.contains(&col),
-            Pick::Filter => false,
+            Pick::Filter | Pick::Compare => false,
         };
         if undoing {
             return false;
@@ -62,6 +62,11 @@ impl App {
             }
             Pick::Sort => self.sort_by_column(),
             Pick::Group => self.toggle_groupby_key(),
+            // The tabs open the compare prompt after the key; its answer joins this step.
+            Pick::Compare => {
+                self.ask_compare = true;
+                self.pick_step(map_col);
+            }
         }
     }
 

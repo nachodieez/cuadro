@@ -40,7 +40,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy cell / row (the columns that are shown) |
 | <kbd>C</kbd> | Copy the column's different values as a SQL list, `('a', 'b')`; with a selection, the values of the block |
-| <kbd>W</kbd> | Copy the filters as a SQL `WHERE` |
+| <kbd>W</kbd> | Copy the filters as a SQL `WHERE`. A map's key as `element_at(map, 'key')` (cast to a number when compared with one), a deeper key through `json_extract_scalar` |
 | <kbd>M</kbd> | Copy the view (or the selection) as a Markdown table |
 | <kbd>C</kbd> in the value list | Copy the ticked values (or the one under the cursor) as a SQL list |
 | <kbd>m</kbd> in the value list | Sum a number column for each value, with its share of the whole |
@@ -57,7 +57,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 |---|---|
 | <kbd>P</kbd> | Pin this tab (new tables leave it alone), or unpin it |
 | <kbd>R</kbd> | Rename this tab |
-| <kbd>D</kbd> | Compare the column with another tab: <kbd>o</kbd> rows only here, <kbd>b</kbd> rows in both |
+| <kbd>D</kbd> | Compare the column with another tab: <kbd>o</kbd> rows only here, <kbd>b</kbd> rows in both. A map's key is found there by its path, made or not; on a closed map: pick a key first |
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
 | <kbd>q</kbd> <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab. The first <kbd>q</kbd> only says what the second does |

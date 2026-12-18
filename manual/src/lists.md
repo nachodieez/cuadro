@@ -93,8 +93,8 @@ type in the database, keeping the same rows the table keeps:
 
 When no SQL keeps the same rows (the elements are maps or lists, or true/false, or
 numbers and texts together, a number written two ways such as `1` and `1.0`, or cells
-in brackets in a list split at a separator) <kbd>W</kbd> says so, names the filter, and
-copies nothing.
+in brackets in a list split at a separator) <kbd>W</kbd> copies nothing: the bottom line
+starts with `Nothing copied:`, then names the filter and says why.
 
 ## Rows (<kbd>L</kbd>)
 

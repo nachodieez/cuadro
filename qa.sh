@@ -3393,7 +3393,7 @@ send "lll" 0.20      # lines
 send "u" 0.50
 enter 0.50
 send "W" 0.40
-assert_contains "ROWS/w-refused"      "No SQL keeps the rows of lines holds .*: its elements are maps or lists · nothing copied"
+assert_contains "ROWS/w-refused"      "Nothing copied: no SQL keeps the rows of lines holds .*: its elements are maps or lists"
 send "F" 0.30
 
 # ROWS9: t reads a label as a list split at the separator it proposes; u then counts
@@ -3965,6 +3965,183 @@ send "D" 0.25
 send "b" 0.35
 assert_contains "CMP/in-both" "97 rows whose customer_name is in orders too"
 send "Q" 0.20
+
+# ── Suite KEYS: a map's keys in SQL, in ctl and in compare ───────────────────
+echo ""
+echo "=== Suite KEYS: a map's keys in SQL, in ctl and in compare ==="
+
+KEYS_NAME="qa-keys-$$"
+assert_keys() {
+  local label="$1" want="$2" out rc; shift 2
+  out="$("$BINARY" ctl --socket-name "$KEYS_NAME" "$@" 2>&1)"; rc=$?
+  case "$want" in
+    !*) [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF -- "\"code\":\"${want#!}\"" ;;
+    *)  [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF -- "$want" ;;
+  esac && ok "$label" || bad "$label" "expected '$want', got (exit $rc): $out"
+}
+
+start_app "--socket-name $KEYS_NAME --title orders $QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+
+# KEYS1: W writes a key column as the map's element, a number key cast to a number.
+send "llll" 0.20     # details
+send "(" 0.40
+send "ll" 0.20       # details.total
+send "f" 0.20
+send "> 100" 0.20
+enter 0.30
+assert_contains "KEYS/total-filtered" "Filter details.total: > 100"
+drop_buffers
+send "W" 0.30
+assert_contains        "KEYS/w-status" "Copied the filter as a SQL WHERE"
+assert_buffer_contains "KEYS/w-number" "WHERE TRY_CAST(element_at(details, 'total') AS DOUBLE) > 100"
+send "F" 0.30
+send ")" 0.30        # details closed again
+
+# KEYS2: ctl names a key by its path, shown or not: its column comes beside the map.
+assert_keys "KEYS/ctl-has" '"query":"!= (null)"' filter '{"column":"details[\"gift wrap\"]","query":"has"}'
+assert_contains "KEYS/ctl-has-bar"  'Filter details\["gift wrap"\]: has'
+assert_contains "KEYS/ctl-has-rows" "Row 1/600 of 2,000 rows"
+assert_contains "KEYS/ctl-beside"   'details  *details\["gift wrap"\]'
+drop_buffers
+send "W" 0.30
+assert_buffer_contains "KEYS/w-has" "WHERE NULLIF(element_at(details, 'gift wrap'), '') IS NOT NULL"
+# A nested key, never made a column before: a JSON path of the first key's element.
+assert_keys "KEYS/ctl-nested" '"column":"details.shipping.method"' filter '{"column":"details.shipping.method","query":"= post"}'
+assert_contains "KEYS/nested-shown" "details.shipping.method"
+drop_buffers
+send "W" 0.30
+assert_buffer_contains "KEYS/w-nested" "AND json_extract_scalar(element_at(details, 'shipping'), '\$.method') = 'post'"
+send "F" 0.30
+
+# KEYS3: what has no honest SQL is refused, and nothing is copied.
+assert_keys "KEYS/open" '"open_maps":[{"columns":["details.channel"' open '{"column":"details"}'
+assert_keys "KEYS/state-path" '"map":"details","name":"details.total","path":["total"]' state
+assert_keys "KEYS/state-rest" '"name":"details.…","rest_of":"details"' state
+assert_keys "KEYS/rest-filter" '"query":"SPRING"' filter '{"column":"details.…","query":"SPRING"}'
+send "W" 0.30
+assert_contains "KEYS/w-refused" "Nothing copied: no SQL keeps the rows of details.… SPRING: a map cuadro made of the rare keys"
+send "F" 0.30
+
+# KEYS4: keys, open and close, with their errors.
+assert_keys "KEYS/keys"         '"total_keys":7'       keys '{"column":"details"}'
+assert_keys "KEYS/keys-first"   '"column":"details.channel","key":"channel"' keys '{"column":"details"}'
+assert_keys "KEYS/keys-nested"  '"key":"days"'         keys '{"column":"details.shipping"}'
+assert_keys "KEYS/keys-by-data" '"by_data":true'       keys '{"column":"qty_by_product"}'
+assert_keys "KEYS/keys-plain"   '!not_a_map'           keys '{"column":"customer"}'
+assert_keys "KEYS/keys-no-key"  '!no_such_key'         keys '{"column":"details.nope"}'
+assert_keys "KEYS/already"      '!already_open'        open '{"column":"details"}'
+assert_keys "KEYS/close"        '"open_maps":[]'       close '{"column":"details.items"}'
+assert_keys "KEYS/not-open"     '!not_open'            close '{"column":"details"}'
+assert_keys "KEYS/by-data"      '!keyed_by_data'       open '{"column":"qty_by_product"}'
+assert_keys "KEYS/open-plain"   '!not_a_map'           open '{"column":"customer"}'
+assert_keys "KEYS/open-keys"    '"open_maps":[{"columns":["details.total","details.channel"]' open '{"column":"details","keys":["total","channel"]}'
+# Those two in the map's place (a key column made before by a request stays beside it).
+assert_contains "KEYS/open-keys-shown" "amount *details.total *details.channel "
+assert_keys "KEYS/close-again"  '"open_maps":[]'       close '{"column":"details"}'
+
+# KEYS5: while the user types, a change waits; reading does not.
+send "f" 0.20
+send "we" 0.20
+assert_keys "KEYS/busy"         '!busy'                filter '{"column":"details.total","query":"> 5"}'
+assert_keys "KEYS/keys-reads"   '"column":"details"'   keys '{"column":"details"}'
+esc
+
+# KEYS6: long opens the rows view in a new tab and says where.
+assert_keys "KEYS/long"         '"active":1,"index":1,"rows":' long '{"column":"qty_by_product"}'
+assert_keys "KEYS/long-title"   '"title":"orders ▸ qty_by_product"' tabs
+assert_contains "KEYS/long-strip" "orders ▸ qty_by_product"
+assert_contains "KEYS/long-said"  "2,000 rows → "
+assert_keys "KEYS/long-back"    '"active":0'           tab '{"index":0}'
+assert_keys "KEYS/long-plain"   '!not_a_map'           long '{"column":"customer"}'
+assert_keys "KEYS/long-closed"  '"active":0'           close_tab '{"index":1}'
+
+# KEYS7: D on a closed map asks which key; the other tab finds it by its path.
+send "P" 0.20
+assert_keys "KEYS/second" '"active":1' open "{\"path\":\"$QA_TMP/shop_maps.ndjson\",\"title\":\"first300\"}"
+sleep 0.3
+send "0" 0.20
+send "ll" 0.20       # details, closed, in a result where it was never opened
+send "D" 0.40
+assert_contains "KEYS/d-pick"      "Compare on which key of details"
+assert_contains "KEYS/d-pick-bar"  "Enter  Compare on it"
+send "chan" 0.30
+enter 0.40
+assert_contains "KEYS/d-prompt"    "Compare details.channel with orders"
+send "b" 0.40
+assert_contains "KEYS/d-both"      "300 rows whose details.channel is in orders too"
+send "U" 0.40
+assert_contains "KEYS/d-one-undo"  "undid: column details.channel, filter details.channel in"
+# The other tab has no such map: said, and the column the pick made goes again.
+send "[" 0.30        # orders
+assert_keys "KEYS/goto-extra" '"column":"extra_b"' goto '{"column":"extra_b"}'
+send "D" 0.40
+send "note" 0.30
+enter 0.40
+assert_contains "KEYS/d-other-prompt" "Compare extra_b.note with first300"
+send "b" 0.40
+assert_contains "KEYS/d-no-map"    "first300 has no map extra_b"
+assert_not_contains "KEYS/d-no-map-column" "extra_b.note"
+# At 80x24 the picker and the prompt still read.
+rx block call -s "$QA_SESSION" resize '{"columns":80,"rows":24}' >/dev/null; sleep 0.30
+send "D" 0.40
+assert_contains "KEYS/80-d-pick"   "Compare on which key of extra_b"
+assert_not_contains "KEYS/80-d-pick-fresh" "has no map"
+enter 0.40
+assert_contains "KEYS/80-d-prompt" "Compare extra_b.note with first300"
+esc
+
+# KEYS8: a refusal of W says first that nothing was copied, so a narrow pane keeps it.
+assert_keys "KEYS/8-open" '"open_maps":[{"columns":["details.channel"' open '{"column":"details"}'
+assert_keys "KEYS/8-rest" '"query":"SPRING"' filter '{"column":"details.…","query":"SPRING"}'
+send "W" 0.30
+assert_contains "KEYS/80-w-nothing" "Nothing copied: no SQL keeps"
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null; sleep 0.30
+send "W" 0.30
+assert_contains "KEYS/100-w-nothing" "Nothing copied: no SQL keeps the rows of details"
+send "F" 0.30
+assert_keys "KEYS/8-close" '"open_maps":[]' close '{"column":"details"}'
+
+# KEYS9: D on a closed map at 100x25: the picker, then the compare line.
+assert_keys "KEYS/100-goto" '"column":"extra_b"' goto '{"column":"extra_b"}'
+send "D" 0.40
+assert_contains "KEYS/100-d-pick"   "Compare on which key of extra_b"
+enter 0.40
+assert_contains "KEYS/100-d-prompt" "Compare extra_b.note with first300"
+# While the compare line is open, the tab methods wait too; reading does not.
+assert_keys "KEYS/cmp-busy-close" '!busy' close_tab '{"index":1}'
+assert_keys "KEYS/cmp-busy-tab"   '!busy' tab '{"index":1}'
+assert_keys "KEYS/cmp-busy-open"  '!busy' open "{\"path\":\"$QA_TMP/shop_maps.ndjson\"}"
+assert_keys "KEYS/cmp-tabs"       '"active":0' tabs
+assert_contains "KEYS/cmp-still"  "Compare extra_b.note with first300"
+esc
+assert_not_contains "KEYS/cmp-esc" "Compare extra_b"
+
+# KEYS10 (150x30): a request that fails changes nothing on screen.
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null; sleep 0.30
+assert_keys "KEYS/fail-open"   '!not_a_map'      open '{"column":"details.total"}'
+assert_keys "KEYS/fail-filter" '!invalid_filter' filter '{"column":"details.channel","query":"> 5"}'
+assert_not_contains "KEYS/fail-nothing-shown" "details\.total\|details\.channel"
+# close on a nested map closes it alone, as ) on one of its keys does.
+assert_keys "KEYS/nested-outer" '"open_maps":[{"columns":["details.channel"' open '{"column":"details"}'
+assert_keys "KEYS/nested-open"  '"map":"details.shipping"' open '{"column":"details.shipping"}'
+assert_keys "KEYS/nested-close" '"map":"details"}],"partial"' close '{"column":"details.shipping"}'
+assert_keys "KEYS/nested-folded" '"folded":["details","details.shipping.method","details.shipping.days"]' state
+assert_keys "KEYS/nested-all"   '"open_maps":[]' close '{"column":"details"}'
+# A long id past a signed 64-bit integer is a decimal literal in SQL.
+assert_keys "KEYS/long-id" '"column":"device.tracking"' filter '{"column":"device.tracking","query":"= 18446744073709551615"}'
+drop_buffers
+send "W" 0.30
+assert_buffer_contains "KEYS/w-long-id" "AS DECIMAL(20,0)) = DECIMAL '18446744073709551615'"
+send "F" 0.30
+# A value of a first key whose values are maps: refused, as cuadro respells the maps.
+assert_keys "KEYS/map-value" '"column":"details.shipping"' filter '{"column":"details.shipping","query":"method"}'
+send "W" 0.30
+assert_contains "KEYS/w-map-value" "Nothing copied: no SQL keeps the rows of details.shipping method: its values are maps or lists"
+send "F" 0.30
+send "Q" 0.20
+assert_exited "KEYS/Q-quits"
 
 # ── Summary ────────────────────────────────────────────────────────────────────
 echo ""

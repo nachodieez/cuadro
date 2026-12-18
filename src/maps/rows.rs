@@ -230,7 +230,37 @@ impl App {
         let long = long(&self.view, &shown, &name, &source)?;
         let status = said(&long, &source);
         let first = long.first.clone();
+        // What SQL knows of the columns, which are plain columns of the new table: a key
+        // of a map stays one (with the source's verdict on its path), a column made in
+        // the source or here by `L` is held by no column of the query.
+        let mut carried = std::collections::HashMap::new();
+        for column in long.df.get_column_names() {
+            let column = column.to_string();
+            let entry = if shown.contains(&column) {
+                match self.sql_column(&column) {
+                    crate::sql::Written::Plain => continue,
+                    crate::sql::Written::Key(key) => super::Carried {
+                        origin: super::Origin::Key {
+                            map: key.map,
+                            path: key.path,
+                        },
+                        key: true,
+                    },
+                    crate::sql::Written::Refused { why, key } => super::Carried {
+                        origin: super::Origin::Made(why),
+                        key,
+                    },
+                }
+            } else {
+                super::Carried {
+                    origin: super::Origin::Made(format!("L made it from {name}")),
+                    key: false,
+                }
+            };
+            carried.insert(column, entry);
+        }
         let mut app = App::new(long.df, self.rows_file(&name), self.theme);
+        app.carried = carried;
         app.autofit_all_columns();
         if let Some(at) = app.headers.iter().position(|h| *h == first) {
             app.state.select_column(Some(at));

@@ -49,13 +49,34 @@ Re-run the `--skill` command after upgrading cuadro to pick up any changes.
 
 | Command | Does |
 |---|---|
-| `state` | Show the file, columns and their types, filters, sorts, hidden, folded and pinned columns, cursor, and whether the result was cut (`partial`). A folded column is a [map](maps.md) open as its key columns, or a key column of a map that is closed |
+| `state` | Show the file, columns and their types, filters, sorts, hidden, folded and pinned columns, open maps (`open_maps`), cursor, and whether the result was cut (`partial`). A folded column is a [map](maps.md) open as its key columns, or a key column of a map that is closed. A column made from a key says its `map` and `path` (`["shipping","method"]`), the `map.…` column its `rest_of`, and a column of maps or lists `"holds":"maps"` or `"lists"` |
 | `rows '{"offset":0,"limit":50}'` | Return rows of the current view, up to 1,000 at a time, with every column, hidden ones too |
 | `filter '{"column":"region","query":"= North"}'` | Add a filter, like pressing <kbd>f</kbd>. Filters add up |
 | `clear_filters` | Remove every filter |
 | `sort '{"column":"amount","direction":"desc"}'` | Sort `asc` or `desc`, or `none` to drop that column's sort |
-| `goto '{"row":0,"column":"region"}'` | Move the cursor. Either part can be left out. Going to a hidden column shows it; going to a folded one is refused with the code `folded` |
+| `goto '{"row":0,"column":"region"}'` | Move the cursor. Either part can be left out. Going to a hidden column shows it, and so does going to a key of a closed map; going to a map that is open (drawn as its key columns) is refused with the code `folded` |
 | `export '{"path":"/tmp/view.csv"}'` | Save the current view as CSV, the columns that are shown (needs a full path) |
+
+### Maps
+
+A key of a [map](maps.md) is named by its path: `details.total`,
+`details.shipping.method`, `details["gift wrap"]` for a key that is not a plain word.
+`filter`, `sort` and `goto` take a path for `column` whether or not the key is shown:
+its column is made and shown beside its map, as <kbd>f</kbd> on a closed map does, and
+the cursor stays where it is. `keys`, `open` and `close` take a path too. A command
+that fails changes nothing on screen: no column is made or shown, and there is nothing
+new to undo.
+
+| Command | Does |
+|---|---|
+| `keys '{"column":"details"}'` | The keys of a map over the rows on screen, as <kbd>u</kbd> counts them: `key`, the `column` it has or would get, `shown`, `rows`, `share`, `type` (number, text, flag, map, list), the most common first; `by_data` says the map is keyed by data, `open` whether it is open. Up to 200 keys (`"limit"`), `total_keys` says how many there are. A key that holds maps works by its path, made a column or not. Changes nothing |
+| `open '{"column":"details"}'` | Open the map, as <kbd>(</kbd>: its common keys become columns in its place |
+| `open '{"column":"details","keys":["total","channel"]}'` | Open it as those keys alone, in that order (a map keyed by data opens only so) |
+| `close '{"column":"details"}'` | Close an open map, as <kbd>)</kbd> does on one of its key columns: a nested map (`details.shipping`) closes alone, the outer map with every map open inside it. A key column closes the map it belongs to |
+| `long '{"column":"qty_by_product"}'` | One row per entry of a map or a list, in a new tab after the one showing, as <kbd>L</kbd>. Prints the tabs, with the new tab's `index`, `title` and `rows` |
+
+`open` with `column` opens a map; with `path` it opens a file (below). Both, or
+neither, is refused with `invalid_params`.
 
 ### Tabs
 
@@ -90,8 +111,19 @@ print the new `state`.
 
 A failed command prints `{"code": …, "message": …}` to stderr and exits with 1, so
 scripts can check it. The code you're most likely to see is **`busy`**: you were in
-the middle of typing (a filter, a search, a file name), and cuadro won't change
-the table under you. Wait a second and try again.
+the middle of typing (a filter, a search, a file name, a tab's name, the compare line),
+and cuadro won't change the table under you, or a large map is still being read. Wait a
+second and try again. While a tab's name or the compare line is being typed, the tab
+commands (`open`, `tab`, `pin`, `rename`, `close_tab`, `long`, `quit`) wait too, since
+those prompts name a tab. Reading (`state`, `rows`, `keys`, `export`, `tabs`) works
+while you type.
+
+The map commands add their own codes: `not_a_map` (the column holds no maps; a list
+says that `long` opens it), `no_such_key` (no row of the map has that key),
+`keyed_by_data` (`open` without keys on a map keyed by data), `already_open`,
+`not_open`, and `grouped` (the table is grouped, so its maps are in its rows, not in
+its groups: ungroup first). The others are `parse_error`, `unknown_method`, `invalid_params`,
+`unknown_column`, `out_of_range`, `invalid_filter`, `folded` and `failed`.
 
 ## More than one cuadro open
 

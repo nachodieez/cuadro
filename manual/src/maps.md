@@ -81,14 +81,17 @@ drops it.
 A map does not need to be open to work with its keys. The column commands ask which key
 when the cursor is on a closed map:
 
-- <kbd>f</kbd>, <kbd>s</kbd> and <kbd>b</kbd> open the key list to pick one key: type
+- <kbd>f</kbd>, <kbd>s</kbd>, <kbd>b</kbd> and <kbd>D</kbd> open the key list to pick one key: type
   to narrow it (the key named as typed comes first, then the keys that start with it,
   then the others, upper and lower case alike), <kbd>Enter</kbd> picks the first line,
   <kbd>Esc</kbd> leaves with nothing changed. The
   key's column then appears right after the map, the cursor goes to it, and the command
   runs there as on any column: the filter prompt, a sort (again on the same key: the
-  other way, then none) or a key of the group-by. So the filter, the sort or the group
-  has a name on screen.
+  other way, then none), a key of the group-by, or the prompt that
+  [compares with another tab](tabs.md#compare-two-tabs). So the filter, the sort, the
+  group or the comparison has a name on screen. Like a filter, a comparison made so is
+  one step with the key's column, and <kbd>Esc</kbd> at its prompt takes the column
+  away.
 - In the filter prompt of a key column two more words work: `has` keeps the rows whose
   map has the key (a value that is not `null` and not an empty text), `no` keeps the rows
   without it. They are the words for `!= (null)` and `= (null)`, which work too, and the
@@ -203,6 +206,28 @@ Good to know:
 
 - Key columns last until a new result replaces the table; a result run again opens with
   its maps closed.
+
+## Keys in SQL, in other tabs and for agents
+
+A key column stands for the key, not for a column of the file:
+
+- <kbd>W</kbd> writes a filter on it as the map's element,
+  `TRY_CAST(element_at(details, 'total') AS DOUBLE) > 100`, and a deeper key through a
+  JSON path. What it writes, and what it refuses (the `map.…` column, the columns
+  <kbd>L</kbd> made), is in [Copy for a SQL query](copy-and-export.md#copy-for-a-sql-query).
+- <kbd>D</kbd> on a key column compares on that key: the other tab is searched for the
+  same key of the same map, whether it shows it, has it folded or never made it, and
+  nothing is added there. When it has no such map, or no row there has the key, the
+  bottom line says so; a tab with a column of the key's name instead (a file saved
+  with <kbd>w</kbd>) is compared on that column. Numbers match by value: whole numbers
+  in one result and decimals in the other (`8` and `8.0`), and long ids digit for
+  digit. A key that is text in the other result (some of its values are not numbers)
+  matches by spelling, so `8` there does not match `8.0` here.
+- Agents name a key by its path: `cuadro ctl filter
+  '{"column":"details.total","query":"> 100"}'` works whether or not the key is shown,
+  and shows its column beside the map, as a pick does. `keys`, `open`, `close` and
+  `long` are the ctl twins of <kbd>u</kbd>, <kbd>(</kbd>, <kbd>)</kbd> and <kbd>L</kbd>:
+  see [Agents and scripts](agents.md#maps).
 
 ## A map as rows (<kbd>L</kbd>)
 
