@@ -18,21 +18,12 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 use std::collections::{HashMap, HashSet};
 
+/// A column of the column list (`i`), as read when the list opens: what the rest of its
+/// line says is read per column afterwards ([`crate::glance`]).
 pub struct ColumnProfile {
     pub name: String,
-    pub dtype: String,
-    pub count: usize,
+    /// Empty cells in the rows of the view.
     pub null_count: usize,
-    pub unique: usize,
-    pub sum: Option<f64>,
-    pub min: String,
-    pub max: String,
-    pub mean: Option<f64>,
-    pub median: Option<f64>,
-    /// A number column: its sum, mean and median are given and its values right-aligned.
-    pub numeric: bool,
-    /// Whole numbers: a sum or a median is shown without decimals when it has none.
-    pub integer: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,6 +44,8 @@ pub enum Mode {
     RowCard,
     /// The key list of a map column is open ([`crate::maps::KeyList`]).
     MapKeys,
+    /// The info box of a column is open ([`crate::info`]).
+    Info,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -114,28 +107,6 @@ impl AggFunc {
             AggFunc::Distinct => "distinct",
         }
     }
-}
-
-#[derive(Default, Clone)]
-pub struct ColumnStats {
-    /// Rows in the view, the empty ones included.
-    pub count: usize,
-    pub empty: usize,
-    pub distinct: usize,
-    /// A number column: the percentiles, the mean and the sum are given.
-    pub numeric: bool,
-    /// Whole numbers: a sum is shown without decimals when it has none.
-    pub integer: bool,
-    pub sum: Option<f64>,
-    /// The smallest and largest value as the table shows them.
-    pub min: String,
-    pub max: String,
-    pub mean: Option<f64>,
-    /// p25, median, p75, p90 and p99: values of the column (nearest rank), so each is a
-    /// value that is really there, written as the table writes it.
-    pub percentiles: Vec<(&'static str, String)>,
-    /// The most common value and how many rows hold it, for a column that is not numbers.
-    pub top: Option<(String, usize)>,
 }
 
 /// Where the value at quantile `q` sits among `len` sorted values (nearest rank): one
@@ -242,25 +213,48 @@ pub enum UniqueValuesHit {
 pub struct SelectionStats {
     /// Cells that are not empty, of any type.
     pub filled: usize,
-    /// Cells of number columns that are not empty.
-    pub numbers: usize,
-    pub sum: f64,
+    /// Every selected column is a measure: the numbers of the block, sorted. `None` for
+    /// any other block, which is counted, not summed.
+    pub numbers: Option<Vec<f64>>,
     /// Every number column holds whole numbers, so the sum is shown without decimals.
     pub integers: bool,
+    /// Different values among the cells that are not empty, for a block that is not all
+    /// measures.
+    pub distinct: usize,
 }
 
 impl SelectionStats {
-    /// ` · count 12 · sum 1,234 · avg 102.83`, or only the count when no number was selected.
+    /// ` · count 12 · sum 1,234 · median 40 · min 0 · max 890` for a block of measures,
+    /// ` · count 12 · 9 different values` for anything else.
     pub fn label(&self) -> String {
         let mut out = format!(" · count {}", group_digits(&self.filled.to_string()));
-        if self.numbers > 0 {
-            let sum = if self.integers {
-                format!("{:.0}", self.sum)
-            } else {
-                format!("{:.2}", self.sum)
-            };
-            let avg = format!("{:.2}", self.sum / self.numbers as f64);
-            out += &format!(" · sum {} · avg {}", group_digits(&sum), group_digits(&avg));
+        match &self.numbers {
+            Some(numbers) if !numbers.is_empty() => {
+                let sum: f64 = numbers.iter().sum();
+                let sum = if self.integers {
+                    format!("{sum:.0}")
+                } else {
+                    format!("{sum:.2}")
+                };
+                // Values of the block, written whole: they are cells, not computed.
+                let value = |v: f64| group_digits(&v.to_string());
+                let median = numbers[nearest_rank(numbers.len(), 0.5).unwrap_or(0)];
+                out += &format!(
+                    " · sum {} · median {} · min {} · max {}",
+                    group_digits(&sum),
+                    value(median),
+                    value(numbers[0]),
+                    value(numbers[numbers.len() - 1])
+                );
+            }
+            Some(_) => {}
+            None => {
+                out += &format!(
+                    " · {} different value{}",
+                    group_digits(&self.distinct.to_string()),
+                    if self.distinct == 1 { "" } else { "s" }
+                )
+            }
         }
         out
     }
@@ -374,6 +368,16 @@ pub struct ColumnsViewState {
     pub query: String,
     pub state: TableState,
     pub searching: bool,
+    /// The rows the list describes, and the view version they were read at.
+    pub rows: usize,
+    pub version: u64,
+    /// The lines read: column → the view version, the kind chosen with `t` then, and
+    /// what the line shows. Kept between openings while the view is the same.
+    pub read: HashMap<usize, (u64, Option<crate::kind::Kind>, crate::glance::Glance)>,
+    /// Some line was unread when the list opened: its shape keeps the widest room.
+    pub wide: bool,
+    /// The lines on screen at the last frame (first, how many, in `filtered`): read first.
+    pub on_screen: (usize, usize),
 }
 
 #[derive(Default)]
@@ -656,10 +660,10 @@ pub struct App {
     pub file_path: String,
     pub column_widths: Vec<u16>,
     pub mode: Mode,
-    pub show_stats: bool,
     pub show_help: bool,
     pub help_scroll: u16,
-    pub cached_stats: Option<(usize, ColumnStats)>,
+    /// The info box (`e`), and the kinds of the columns.
+    pub info: crate::info::InfoState,
     pub search: SearchState,
     pub filter: FilterState,
     pub sort: SortState,
@@ -1045,10 +1049,9 @@ impl App {
             file_path,
             column_widths: vec![config::DEFAULT_COLUMN_WIDTH; column_count],
             mode: Mode::Normal,
-            show_stats: false,
             show_help: false,
             help_scroll: 0,
-            cached_stats: None,
+            info: crate::info::InfoState::default(),
             search: SearchState::default(),
             filter: FilterState::default(),
             sort: SortState::default(),
@@ -1166,7 +1169,6 @@ impl App {
     /// lets e.g. a `region = North` filter keep shaping the raw rows that feed a
     /// groupby, while a `sal_sum > 500` filter narrows the aggregated result.
     pub fn update_filter(&mut self) {
-        self.cached_stats = None;
         self.viewport.row = 0;
 
         let raw_cols: HashSet<String> = self
@@ -1303,7 +1305,6 @@ impl App {
     }
 
     pub fn sort_by_column(&mut self) {
-        self.cached_stats = None;
         let current_column = self.state.selected_column().unwrap_or(0);
         if let Some(pos) = self
             .sort
@@ -1517,7 +1518,7 @@ impl App {
         }
     }
 
-    /// Hide a shown column, or show a hidden one.
+    /// Hide a shown column, or show a hidden one (`Space` in the column list).
     pub fn toggle_hidden(&mut self, col: usize) {
         if self.layout.hidden.contains(&col) {
             self.show_column(col);
@@ -1526,6 +1527,14 @@ impl App {
             }
         } else {
             self.hide_column(col);
+            // Said in the list: the way back is there.
+            if self.layout.hidden.contains(&col) {
+                self.status = Some(format!(
+                    " ✓ Hid {} — {} hidden · Space shows it again, a shows all ",
+                    self.headers[col],
+                    self.layout.hidden.len()
+                ));
+            }
         }
     }
 
@@ -1846,36 +1855,48 @@ impl App {
         changed
     }
 
-    /// Says what is selected and how to copy it, unless there is a message already.
+    /// Says what is selected and how to copy it, unless there is a message already. The
+    /// keys are left out when the line would not fit the pane.
     pub fn show_selection_status(&mut self) {
         if self.status.is_some() || self.mode != Mode::Normal {
             return;
         }
         if let Some((r0, r1, c0, c1)) = self.selection() {
             let stats = self.selection_stats().map_or(String::new(), |s| s.label());
-            self.status = Some(format!(
-                " {} rows × {} columns selected{} · y copy · Y whole rows · Esc clear ",
+            let what = format!(
+                " {} rows × {} columns selected{}",
                 r1 - r0 + 1,
                 c1 - c0 + 1,
                 stats
-            ));
+            );
+            let room = self.viewport.width as usize + 2;
+            let line = [" · y copy · Y whole rows · Esc clear ", " · y copy ", " "]
+                .iter()
+                .map(|keys| format!("{what}{keys}"))
+                .find(|line| self.viewport.width == 0 || line.chars().count() <= room)
+                .unwrap_or_else(|| format!("{what} "));
+            self.status = Some(line);
         }
     }
 
-    /// Count, sum and average of the selected block, as a spreadsheet shows them: the
-    /// count is of the cells that are not empty, the sum and the average are of the
-    /// cells in number columns. Text that looks like a number in a text column is not
-    /// counted as one.
-    pub fn selection_stats(&self) -> Option<SelectionStats> {
+    /// What the selected block holds, as the kind of its columns asks: a block of
+    /// measures is counted, summed and spread (median, min, max); any other block is
+    /// counted, with its different values. The count is of the cells that are not empty.
+    pub fn selection_stats(&mut self) -> Option<SelectionStats> {
         let (r0, r1, _, _) = self.selection()?;
         let len = r1 - r0 + 1;
+        let columns = self.selection_columns();
+        let measures = columns
+            .iter()
+            .all(|&col| self.column_kind(col) == crate::kind::Kind::Measure);
         let mut stats = SelectionStats {
             filled: 0,
-            numbers: 0,
-            sum: 0.0,
+            numbers: measures.then(Vec::new),
             integers: true,
+            distinct: 0,
         };
-        for col in self.selection_columns() {
+        let mut seen: HashSet<String> = HashSet::new();
+        for col in columns {
             let s = self
                 .view
                 .get_columns()
@@ -1883,20 +1904,26 @@ impl App {
                 .as_materialized_series()
                 .slice(r0 as i64, len);
             stats.filled += s.len() - s.null_count();
-            let dtype = s.dtype();
-            if !(dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _))) {
+            let Some(numbers) = stats.numbers.as_mut() else {
+                if let Ok(text) = s.cast(&DataType::String) {
+                    if let Ok(text) = text.str() {
+                        seen.extend(text.into_iter().flatten().map(str::to_string));
+                    }
+                }
                 continue;
-            }
-            stats.integers &= dtype.is_integer();
+            };
+            stats.integers &= s.dtype().is_integer();
             let Ok(floats) = s.cast(&DataType::Float64) else {
                 continue;
             };
-            let Ok(ca) = floats.f64() else {
-                continue;
-            };
-            stats.numbers += ca.len() - ca.null_count();
-            stats.sum += ca.sum().unwrap_or(0.0);
+            if let Ok(ca) = floats.f64() {
+                numbers.extend(ca.into_iter().flatten().filter(|v| !v.is_nan()));
+            }
         }
+        if let Some(numbers) = stats.numbers.as_mut() {
+            numbers.sort_by(f64::total_cmp);
+        }
+        stats.distinct = seen.len();
         Some(stats)
     }
 
@@ -2513,6 +2540,142 @@ impl App {
         });
     }
 
+    /// `y` in the value list: the value under the cursor, as the table writes it (an
+    /// empty cell is empty text, as `y` on the table copies it).
+    pub fn copy_unique_value(&mut self) {
+        let uv = &self.unique_values;
+        let Some((value, _)) = uv.state.selected().and_then(|i| uv.filtered.get(i)) else {
+            return;
+        };
+        let text = if value == "(null)" {
+            ""
+        } else {
+            value.as_str()
+        };
+        let shown = match text {
+            "" => "an empty cell".to_string(),
+            t if t.chars().count() > 40 => format!("{}…", t.chars().take(39).collect::<String>()),
+            t => t.to_string(),
+        };
+        let name = &self.headers[uv.col];
+        self.status = Some(match crate::clipboard::copy(text) {
+            Ok(()) => format!(" ✓ Copied {shown} — {name} "),
+            Err(e) => format!(" ✗ Clipboard copy failed: {e} "),
+        });
+    }
+
+    /// The value list as a Markdown table: each value, its rows and its share of them,
+    /// and with a measure on (`m`) its sum and that sum's share. The ticked values, else
+    /// the ones a narrowing leaves, else the whole list. Returns the text and how many
+    /// values it holds.
+    pub fn unique_values_markdown(&self) -> Option<(String, usize)> {
+        let uv = &self.unique_values;
+        let picked: Vec<&(String, usize)> = if !uv.checked.is_empty() {
+            uv.values
+                .iter()
+                .filter(|(v, _)| uv.checked.contains(v))
+                .collect()
+        } else {
+            uv.filtered.iter().collect()
+        };
+        if picked.is_empty() {
+            return None;
+        }
+        let clean = |s: &str| s.replace(['\n', '\r', '\t'], " ").replace('|', "\\|");
+        let share = |part: f64, whole: f64| {
+            let pct = if whole == 0.0 {
+                0.0
+            } else {
+                100.0 * part / whole
+            };
+            if pct > 0.0 && pct < 0.1 {
+                "<0.1%".to_string()
+            } else {
+                format!("{pct:.1}%")
+            }
+        };
+        let column = self.view.get_columns().get(uv.col);
+        let numeric = column.is_some_and(|c| {
+            c.dtype().is_primitive_numeric() || matches!(c.dtype(), DataType::Decimal(_, _))
+        });
+        let measure = uv
+            .measure
+            .and_then(|m| Some((self.headers.get(m)?, self.view.get_columns().get(m)?)));
+        let sums = uv.sums.as_ref().zip(measure);
+        let mut head = vec![
+            clean(&self.headers[uv.col]),
+            "rows".to_string(),
+            "share of rows".to_string(),
+        ];
+        let mut rule = vec![if numeric { "---:" } else { "---" }, "---:", "---:"];
+        if let Some((_, (name, _))) = sums {
+            head.push(format!("Σ {}", clean(name)));
+            head.push("share of the sum".to_string());
+            rule.extend(["---:", "---:"]);
+        }
+        let mut out = vec![
+            format!("| {} |", head.join(" | ")),
+            format!("| {} |", rule.join(" | ")),
+        ];
+        for (value, n) in &picked {
+            let mut cells = vec![
+                clean(value),
+                group_digits(&n.to_string()),
+                share(*n as f64, uv.total as f64),
+            ];
+            if let Some(((by_value, total), (_, column))) = sums {
+                let sum = by_value.get(value).copied().unwrap_or(0.0);
+                cells.push(crate::ui::stat_text(Some(sum), column.dtype().is_integer()));
+                cells.push(share(sum, *total));
+            }
+            out.push(format!("| {} |", cells.join(" | ")));
+        }
+        Some((out.join("\n"), picked.len()))
+    }
+
+    /// `M` in the value list: [`App::unique_values_markdown`] to the clipboard, capped as
+    /// the table's Markdown copy is, and what was copied in `status`.
+    pub fn copy_unique_values_markdown(&mut self) {
+        let uv = &self.unique_values;
+        let listed = if uv.checked.is_empty() {
+            uv.filtered.len()
+        } else {
+            uv.checked.len()
+        };
+        if listed > crate::config::MAX_MARKDOWN_ROWS {
+            self.status = Some(format!(
+                " ✗ {} values is too long for a note: tick the ones to copy, or narrow with / ",
+                group_digits(&listed.to_string())
+            ));
+            return;
+        }
+        let Some((text, n)) = self.unique_values_markdown() else {
+            self.status = Some(" ✗ Nothing to copy: no value is listed ".to_string());
+            return;
+        };
+        let uv = &self.unique_values;
+        let name = &self.headers[uv.col];
+        let count = group_digits(&n.to_string());
+        let values = if n == 1 { "value" } else { "values" };
+        let what = if !uv.checked.is_empty() {
+            format!("{count} ticked {values} of {name}")
+        } else if !uv.query.is_empty() {
+            format!("{count} {values} of {name} holding “{}”", uv.query)
+        } else if uv.truncated {
+            format!("the first {count} values of {name}")
+        } else {
+            format!("{count} {values} of {name}")
+        };
+        let with = match uv.measure.and_then(|m| self.headers.get(m)) {
+            Some(m) if uv.sums.is_some() => format!(", with Σ {m}"),
+            _ => String::new(),
+        };
+        self.status = Some(match crate::clipboard::copy(&text) {
+            Ok(()) => format!(" ✓ Copied {what} as a Markdown table{with} "),
+            Err(e) => format!(" ✗ Clipboard copy failed: {e} "),
+        });
+    }
+
     /// Copies the filters as a SQL `WHERE`, and reports it in `status`. A filter on a
     /// column of the grouped table has no place there and is left out.
     pub fn copy_sql_where(&mut self) {
@@ -2683,75 +2846,6 @@ impl App {
         } else {
             label
         }
-    }
-
-    pub fn compute_stats(&mut self, col: usize) -> ColumnStats {
-        if col >= self.headers.len() {
-            return ColumnStats::default();
-        }
-        let col_name = &self.headers[col];
-        let Ok(series) = self.view.column(col_name) else {
-            return ColumnStats::default();
-        };
-        let count = series.len();
-        let empty = series.null_count();
-        // As the table shows them: text without quotes, a date as a date.
-        let shown = |s: PolarsResult<Scalar>| {
-            s.ok()
-                .map(|s| s.value().str_value().to_string())
-                .unwrap_or_default()
-        };
-        let (min, max) = (shown(series.min_reduce()), shown(series.max_reduce()));
-        let s = series.as_materialized_series();
-        let distinct = s.n_unique().unwrap_or(0) - usize::from(empty > 0);
-        let dtype = s.dtype();
-        let numeric = dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _));
-        let mut stats = ColumnStats {
-            count,
-            empty,
-            distinct,
-            numeric,
-            integer: dtype.is_integer(),
-            min,
-            max,
-            ..ColumnStats::default()
-        };
-        if numeric {
-            stats.sum = s.sum::<f64>().ok();
-            stats.mean = s.mean();
-            let sorted = s
-                .drop_nulls()
-                .sort(SortOptions::default())
-                .unwrap_or_else(|_| s.clear());
-            stats.percentiles = [
-                ("p25", 0.25),
-                ("Median", 0.5),
-                ("p75", 0.75),
-                ("p90", 0.9),
-                ("p99", 0.99),
-            ]
-            .into_iter()
-            .filter_map(|(name, q)| {
-                let at = nearest_rank(sorted.len(), q)?;
-                Some((name, sorted.get(at).ok()?.str_value().to_string()))
-            })
-            .collect();
-        } else {
-            let (counts, _, _) = value_counts(&self.view, col_name);
-            stats.top = counts.into_iter().find(|(v, _)| v != "(null)");
-        }
-        stats
-    }
-
-    pub fn get_or_compute_stats(&mut self, col: usize) -> ColumnStats {
-        if let Some((cached_col, ref stats)) = self.cached_stats {
-            if cached_col == col {
-                return stats.clone();
-            }
-        }
-        let stats = self.compute_stats(col);
-        self.cached_stats = Some((col, stats.clone()));
-        stats
     }
 
     /// While grouped, the keys and summaries name columns of the table under it, not
@@ -3108,53 +3202,21 @@ impl App {
     }
 
     pub fn build_columns_profile(&mut self) {
+        // Only what is known at once: the facts that take reading the values come per
+        // column, while the list is open (`crate::glance`).
         self.columns_view.profile = self
             .view
             .get_columns()
             .iter()
-            .map(|col| {
-                let name = col.name().to_string();
-                let dtype = col.dtype().to_string();
-                let count = col.len();
-                let null_count = col.null_count();
-                let unique = col.as_materialized_series().n_unique().unwrap_or(0);
-                // The value as the table shows it: text without quotes, a date as a date.
-                let min = col
-                    .min_reduce()
-                    .ok()
-                    .map(|s| s.value().str_value().to_string())
-                    .unwrap_or_default();
-                let max = col
-                    .max_reduce()
-                    .ok()
-                    .map(|s| s.value().str_value().to_string())
-                    .unwrap_or_default();
-                let dt = col.dtype();
-                let numeric = dt.is_primitive_numeric() || matches!(dt, DataType::Decimal(_, _));
-                let integer = dt.is_integer();
-                let s = col.as_materialized_series();
-                // A date has a mean as a count of days: not something to read, so numbers only.
-                let (sum, mean, median) = if numeric {
-                    (s.sum::<f64>().ok(), s.mean(), s.median())
-                } else {
-                    (None, None, None)
-                };
-                ColumnProfile {
-                    name,
-                    dtype,
-                    count,
-                    null_count,
-                    unique,
-                    sum,
-                    min,
-                    max,
-                    mean,
-                    median,
-                    numeric,
-                    integer,
-                }
+            .map(|col| ColumnProfile {
+                name: col.name().to_string(),
+                null_count: col.null_count(),
             })
             .collect();
+        self.columns_view.rows = self.view.height();
+        self.columns_view.version = self.view_version;
+        self.columns_view.wide = false;
+        self.columns_view.on_screen = (0, 0);
         self.columns_view.query.clear();
         self.columns_view.searching = false;
         self.columns_view.filtered = (0..self.columns_view.profile.len()).collect();
@@ -3205,7 +3267,6 @@ impl App {
         if !self.groupby.active {
             return;
         }
-        self.cached_stats = None;
         self.viewport.row = 0;
         self.headers = self.groupby.saved_headers.clone();
         self.column_widths = self.groupby.saved_column_widths.clone();

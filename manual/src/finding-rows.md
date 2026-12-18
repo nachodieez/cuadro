@@ -122,11 +122,19 @@ ticks and <kbd>Enter</kbd> replaces the filter; tick every value and the filter 
 | <kbd>a</kbd> | Tick every value in the list. Again: untick them |
 | <kbd>m</kbd> | Sum a number column for each value, with each sum's share of the whole. Again: the next number column, then none |
 | <kbd>C</kbd> | Copy the ticked values, or the one under the cursor, as a SQL list |
+| <kbd>y</kbd> | Copy the value under the cursor, as the table writes it |
+| <kbd>M</kbd> | Copy the list as a Markdown table |
 | <kbd>Enter</kbd> | Keep the ticked values. Nothing ticked: keep the value under the cursor |
 | <kbd>Esc</kbd> | Close without filtering |
 
 To drop a few values instead, press <kbd>a</kbd> to tick them all, untick the ones
 you don't want, and press <kbd>Enter</kbd>.
+
+<kbd>M</kbd> copies a table with each value, its rows and its share of the rows, and
+with <kbd>m</kbd> on, the sum and its share of the whole sum too. With values ticked it
+copies those; with the list narrowed by <kbd>/</kbd>, the ones left; otherwise the whole
+list. The bottom line says what was copied. A list of more than 500 values is refused,
+as for the table's <kbd>M</kbd>.
 
 Long list? Press <kbd>/</kbd> and type to narrow it, then <kbd>↑</kbd> / <kbd>↓</kbd>
 and <kbd>Enter</kbd> as before. While you type, <kbd>Tab</kbd> ticks, because

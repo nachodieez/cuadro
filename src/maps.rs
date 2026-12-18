@@ -249,6 +249,10 @@ pub enum Outcome {
     Values(String),
     /// Add these keys as columns.
     AddColumns(Vec<String>),
+    /// Copy the text; the words say what was copied.
+    Copy(String, String),
+    /// Say this in the bottom line.
+    Say(String),
 }
 
 /// The keys of a map column: the popup `u` opens on such a column.
@@ -356,6 +360,71 @@ impl KeyList {
         self.searching
     }
 
+    /// The keys as a Markdown table, with what the list shows of each: the ticked keys,
+    /// else the ones listed. Returns the text and how many keys it holds.
+    pub fn markdown(&self) -> (String, usize) {
+        let picked: Vec<&KeySummary> = if self.ticked.is_empty() {
+            self.shown.iter().map(|&i| &self.summary.keys[i]).collect()
+        } else {
+            self.summary
+                .keys
+                .iter()
+                .filter(|k| self.ticked.contains(&k.key))
+                .collect()
+        };
+        let clean = |s: &str| s.replace(['\n', '\r', '\t'], " ").replace('|', "\\|");
+        let maps = self.summary.maps;
+        let mut out = vec![
+            format!(
+                "| key of {} | rows | share of rows with a map | different values | most common |",
+                clean(&self.name)
+            ),
+            "| --- | ---: | ---: | ---: | --- |".to_string(),
+        ];
+        for key in &picked {
+            let share = if maps == 0 {
+                0.0
+            } else {
+                key.rows as f64 * 100.0 / maps as f64
+            };
+            let distinct = if key.distinct >= MAX_DISTINCT {
+                format!("{MAX_DISTINCT}+")
+            } else {
+                key.distinct.to_string()
+            };
+            out.push(format!(
+                "| {} | {} | {share:.1}% | {distinct} | {} ({}) |",
+                clean(&key.key),
+                crate::app::group_digits(&key.rows.to_string()),
+                clean(&key.top),
+                key.top_rows
+            ));
+        }
+        (out.join("\n"), picked.len())
+    }
+
+    /// `M`: the keys as a Markdown table, capped as the table's Markdown copy is.
+    fn copy_markdown(&self) -> Outcome {
+        let (text, n) = self.markdown();
+        if n == 0 {
+            return Outcome::Say(" ✗ Nothing to copy: no key is listed ".to_string());
+        }
+        if n > crate::config::MAX_MARKDOWN_ROWS {
+            return Outcome::Say(format!(
+                " ✗ {n} keys is too long for a note: tick the ones to copy, or narrow with / "
+            ));
+        }
+        let keys = if n == 1 { "key" } else { "keys" };
+        let what = if !self.ticked.is_empty() {
+            format!("{n} ticked {keys} of {}", self.name)
+        } else if !self.query.is_empty() {
+            format!("{n} {keys} of {} holding “{}”", self.name, self.query)
+        } else {
+            format!("{n} {keys} of {}", self.name)
+        };
+        Outcome::Copy(text, format!("{what} as a Markdown table"))
+    }
+
     pub fn handle_key(&mut self, key: &KeyEvent) -> Outcome {
         if self.searching {
             match key.code {
@@ -397,6 +466,13 @@ impl KeyList {
                     return Outcome::Values(key.key.clone());
                 }
             }
+            KeyCode::Char('y') => {
+                if let Some(key) = self.current() {
+                    let what = format!("{} — key of {}", key.key, self.name);
+                    return Outcome::Copy(key.key.clone(), what);
+                }
+            }
+            KeyCode::Char('M') => return self.copy_markdown(),
             KeyCode::Char('c') => {
                 let keys = self.chosen();
                 if !keys.is_empty() {
@@ -768,6 +844,51 @@ mod tests {
         );
         assert_eq!(plain(cell_line(text, 12, theme).unwrap()), "plan: pro ·…");
         assert!(cell_line("plain text", 20, theme).is_none());
+    }
+
+    #[test]
+    fn y_copies_the_key_and_m_the_keys_as_a_markdown_table() {
+        let mut list = list();
+        assert_eq!(
+            key(&mut list, KeyCode::Char('y')),
+            Outcome::Copy("plan".to_string(), "plan — key of attrs".to_string())
+        );
+        // 4 of the 6 rows hold a map: plan in all 4 (pro twice, basic, team), count in
+        // 3 (80 twice, 1200).
+        let (text, n) = list.markdown();
+        assert_eq!(n, 4);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[..4],
+            [
+                "| key of attrs | rows | share of rows with a map | different values | most common |",
+                "| --- | ---: | ---: | ---: | --- |",
+                "| plan | 4 | 100.0% | 3 | pro (2) |",
+                "| count | 3 | 75.0% | 2 | 80 (2) |",
+            ]
+        );
+        let Outcome::Copy(_, what) = key(&mut list, KeyCode::Char('M')) else {
+            panic!("M copies")
+        };
+        assert_eq!(what, "4 keys of attrs as a Markdown table");
+        // Ticked: only those; narrowed: what is left.
+        key(&mut list, KeyCode::Char('j'));
+        key(&mut list, KeyCode::Char(' '));
+        let Outcome::Copy(text, what) = key(&mut list, KeyCode::Char('M')) else {
+            panic!("M copies")
+        };
+        assert_eq!(what, "1 ticked key of attrs as a Markdown table");
+        assert!(text.ends_with("| count | 3 | 75.0% | 2 | 80 (2) |"));
+        key(&mut list, KeyCode::Char(' '));
+        key(&mut list, KeyCode::Char('/'));
+        for c in "mo".chars() {
+            key(&mut list, KeyCode::Char(c));
+        }
+        key(&mut list, KeyCode::Enter);
+        let Outcome::Copy(_, what) = key(&mut list, KeyCode::Char('M')) else {
+            panic!("M copies")
+        };
+        assert_eq!(what, "1 key of attrs holding “mo” as a Markdown table");
     }
 
     fn key(list: &mut KeyList, code: KeyCode) -> Outcome {

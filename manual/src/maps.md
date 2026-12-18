@@ -44,6 +44,8 @@ applies), the most frequent first:
 | <kbd>Space</kbd> | Tick the key (<kbd>Tab</kbd> while typing a search) |
 | <kbd>a</kbd> | Tick every key, or none |
 | <kbd>c</kbd> | Make the ticked keys columns, or the one under the cursor |
+| <kbd>y</kbd> | Copy the key under the cursor |
+| <kbd>M</kbd> | Copy the keys as a Markdown table: the ticked ones, else the ones listed |
 | <kbd>Esc</kbd> | Close |
 
 So "which rows have `mode` = `dark`?" is: <kbd>u</kbd>, go to `mode`, <kbd>Enter</kbd>,

@@ -590,35 +590,190 @@ send "s" 0.25
 assert_contains "F/sort-str" "Alice"
 quit
 
-# ── Suite G: Stats popup ───────────────────────────────────────────────────────
+# ── Suite G: Info box ─────────────────────────────────────────────────────────
 echo ""
-echo "=== Suite G: Stats popup ==="
+echo "=== Suite G: Info box ==="
 
 start_app "tests/fixtures/orders.csv"
 send "lllllllll"   # total_amount col
 send "e" 0.25
-assert_contains "G/stats-open"  "╭ total_amount "
-assert_contains "G/stats-rows"  "Rows  *100 "
-assert_contains "G/stats-p90"   "p90  *950.0 "
-assert_contains "G/stats-mean"  "Mean"
+assert_contains     "G/measure-title"   "╭ total_amount · measure · 100 rows "
+assert_contains     "G/measure-p90"     "p90  *950.0 "
+assert_contains     "G/measure-mean"    "Mean  *350.51  2.2 × the median"
+assert_contains     "G/measure-top"     "Top 10% of rows hold  *32.1%"
+assert_contains     "G/measure-max-row" "Max  *1,200.0  row 1 "
+assert_not_contains "G/measure-no-sum"  "│ Sum "
+assert_contains     "G/keys"            "t  Kind"
 send "e" 0.25
-assert_not_contains "G/stats-closed" "p90 "
+assert_not_contains "G/e-closes" "p90 "
 
-# A text column: its most common value instead of numbers; it follows the cursor.
+# The cursor: Enter on p90 keeps the rows at or above it, as an ordinary filter.
 send "e" 0.25
-send "hhhhh" 0.25    # region
-assert_contains     "G/stats-text"   "Most common"
-assert_not_contains "G/stats-no-p90" "p90 "
+send "jjjjjjjj" 0.25    # Zero Negative Different (the blank is skipped) Min p25 Median p75 p90
+assert_contains "G/enter-says-what" "Enter  Keep these rows"
+drop_buffers
+send "y" 0.25
+assert_buffer_contains "G/y-copies-the-value" "950.0"
+enter 0.30
+assert_contains     "G/enter-filters"   "Filter total_amount: >= 950.0"
+assert_contains     "G/enter-keeps"     "Row 1/11 "
+assert_not_contains "G/enter-closes"    "p90 "
+send "F" 0.20
+# Enter on Min goes to its row, without a filter.
+send "e" 0.25
+send "jjjj" 0.20        # the blank line is skipped: Min
+assert_contains "G/enter-says-go" "Enter  Go to the row"
+enter 0.30
+assert_contains     "G/min-goes-to-row" "Row 37/100 "
+assert_not_contains "G/min-no-filter"   "Filter total_amount"
+# Mean has nothing to do: Enter is not offered and does nothing.
+send "e" 0.25
+send "Gkkk" 0.20
+assert_not_contains "G/mean-no-enter" "Enter "
+enter 0.25
+assert_contains "G/mean-stays" "Mean  *350.51"
+# M copies the whole box as a Markdown table.
+drop_buffers
+send "M" 0.25
+assert_buffer_contains "G/M-copies-the-box" "| total_amount · measure | 100 rows |"
+assert_buffer_contains "G/M-has-a-line"     "| p90 | 950.0 |"
+# h and l take the box to the next column: payment_method is a category.
+send "l" 0.30
+assert_contains "G/l-next-column" "╭ payment_method · category · 100 rows · 5 values "
 esc
-assert_not_contains "G/stats-esc-closes" "Most common"
+assert_not_contains "G/esc-closes" "payment_method · category"
+
+# A category: every value with its rows and share; Enter keeps a value's rows.
+send "hhhhhh" 0.20      # region
+send "e" 0.25
+assert_contains "G/category-title" "╭ region · category · 100 rows · 4 values "
+assert_contains "G/category-line"  "South  *27  27.0% of rows"
+assert_contains "G/category-share" "North  *25  25.0% *│"
+send "j" 0.20           # South, then East (North has as many rows: by name)
+enter 0.30
+assert_contains "G/category-keeps" "Filter region: = East"
+
+# These rows against all rows: with a filter on, a second column of numbers.
+send "F" 0.20
+send "f" 0.15; send "= North" 0.20; enter 0.30
+send "lllll" 0.20       # total_amount
+send "e" 0.30
+assert_contains "G/compare-title" "╭ total_amount · measure ─"
+assert_contains "G/compare-heads" "these rows  all rows"
+assert_contains "G/compare-rows"  "Rows  *25  *100 "
+assert_contains "G/compare-mean"  "Mean  *419.2  *350.51 "
+assert_contains "G/compare-share" "Empty  *0.0%  *0.0%  of rows"
+esc
+send "F" 0.20
+
+# An id: who repeats. t switches the kind, and the choice is kept for the column.
+send "0" 0.15
+send "e" 0.25
+assert_contains     "G/id-title"   "╭ order_id · id · 100 rows "
+assert_contains     "G/id-once"    "Appear once  *100  100.0% of values"
+assert_not_contains "G/id-no-mean" "Mean "
+send "t" 0.25
+assert_contains "G/t-switches" "╭ order_id · measure · 100 rows "
+esc
+send "e" 0.25
+assert_contains "G/t-kept" "╭ order_id · measure · 100 rows "
+esc
+
+# A date: the span, the pace and the holes.
+send "l" 0.15
+send "e" 0.25
+assert_contains "G/date-title" "╭ order_date · date · 100 rows "
+assert_contains "G/date-first" "First  *2025-01-03"
+assert_contains "G/date-busy"  "Busiest day"
+esc
 quit
 
-# null fixture stats: the empty cells are counted
+# null fixture: the empty cells are counted, with their share of the rows.
 start_app "tests/fixtures/orders_nulls.csv"
 send "lllllllll"
 send "e" 0.25
-assert_contains "G/null-stats" "Empty  *2 "
+assert_contains "G/null-stats" "Empty  *2  2.0% of rows"
 send "e" 0.25
+quit
+
+# A result shaped like a real one: ids that repeat a little, a time written as text,
+# a city with hundreds of values, an amount with a long tail.
+awk 'BEGIN {
+  print "order_id,created_at,city,amount"
+  for (i = 0; i < 400; i++) {
+    id = 58100000 + i - (i % 50 == 7 ? 1 : 0)
+    d = 1 + (i * 3) % 28; if (d == 10 || d == 11) d = 12
+    amount = (i % 3 == 0) ? "0" : (i % 97 == 1 ? "4800.5" : sprintf("%.2f", (i % 17) * 1.5))
+    printf "%d,2026-03-%02d %02d:%02d:00,City %03d,%s\n", id, d, (i * 5) % 24, i % 60, (i * 37) % 260, amount
+  }
+}' > "$QA_TMP/shop.csv"
+start_app "$QA_TMP/shop.csv"
+send "e" 0.25
+assert_contains "G/shop-id"    "╭ order_id · id · 400 rows "
+assert_contains "G/shop-again" "Appear again  *8  16 rows"
+send "jjj" 0.20         # Empty, Different values, Appear once, Appear again
+enter 0.30
+assert_contains "G/again-keeps" "Filter order_id: in (8 values)"
+assert_contains "G/again-rows"  "Row 1/16 "
+send "F" 0.20
+send "l" 0.15
+send "e" 0.30
+assert_contains "G/text-date"    "╭ created_at · date · 400 rows "
+assert_contains "G/date-holes"   "Days with rows  *26  2 without"
+assert_contains "G/date-hour"    "Busiest hour"
+send "G" 0.15; send "k" 0.15    # Busiest day
+enter 0.30
+assert_contains "G/day-keeps" "Filter created_at: ^2026-03-"
+send "F" 0.20
+send "l" 0.15
+send "e" 0.30
+assert_contains "G/many-values" "249 more values  *u lists them"
+send "G" 0.15
+enter 0.30
+assert_contains "G/more-opens-u" "Values of city"
+esc
+quit
+
+# The box at the pane sizes it is used in: whole, never cut, with and without a filter.
+for size in "100 25" "150 30"; do
+  set -- $size
+  start_app "$QA_TMP/shop.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  send "lll" 0.15
+  send "e" 0.30
+  assert_contains "G/$1x$2-title"  "╭ amount · measure · 400 rows "
+  assert_contains "G/$1x$2-last"   "Most common"
+  esc
+  send "f" 0.15; send "> 5" 0.20; enter 0.30
+  send "e" 0.30
+  assert_contains "G/$1x$2-compare" "these rows  all rows"
+  assert_contains "G/$1x$2-cmp-top" "Top 10% of rows hold"
+  esc
+  # The selection line fits the pane: the keys go first when it is too long.
+  send "vjj" 0.25
+  assert_contains "G/$1x$2-sel" "count 3 · sum .* · median .* · min .* · max "
+  if [ "$1" = 100 ]; then
+    assert_not_contains "G/$1x$2-sel-fits" "Esc clear"
+  fi
+  quit
+done
+
+# ── Suite SEL: the selection line ────────────────────────────────────────────
+echo ""
+echo "=== Suite SEL: the selection line ==="
+
+start_app "tests/fixtures/orders.csv"
+send "lllllllll"        # total_amount: 1200, 300, 350
+send "vjj" 0.25
+assert_contains     "SEL/measure" "count 3 · sum 1,850.00 · median 350 · min 300 · max 1,200"
+assert_not_contains "SEL/no-avg"  "avg "
+esc
+send "hhhhh" 0.15       # region: North, South, East
+send "vjj" 0.25
+assert_contains     "SEL/text"   "count 3 · 3 different values"
+assert_not_contains "SEL/no-sum" "sum "
+esc
 quit
 
 # ── Suite H: Column Inspector ──────────────────────────────────────────────────
@@ -639,6 +794,90 @@ assert_contains "H/inspector-toggle" "order_id"  # inspector lists all cols; ord
 send "i" 0.3
 esc
 assert_contains "H/esc-close" "status"  # still at col 11 after close
+quit
+
+# ── Suite H2: every column at a glance ───────────────────────────────────────
+echo ""
+echo "=== Suite H2: every column at a glance ==="
+
+# Each line: the name, the kind, the share of empty cells, the different values and a
+# shape by kind (orders.csv: 100 rows; the numbers are counted by hand in the suite notes).
+start_app "tests/fixtures/orders.csv"
+send "i" 0.30
+assert_contains "H2/title"    "╭ Columns · 100 rows "
+assert_contains "H2/header"   "column  *kind  *empty  *values  *shape"
+assert_contains "H2/id"       "order_id  *id  *0%  *100  all different"
+assert_contains "H2/repeat"   "customer_id  *id  *0%  *76  20 repeat"
+assert_contains "H2/date"     "order_date  *date  *0%  *100  .*  2025-01-03 to 2025-05-30"
+assert_contains "H2/measure"  "total_amount  *measure  *0%  *43  .*  median 160.0 · p99 1,200.0"
+assert_contains "H2/category" "status  *category  *0%  *3  Completed 84% · Pending 11% · Cancelled 5.0%"
+assert_contains "H2/keys"     "a  Show all .* e  Info"
+
+# e opens the box of the line under the cursor; closing it goes back to the list there.
+send "G" 0.15
+send "e" 0.30
+assert_contains "H2/e-opens"     "╭ status · category · 100 rows "
+send "h" 0.30
+assert_contains "H2/h-moves"     "╭ payment_method · category · 100 rows "
+esc
+assert_not_contains "H2/esc-box-gone" "╭ payment_method · "
+assert_contains     "H2/esc-to-list"  "╭ Columns · 100 rows "
+assert_contains     "H2/list-status"  "Columns · Col 1/12"
+# Enter on the list's line still goes to that column: the one the box ended on.
+enter 0.25
+assert_contains "H2/back-on-line" "Col 11/12"
+
+# Hiding in the list does not move the list; a shows every hidden column again.
+list_x() { cap | grep "╭ Columns" | head -1 | awk '{ print index($0, "╭ Columns") }'; }
+send "i" 0.30
+before="$(list_x)"
+send " " 0.20
+send "j " 0.20
+assert_contains "H2/hidden-mark" "order_date  (hidden)"
+after="$(list_x)"
+if [ -n "$before" ] && [ "$before" = "$after" ]; then ok "H2/hide-keeps-place"; else bad "H2/hide-keeps-place" "list moved from $before to $after"; fi
+assert_contains "H2/hide-says" "Hid order_date — 2 hidden · Space shows it again, a shows all"
+send "a" 0.25
+assert_contains     "H2/a-says"      "Showing 2 hidden columns again"
+assert_not_contains "H2/a-shows-all" "(hidden)"
+assert_contains     "H2/a-counter"   "Columns · Col 11/12 "
+send "a" 0.25
+assert_contains "H2/a-none" "No column is hidden"
+esc
+quit
+
+# In a pane of 100 × 25 the list fits: names whole, the shape cut first.
+start_app "tests/fixtures/orders.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "i" 0.30
+assert_contains "H2/100x25-name"  "│ payment_method  *category"
+assert_contains "H2/100x25-shape" "status  *category  *0%  *3  Completed 84%"
+assert_contains "H2/100x25-keys"  "Enter  Go to .* Esc  Close"
+quit
+
+# A wide result of many rows opens the list at once and reads the lines while it is open.
+awk 'BEGIN {
+  srand(3)
+  printf "row_id"
+  for (c = 1; c < 40; c++) printf ",%s_%d", (c % 3 == 0 ? "plan" : (c % 3 == 1 ? "amount" : "created")), c
+  print ""
+  for (i = 0; i < 30000; i++) {
+    printf "%d", 70000000 + i
+    for (c = 1; c < 40; c++) {
+      if (c % 3 == 0) printf ",%s", (i % 7 < 4 ? "basic" : (i % 7 < 6 ? "pro" : "team"))
+      else if (c % 3 == 1) printf ",%.2f", exp(rand() * 8)
+      else printf ",2026-%02d-%02d 08:00:00", 1 + i % 12, 1 + i % 28
+    }
+    print ""
+  }
+}' > "$QA_TMP/wide_rows.csv"
+start_app "$QA_TMP/wide_rows.csv"
+send "i" 0.10
+assert_contains "H2/wide-opens" "╭ Columns · 30,000 rows "
+assert_contains "H2/wide-first" "row_id  *id  *0%  *30,000  all different"
+sleep 1.5
+assert_contains "H2/wide-reads" "plan_18  *category  *0%  *3  basic 57% · pro 29% · team 14%"
 quit
 
 # ── Suite I: Group-by ─────────────────────────────────────────────────────────
@@ -1339,14 +1578,16 @@ echo ""
 echo "=== Suite FEEL: nothing jumps ==="
 
 start_app "tests/fixtures/orders.csv"
-# The key bar is the same line with and without a filter, a sort or a search.
-BAR_PLAIN="$(cap | grep -F 'Search' | tail -1)"
+# The key bar is the same line with and without a filter, a sort or a search. Blank
+# cells at the end are left out: a longer bar drawn before (the value list's) leaves
+# written blanks there that look the same.
+BAR_PLAIN="$(cap | grep -F 'Search' | tail -1 | sed 's/ *$//')"
 send "u" 0.30
 send " " 0.15
 enter 0.30
-BAR_FILTERED="$(cap | grep -F 'Search' | tail -1)"
+BAR_FILTERED="$(cap | grep -F 'Search' | tail -1 | sed 's/ *$//')"
 send "s" 0.25
-BAR_SORTED="$(cap | grep -F 'Search' | tail -1)"
+BAR_SORTED="$(cap | grep -F 'Search' | tail -1 | sed 's/ *$//')"
 if [ -n "$BAR_PLAIN" ] && [ "$BAR_PLAIN" = "$BAR_FILTERED" ] && [ "$BAR_PLAIN" = "$BAR_SORTED" ]; then
   echo "  PASS [FEEL/key-bar-stays]"
   PASS=$((PASS + 1))
@@ -1637,6 +1878,19 @@ send "j" 0.15
 send "c" 0.40
 assert_contains "MAP/key-as-column" "attrs.mode is now a column"
 assert_contains "MAP/two-key-columns" "Col 6/18"
+
+# MAP7: y in the key list copies the key, M the keys as a Markdown table.
+send "h" 0.20
+send "u" 0.40
+drop_buffers
+send "y" 0.25
+assert_contains        "MAP/keys-y"      "Copied count — key of attrs"
+assert_buffer_contains "MAP/keys-y-text" "count"
+drop_buffers
+send "M" 0.25
+assert_contains        "MAP/keys-M"      "Copied 5 keys of attrs as a Markdown table"
+assert_buffer_contains "MAP/keys-M-head" "| key of attrs | rows | share of rows with a map |"
+esc
 quit
 
 # ── Suite CTL: cuadro ctl ──────────────────────────────────────────────────
@@ -1845,6 +2099,40 @@ send "j " 0.15
 send "C" 0.30
 assert_contains        "LIST/copy-status" "Copied 2 values of region as a SQL list"
 assert_buffer_contains "LIST/copy-text"   "('South', "
+esc
+quit
+
+# y copies the value under the cursor; M the list as a Markdown table: all of it, the
+# ticked values, or what a narrowing leaves.
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+send "u" 0.30
+assert_contains "LIST/keys-copy" "y  Copy .* M  Copy list"
+drop_buffers
+send "y" 0.25
+assert_contains        "LIST/y-status" "Copied South — region"
+assert_buffer_contains "LIST/y-text"   "South"
+drop_buffers
+send "M" 0.25
+assert_contains        "LIST/M-status" "Copied 4 values of region as a Markdown table"
+assert_buffer_contains "LIST/M-head"   "| region | rows | share of rows |"
+assert_buffer_contains "LIST/M-line"   "| South | 27 | 27.0% |"
+send "m" 0.30        # Σ quantity
+drop_buffers
+send "M" 0.25
+assert_contains        "LIST/M-sum-status" "as a Markdown table, with Σ quantity"
+assert_buffer_contains "LIST/M-sum-head"   "| Σ quantity | share of the sum |"
+send "j " 0.15       # tick the second value
+drop_buffers
+send "M" 0.25
+assert_contains "LIST/M-ticked" "Copied 1 ticked value of region"
+send " " 0.15
+send "/nor" 0.20
+key Escape 0.15
+drop_buffers
+send "M" 0.25
+assert_contains        "LIST/M-narrowed" "Copied 1 value of region holding “nor”"
+assert_buffer_contains "LIST/M-narrow-line" "| North | 25 | 25.0% |"
 esc
 quit
 

@@ -93,7 +93,10 @@ it: run it before a commit that changes what is on screen. Nothing uses tmux. Ev
 `CUADRO_APPEARANCE=dark` (`QA_APPEARANCE` changes it), so the theme does not depend on the
 machine's light or dark mode. A paste is sent as the terminal sends it, between
 `\e[200~` and `\e[201~`, with line breaks as `\r`. Suites J
-(histogram), J2 (scatter) and J3 (time series) cover the charts, at 100×25 and 150×30 too.
+(histogram), J2 (scatter) and J3 (time series) cover the charts, at 100×25 and 150×30 too;
+G the info box (on a generated result shaped like a real one, at both sizes too), SEL
+the selection line, and H2 the column list's lines (with `e` from the list, `a`, a
+narrow pane and a wide result of 30,000 rows).
 
 When implementing a new feature that changes keybindings, adds modes, or modifies existing TUI interactions, update `qa.sh` to cover the new behaviour — and update the user manual in `manual/src/` (the feature's chapter and `cheat-sheet.md`). The README is only a pitch that links to the manual; user-facing docs live in the manual.
 
@@ -136,6 +139,9 @@ Source files under `src/`:
 - **`value_view.rs`** — The value viewer (`Enter`, double click): one cell whole, wrapped and scrollable; a JSON map or list as one line per key (`entries_of`), narrowed with `/`. It owns its state, keys, mouse and drawing; `App` holds it in `value_view` while `Mode::ValueView` and `events.rs` acts on its `Outcome`.
 - **`row_card.rs`** — The row card (`K`): the cursor's row as column and value, beside the table when the pane is at least `SIDE_MIN_WIDTH` wide (`side_split`), else a popup while it has the keys. `Mode::RowCard` is "the card has the keys"; the card can stay open in `Mode::Normal`, where it follows the cursor.
 - **`maps.rs`** — Map columns (text holding JSON objects): `preview`/`cell_line` draw a cell as `key: value · …` reading only as much of the map as fits; `is_map_column` samples a column; `summarize` counts keys over the rows for the `KeyList` popup (`u` on a map column, `Mode::MapKeys`); `key_column` builds the column for one key.
+- **`kind.rs`** — What a column is: `guess` reads the values of the view and says id, measure, category, flag, date (also dates written as text, `parse_stamp`), map or other; the rule is the table at the top of the file, and its tests are the column shapes it was tuned on. `allowed` lists the kinds a type can be switched to.
+- **`info.rs`** — The info box (`e`, `Mode::Info`): `facts` gives the lines of one kind over one set of rows, `compose` puts all rows beside them while a filter is on (not on a grouped table), and `InfoBox` draws them, with a cursor. Each `Fact` carries its `Action` for `Enter` (go to a row, or a filter through `App::add_filter`). `InfoState` (in `App::info`) keeps the guessed kinds per view version, the kinds chosen with `t` by column name, and the facts over all rows. `impl App` there holds `column_kind` (also used by the selection line) and the box's keys.
+- **`glance.rs`** — The column list (`i`, `Mode::ColumnsView`) at a glance: `glance` reads one column's line for its kind (different values and a `Shape`: bars over the values or the span with words, shares of the values, or words), `spread` chooses equal ranges of the values or of their log, `fit` cuts a shape to its room, `widths` gives the list's columns in a pane (the shape is cut, then dropped, before the name), and `render` draws the list over the table area, sized to its lines. `ColumnProfile` holds only what is known at once (name, empty cells); `App::read_columns` reads the other lines per column, those on screen first, within a time budget, and keeps them in `ColumnsViewState::read` per view version and chosen kind; `App::columns_tick` reads the rest from the event loop while no key is pressed. `e` there opens the info box with `InfoBox::from_list`: `h`/`l` move along the list and closing goes back to it.
 - **`sql.rs`** — The filters as SQL: `condition` writes one filter as the condition that keeps the same rows (lists with cuadro's empty-cell rule, patterns as `regexp_like`), `column_expr` writes a key column as the map's element, `where_clause` joins them. `C` (`App::copy_sql_list`, `clipboard::sql_list`) copies values as an `IN` list; `W` (`App::copy_sql_where`) copies the `WHERE`.
 - **`plot/`** — Charts drawn in text cells. `mod.rs` holds `Chart` (state, keys → `Outcome`, drawing) and `PlotState` (`chart`, and `kept`: how each chart was left, so it reopens the same way); `data.rs` takes the numbers out of `view` (and says why a column cannot be drawn: `refusal`); `scale.rs` maps values to an axis (linear or symmetric log), the 1-2-2.5-5 step ladder with exact decimal multiples, and axis text; `hist.rs` bins (Freedman–Diaconis in symlog space, 10 to 120, `√n` when most values are equal), the readout and the filters a bin makes; `scatter.rs` the Braille raster and the crosshair's moves; `timeline.rs` time steps (calendar arithmetic, no extra crate), rows counted per step, Braille lines that keep spikes (a dot column draws its whole range), and the cursor's slots; `draw.rs` eighth blocks, Braille, clipped text. A chart reads `view` once and again only when `App::view_version` has moved.
 - **`ctl_skill.md`** — The Claude Code skill `cuadro --skill` prints (`include_str!`). It points agents at `ctl --help` rather than repeating the methods.
@@ -150,13 +156,13 @@ Source files under `src/`:
 | `GroupByState` | `keys`, `aggs`, `active`, `saved_headers`, `saved_column_widths` |
 | `PlotState` (in `plot/`) | `chart`, `kept` |
 | `UniqueValuesState` | `col`, `values`, `filtered`, `query`, `state`, `truncated`, `checked`, `all_but`, `layout` |
-| `ColumnsViewState` | `profile`, `filtered`, `query`, `searching`, `state` |
+| `ColumnsViewState` | `profile`, `filtered`, `query`, `searching`, `state`, `rows`, `version`, `read`, `wide`, `on_screen` |
 | `ColumnLayout` | `pinned`, `hidden`, `order`, `display` (derived by `rebuild`) |
 | `ViewportState` | `row`, `col` |
 
 ### Mode state machine
 
-`Mode` variants (defined in `app.rs`): `Normal`, `Search`, `Filter`, `Plot`, `ColumnsView`, `UniqueValues`, `ThemePicker`, `Export`, `ValueView`, `RowCard`, `MapKeys`. The event loop in `events.rs` matches on `app.mode` first; `ui.rs` branches on mode to render the appropriate full-screen view or popup overlay.
+`Mode` variants (defined in `app.rs`): `Normal`, `Search`, `Filter`, `Plot`, `ColumnsView`, `UniqueValues`, `ThemePicker`, `Export`, `ValueView`, `RowCard`, `MapKeys`, `Info`. The event loop in `events.rs` matches on `app.mode` first; `ui.rs` branches on mode to render the appropriate full-screen view or popup overlay.
 
 ### Data flow
 

@@ -54,6 +54,10 @@ pub fn run_app(
             if !tabs.should_quit && tabs.app().drag_tick() {
                 draw(&mut tabs)?;
             }
+            // The column list reads the lines it has not read yet.
+            if !tabs.should_quit && tabs.app().columns_tick() {
+                draw(&mut tabs)?;
+            }
         }
         if tabs.should_quit {
             break;
@@ -347,6 +351,7 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
             map_keys_outcome(app, outcome);
             return changed;
         }
+        Mode::Info => return crate::info::handle_mouse(app, mouse),
         // Prompts take typed text only, and a chart has nothing to point at.
         _ => return false,
     }
@@ -432,8 +437,6 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
         },
         Mode::Normal => match key.code {
             event::KeyCode::Char('q') => app.should_quit = true,
-            // Esc closes the numbers of the column first, then ends a search.
-            event::KeyCode::Esc if app.show_stats => app.show_stats = false,
             // Esc ends a search, as it ends a search highlight in the editor.
             event::KeyCode::Esc if !app.search.results.is_empty() => {
                 from_search_to_normal_mode(app)
@@ -490,7 +493,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('F') => clear_filters(app),
             event::KeyCode::Char('s') => app.sort_by_column(),
             event::KeyCode::Char('S') => app.clear_sorts(),
-            event::KeyCode::Char('e') => app.show_stats = !app.show_stats,
+            event::KeyCode::Char('e') => app.open_info(),
             event::KeyCode::Char('b') => app.toggle_groupby_key(),
             event::KeyCode::Char('a') => app.cycle_groupby_agg(),
             event::KeyCode::Char('B') => {
@@ -504,10 +507,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Esc => app.show_help = false,
             event::KeyCode::Char('=') => app.autofit_all_columns(),
             event::KeyCode::Char('p') => open_chart(app),
-            event::KeyCode::Char('i') if !app.df.is_empty() => {
-                app.build_columns_profile();
-                app.mode = Mode::ColumnsView;
-            }
+            event::KeyCode::Char('i') if !app.df.is_empty() => app.open_columns_list(),
             event::KeyCode::Char('u') => open_unique_values(app),
             event::KeyCode::Char('w') => enter_export_mode(app),
             event::KeyCode::Char('T') => {
@@ -602,6 +602,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     }
                     event::KeyCode::Char('a') => app.toggle_all_unique_values(),
                     event::KeyCode::Char('C') => app.copy_unique_values_as_sql(),
+                    event::KeyCode::Char('y') => app.copy_unique_value(),
+                    event::KeyCode::Char('M') => app.copy_unique_values_markdown(),
                     event::KeyCode::Char('m') => app.cycle_unique_measure(),
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.unique_values.state.select_next()
@@ -664,6 +666,12 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                             app.toggle_pin(col);
                         }
                     }
+                    event::KeyCode::Char('a') => app.show_all_columns(),
+                    event::KeyCode::Char('e') => {
+                        if let Some(col) = inspected_column(app) {
+                            app.open_info_from_list(col);
+                        }
+                    }
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.columns_view.state.select_next()
                     }
@@ -709,6 +717,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 app.mode = Mode::Normal;
             }
         }
+        Mode::Info => crate::info::handle_key(app, key),
         Mode::RowCard => {
             use crate::row_card::Outcome;
             let Some(card) = app.row_card.as_mut() else {
@@ -940,6 +949,13 @@ fn map_keys_outcome(app: &mut App, outcome: crate::maps::Outcome) {
                 app.mode = Mode::UniqueValues;
             }
         }
+        Outcome::Copy(text, what) => {
+            app.status = Some(match crate::clipboard::copy(&text) {
+                Ok(()) => format!(" ✓ Copied {what} "),
+                Err(e) => format!(" ✗ Clipboard copy failed: {e} "),
+            });
+        }
+        Outcome::Say(message) => app.status = Some(message),
         Outcome::AddColumns(keys) => {
             let added: Vec<usize> = keys
                 .iter()
@@ -1071,10 +1087,12 @@ fn go_to_previous_search_result(app: &mut App) {
         .select(Some(app.search.results[app.search.cursor]));
 }
 
-/// The column under the cursor of the column inspector.
+/// The column under the cursor of the column inspector. The cursor may be past the
+/// last line until the list is drawn (`G`): it is on the last one.
 fn inspected_column(app: &App) -> Option<usize> {
     let sel = app.columns_view.state.selected()?;
-    app.columns_view.filtered.get(sel).copied()
+    let last = app.columns_view.filtered.len().checked_sub(1)?;
+    app.columns_view.filtered.get(sel.min(last)).copied()
 }
 
 fn jump_to_selected_column(app: &mut App) {
@@ -1666,19 +1684,73 @@ mod tests {
     }
 
     #[test]
-    fn the_bottom_line_counts_sums_and_averages_the_selection() {
+    fn the_bottom_line_fits_the_kind_of_the_selection() {
         let mut app = make_dept_app();
         app.state.select(Some(1));
-        // Rows 1 to 3 of dept (text) and sal (2, 3, 4).
+        // Rows 1 to 3 of dept (text) and sal (2, 3, 4): not all measures, so counted
+        // with their different values (eng, hr, 2, 3, 4), and not summed.
         type_keys(&mut app, "vjjl");
         let status = app.status.clone().unwrap();
         assert!(status.contains("3 rows × 2 columns"), "{status}");
-        assert!(status.contains("count 6 · sum 9 · avg 3.00"), "{status}");
-        // Text only: a count and nothing else.
+        assert!(
+            status.contains("count 6 · 5 different values ·"),
+            "{status}"
+        );
+        assert!(!status.contains("sum"), "{status}");
+        // Text only: the same.
         type_keys(&mut app, "h");
         let status = app.status.clone().unwrap();
-        assert!(status.contains("count 3 ·"), "{status}");
-        assert!(!status.contains("sum"), "{status}");
+        assert!(
+            status.contains("count 3 · 2 different values ·"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn a_block_of_measures_gives_its_sum_median_min_and_max() {
+        // An amount that repeats: a measure. Rows 0 to 4 hold 5, 0, 5, 40, 2.
+        let df = df!(
+            "amount" => [5i64, 0, 5, 40, 2, 7, 7],
+            "qty" => [1i64, 2, 2, 1, 3, 2, 1],
+        )
+        .unwrap();
+        let mut app = App::new(df, "f.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        type_keys(&mut app, "vjjjj");
+        let stats = app.selection_stats().unwrap();
+        assert_eq!(stats.numbers, Some(vec![0.0, 2.0, 5.0, 5.0, 40.0]));
+        assert_eq!(
+            stats.label(),
+            " · count 5 · sum 52 · median 5 · min 0 · max 40"
+        );
+        // Two measures at once: 5, 0, 5, 40, 2 and 1, 2, 2, 1, 3. The median is the 5th
+        // of 10 sorted values (0 1 1 2 2 2 3 5 5 40).
+        type_keys(&mut app, "l");
+        assert_eq!(
+            app.selection_stats().unwrap().label(),
+            " · count 10 · sum 61 · median 2 · min 0 · max 40"
+        );
+    }
+
+    #[test]
+    fn the_selection_line_leaves_out_the_keys_in_a_narrow_pane() {
+        let df = df!("amount" => [12.25f64, 0.5, 2.0, 2.0, 7.25]).unwrap();
+        let mut app = App::new(df, "f.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        app.viewport.width = 98;
+        type_keys(&mut app, "vjjjj");
+        let status = app.status.clone().unwrap();
+        assert!(status.chars().count() <= 100, "{status}");
+        assert!(status.contains("· y copy"), "{status}");
+        assert!(!status.contains("Esc clear"), "{status}");
+        app.viewport.width = 60;
+        app.status = None;
+        app.show_selection_status();
+        let status = app.status.clone().unwrap();
+        assert!(status.contains("max 12.25 "), "{status}");
+        assert!(!status.contains("y copy"), "{status}");
     }
 
     #[test]
@@ -1689,10 +1761,10 @@ mod tests {
         app.state.select_column(Some(0));
         type_keys(&mut app, "vjj");
         let stats = app.selection_stats().unwrap();
-        assert_eq!((stats.filled, stats.numbers), (2, 2));
+        assert_eq!(stats.filled, 2);
         assert_eq!(
             stats.label(),
-            " · count 2 · sum 1,000,001.75 · avg 500,000.88"
+            " · count 2 · sum 1,000,001.75 · median 1.5 · min 1.5 · max 1,000,000.25"
         );
     }
 
@@ -2514,24 +2586,13 @@ mod tests {
     }
 
     #[test]
-    fn e_shows_the_numbers_of_the_column_with_percentiles_and_esc_closes_them() {
+    fn e_shows_the_facts_of_the_column_for_its_kind_and_esc_closes_them() {
         let mut app = make_dept_app();
         type_keys(&mut app, "le");
-        assert!(app.show_stats);
-        let stats = app.get_or_compute_stats(1);
-        assert_eq!((stats.count, stats.empty, stats.distinct), (6, 0, 6));
-        assert_eq!(
-            stats.percentiles,
-            [
-                ("p25", "2"),
-                ("Median", "3"),
-                ("p75", "5"),
-                ("p90", "6"),
-                ("p99", "6")
-            ]
-            .map(|(p, v)| (p, v.to_string()))
-        );
-        assert_eq!((stats.min.as_str(), stats.max.as_str()), ("1", "6"));
+        assert_eq!(app.mode, Mode::Info);
+        let info = app.info.open.as_ref().unwrap();
+        // 1 to 6, every value different and in a run: an id.
+        assert_eq!(info.kind, crate::kind::Kind::Id);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal
@@ -2548,19 +2609,16 @@ mod tests {
                     + "\n"
             })
             .collect();
-        assert!(screen.contains("╭ sal "), "{screen}");
-        // Names at the left, values at the right edge, one line each.
-        let p90 = screen.lines().find(|l| l.contains("p90")).unwrap();
-        let after = &p90[p90.find("p90").unwrap() + 3..];
-        assert!(after.trim_start().starts_with("6 │"), "{p90}");
-        assert!(screen.contains("Sum"), "{screen}");
-        // A text column: its most common value instead of numbers.
+        assert!(screen.contains("╭ sal · id · 6 rows "), "{screen}");
+        assert!(screen.contains("Appear once"), "{screen}");
+        assert!(!screen.contains("Mean"), "{screen}");
+        // A text column with few values: its mix.
         type_keys(&mut app, "h");
-        let stats = app.get_or_compute_stats(0);
-        assert_eq!(stats.top, Some(("eng".to_string(), 3)));
-        assert!(stats.percentiles.is_empty());
+        let info = app.info.open.as_ref().unwrap();
+        assert_eq!(info.kind, crate::kind::Kind::Category);
+        assert_eq!(info.lines[0].fact.label, "eng");
         press(&mut app, KeyCode::Esc);
-        assert!(!app.show_stats);
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

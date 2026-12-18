@@ -15,9 +15,15 @@ To copy several rows or columns at once, select them first:
 - With the keys, press <kbd>v</kbd> and move: the block grows from where you started
   to the cursor.
 
-The block is tinted and the bottom line says how much is selected, with the count,
-the sum and the average of the cells, as a spreadsheet shows them: the count is of the
-cells that are not empty, the sum and the average are of the cells in number columns. Hold the button
+The block is tinted and the bottom line says how much is selected, and what it holds,
+as the [kind](moving-around.md#a-quick-look-at-a-column) of its columns asks:
+
+- a block of measures (amounts, counts): the count of cells that are not empty, the sum,
+  the median, the smallest and the largest value;
+- any other block (ids, text, dates, or a mix): the count and how many different values
+  there are. A sum of ids says nothing, so there is none.
+
+In a narrow pane the keys at the end of that line are left out first. Hold the button
 past an edge of the table and the block keeps growing that way. Then:
 
 | Key | Copies |

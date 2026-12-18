@@ -1,9 +1,8 @@
 //! Terminal rendering for all modes and overlays.
 //!
 //! The top-level entry point is [`ui`], which routes to a full-screen renderer
-//! ([`render_chart`], [`render_columns_view`]) or builds the main table view with
-//! overlays ([`render_stats_popup`], [`render_help_popup`],
-//! [`render_unique_values_popup`]).
+//! ([`render_chart`]) or builds the main table view with overlays (the column list,
+//! [`render_stats_popup`], [`render_help_popup`], [`render_unique_values_popup`]).
 //!
 //! Colors come from the active [`Theme`] resolved at startup; each renderer
 //! receives `theme: &Theme` and reads semantic slots (`theme.bg`, `theme.accent`,
@@ -11,7 +10,7 @@
 //! which computes how many columns fit a given terminal width starting from a
 //! column offset.
 
-use crate::app::{AggFunc, App, ColumnProfile, Mode, SortDirection};
+use crate::app::{AggFunc, App, Mode, SortDirection};
 use crate::config;
 use crate::theme::Theme;
 use polars::prelude::{DataType, Series};
@@ -83,11 +82,6 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     if matches!(app.mode, Mode::Plot) {
         render_chart(frame, app, theme, area);
-        return;
-    }
-
-    if matches!(app.mode, Mode::ColumnsView) {
-        render_columns_view(frame, app, theme, area);
         return;
     }
 
@@ -300,7 +294,9 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let bar = match app.mode {
         // The card has the keys, and the line still says where the table stands.
-        Mode::Normal | Mode::RowCard => Paragraph::new(normal_status(app, theme, chunks[1].width)),
+        Mode::Normal | Mode::RowCard | Mode::Info => {
+            Paragraph::new(normal_status(app, theme, chunks[1].width))
+        }
         _ => {
             let (bar_text, bar_style) = get_bar(app, theme);
             Paragraph::new(bar_text).style(bar_style)
@@ -385,8 +381,13 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         chunks[2],
     );
 
-    if app.show_stats {
-        render_stats_popup(frame, app, theme);
+    // The column list, also under an info box opened from it.
+    if app.mode == Mode::ColumnsView || app.info.open.as_ref().is_some_and(|i| i.from_list) {
+        crate::glance::render(frame, app, theme, chunks[0]);
+    }
+
+    if app.mode == Mode::Info {
+        render_stats_popup(frame, app, theme, chunks[0]);
     }
 
     if app.show_help {
@@ -473,85 +474,13 @@ fn count_visible_from(column_widths: &[u16], start: usize, available_w: usize) -
     count.max(1)
 }
 
-fn render_stats_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
-    let col = app
-        .state
-        .selected_column()
-        .unwrap_or(0)
-        .min(app.headers.len().saturating_sub(1));
-    let stats = app.get_or_compute_stats(col);
-    let name = app.headers.get(col).cloned().unwrap_or_default();
-    let group = |n: usize| crate::app::group_digits(&n.to_string());
-    let mut lines: Vec<(&str, String)> = vec![
-        ("Rows", group(stats.count)),
-        ("Empty", group(stats.empty)),
-        ("Distinct", group(stats.distinct)),
-        ("", String::new()),
-        ("Min", stats.min.clone()),
-    ];
-    if stats.numeric {
-        lines.extend(stats.percentiles.iter().map(|(p, v)| (*p, v.clone())));
-        lines.push(("Max", stats.max.clone()));
-        lines.push(("", String::new()));
-        lines.push(("Mean", stat_text(stats.mean, false)));
-        lines.push(("Sum", stat_text(stats.sum, stats.integer)));
-    } else {
-        lines.push(("Max", stats.max.clone()));
-        if let Some((top, n)) = &stats.top {
-            lines.push(("", String::new()));
-            lines.push(("Most common", format!("{} ({})", top, group(*n))));
-        }
+/// The info box of a column (`e`, [`crate::info`]), read again if the view changed. It
+/// stays above the two bottom lines, which say what the keys do and where the table is.
+fn render_stats_popup(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    app.refresh_info();
+    if let Some(info) = app.info.open.as_mut() {
+        info.render(frame, theme, area);
     }
-    // Sized to what it holds: names at the left, values at the right edge.
-    let name_w = lines
-        .iter()
-        .map(|(l, _)| l.chars().count())
-        .max()
-        .unwrap_or(0);
-    let frame_area = frame.area();
-    let max_value_w = (frame_area.width as usize).saturating_sub(name_w + 8);
-    let value_w = lines
-        .iter()
-        .map(|(_, v)| v.chars().count())
-        .max()
-        .unwrap_or(0)
-        .min(max_value_w);
-    let width = (name_w + 3 + value_w + 4).max(name.chars().count() + 6) as u16;
-    let height = lines.len() as u16 + 2;
-    let area = Rect {
-        x: frame_area.x + frame_area.width.saturating_sub(width) / 2,
-        y: frame_area.y + frame_area.height.saturating_sub(height) / 2,
-        width: width.min(frame_area.width),
-        height: height.min(frame_area.height),
-    };
-    frame.render_widget(Clear, area);
-    let inner = (area.width as usize).saturating_sub(4);
-    let text: Vec<Line> = lines
-        .iter()
-        .map(|(label, v)| {
-            let v = fit_text(v, inner.saturating_sub(name_w + 1));
-            let pad = inner.saturating_sub(name_w + v.chars().count());
-            Line::from(vec![
-                Span::styled(
-                    format!(" {:<name_w$}", label),
-                    Style::default().fg(theme.fg_dim),
-                ),
-                Span::raw(" ".repeat(pad)),
-                Span::styled(format!("{v} "), Style::default().fg(theme.fg)),
-            ])
-        })
-        .collect();
-    let popup = Paragraph::new(text)
-        .block(
-            Block::default()
-                .title(format!(" {} ", fit_text(&name, inner)))
-                .title_style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(theme.info)),
-        )
-        .style(Style::default().bg(theme.bg_alt).fg(theme.fg));
-    frame.render_widget(popup, area);
 }
 
 fn render_help_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
@@ -665,6 +594,9 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
     type Shortcuts = &'static [(&'static str, &'static str)];
     let (primary, secondary): (Shortcuts, Shortcuts) = match app.mode {
         Mode::Normal => return normal_bar(theme, width),
+        Mode::Info => {
+            return ranked_bar(&crate::info::key_bar(app.info.open.as_ref()), theme, width)
+        }
         Mode::Search => (&[("Enter", "Jump"), ("Esc", "Cancel")], &[]),
         Mode::Filter => (&[("Enter", "Confirm"), ("Esc", "Cancel")], &[]),
         Mode::Export => (&[("Enter", "Write"), ("Esc", "Cancel")], &[]),
@@ -682,17 +614,20 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             &[("Tab", "Tick"), ("Enter", "Keep"), ("Esc", "Clear")][..],
             &[][..],
         ),
-        Mode::MapKeys => (
-            &[
-                ("Enter", "Values of the key"),
-                ("c", "As a column"),
-                ("Space", "Tick"),
-                ("a", "All"),
-                ("/", "Narrow"),
-                ("Esc", "Close"),
-            ][..],
-            &[][..],
-        ),
+        Mode::MapKeys => {
+            // Left out from the least needed when the pane is narrow.
+            let keys = [
+                ("Enter", "Values of the key", 9),
+                ("c", "As a column", 8),
+                ("Space", "Tick", 7),
+                ("a", "All", 4),
+                ("/", "Narrow", 3),
+                ("y", "Copy", 5),
+                ("M", "Copy list", 2),
+                ("Esc", "Close", 10),
+            ];
+            return ranked_bar(&keys, theme, width);
+        }
         Mode::RowCard if app.row_card.as_ref().is_some_and(|c| c.searching) => {
             (&[("Enter", "Keep"), ("Esc", "Clear")][..], &[][..])
         }
@@ -737,30 +672,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             ),
         },
         Mode::ColumnsView => {
-            if app.columns_view.searching {
-                (
-                    &[
-                        ("type", "Search"),
-                        ("↑ ↓", "Navigate"),
-                        ("Enter", "Jump to column"),
-                        ("Tab", "Hide or show"),
-                        ("Esc", "Exit search"),
-                    ][..],
-                    &[][..],
-                )
-            } else {
-                (
-                    &[
-                        ("/", "Search"),
-                        ("j / k", "Navigate"),
-                        ("Enter", "Jump to column"),
-                        ("Space", "Hide or show"),
-                        ("!", "Pin"),
-                        ("Esc / i", "Close"),
-                    ][..],
-                    &[][..],
-                )
-            }
+            let keys = crate::glance::key_bar(app.columns_view.searching);
+            return ranked_bar(&keys, theme, width);
         }
         Mode::UniqueValues => {
             if app.unique_values.searching {
@@ -775,19 +688,20 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
                     &[][..],
                 )
             } else {
-                (
-                    &[
-                        ("/", "Search"),
-                        ("j / k", "Navigate"),
-                        ("Space", "Tick"),
-                        ("a", "All"),
-                        ("m", "Sum a column"),
-                        ("C", "Copy as SQL"),
-                        ("Enter", "Apply filter"),
-                        ("Esc", "Close"),
-                    ][..],
-                    &[][..],
-                )
+                // Left out from the least needed when the pane is narrow.
+                let keys = [
+                    ("/", "Search", 3),
+                    ("j / k", "Navigate", 1),
+                    ("Space", "Tick", 8),
+                    ("a", "All", 4),
+                    ("m", "Sum a column", 5),
+                    ("y", "Copy", 6),
+                    ("M", "Copy list", 2),
+                    ("C", "Copy as SQL", 7),
+                    ("Enter", "Apply filter", 9),
+                    ("Esc", "Close", 10),
+                ];
+                return ranked_bar(&keys, theme, width);
             }
         }
     };
@@ -1209,7 +1123,9 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
             )
         }
         // Drawn by `normal_status`.
-        Mode::Normal | Mode::RowCard => (String::new(), Style::default().bg(theme.bg_alt)),
+        Mode::Normal | Mode::RowCard | Mode::Info => {
+            (String::new(), Style::default().bg(theme.bg_alt))
+        }
     }
 }
 
@@ -1278,8 +1194,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         section("Wide tables"),
         key("H", "Hide this column"),
         key("!", "Pin this column to the left, or unpin it"),
-        key("i", "Every column: Enter goes to one, Space hides or shows"),
-        key("", "  it, ! pins it, / searches by name"),
+        key(
+            "i",
+            "Every column at a glance; Enter goes to it, Space hides or",
+        ),
+        key("", "  shows, a shows all, ! pins, e its info, / searches"),
         key("K", "Row card: this row as a list of column and value"),
         key(
             "",
@@ -1300,7 +1219,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "",
             "  that have each; Enter opens a key's values to tick and",
         ),
-        key("", "  filter by, Space ticks keys, c makes them columns"),
+        key("", "  filter by; Space ticks, c makes columns, y / M copy"),
         Line::raw(""),
         section("Search"),
         key("/", "Enter search mode"),
@@ -1396,7 +1315,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "",
             "  with each value's share of the rows; m sums a column too",
         ),
-        key("", "  C copies the ticked values as a SQL list"),
+        key(
+            "",
+            "  C copies ticked values as SQL, y the value, M a table",
+        ),
         key(
             "",
             "  Space ticks values, a ticks all: Enter keeps the ticked",
@@ -1416,9 +1338,13 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("W", "Copy the filters as a SQL WHERE"),
         key("M", "Copy the view (or the selection) as a Markdown table"),
         key("v", "Select a block: move to grow it, Esc ends it"),
-        key("", "  the bottom line shows its count, sum and average"),
+        key("", "  the bottom line shows its count, and for numbers"),
+        key("", "  the sum, median, min and max; else different values"),
         key("", "  y copies the block with column names, Y whole rows"),
-        key("e", "Numbers of the column, percentiles too (Esc closes)"),
+        key("e", "Info box: the facts of the column for its kind"),
+        key("", "  id, measure, category, flag, date; t switches it"),
+        key("", "  j/k a line, Enter acts on it (go to, keep rows)"),
+        key("", "  y copies a value, M the box; with a filter: all rows"),
         key("?", "Toggle this help"),
         key("q", "Quit"),
         Line::raw(""),
@@ -1710,215 +1636,14 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     };
 }
 
-fn render_columns_view(frame: &mut Frame, app: &mut App, theme: &Theme, full_area: Rect) {
-    frame.render_widget(Clear, full_area);
-
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(full_area);
-
-    let (search_text, search_style) = if app.columns_view.searching {
-        (
-            format!(" Search: {}_ ", app.columns_view.query),
-            Style::default().bg(theme.bg_alt).fg(theme.fg),
-        )
-    } else if app.columns_view.query.is_empty() {
-        (
-            " press / to search ".to_string(),
-            Style::default().bg(theme.bg_alt).fg(theme.fg_dim),
-        )
-    } else {
-        (
-            format!(" Search: {} (press / to edit) ", app.columns_view.query),
-            Style::default().bg(theme.bg_alt).fg(theme.fg_dim),
-        )
-    };
-    frame.render_widget(Paragraph::new(search_text).style(search_style), chunks[0]);
-
-    let (bar_text, bar_style) = get_bar(app, theme);
-    frame.render_widget(Paragraph::new(bar_text).style(bar_style), chunks[2]);
-
-    let head = Style::default().fg(theme.info).add_modifier(Modifier::BOLD);
-    let header = Row::new(PROFILE_HEADERS.iter().enumerate().map(|(i, &name)| {
-        // Number columns of the list have their heading at the right, over the digits.
-        let line = if PROFILE_RIGHT[i] {
-            Line::from(name).right_aligned()
-        } else {
-            Line::from(name)
-        };
-        Cell::from(line).style(head)
-    }))
-    .style(Style::default().bg(theme.bg_alt))
-    .bottom_margin(1);
-
-    let layout = &app.layout;
-    // Every cell as text first, so each column can be as wide as what it holds.
-    let texts: Vec<(usize, [String; 10])> = app
-        .columns_view
-        .filtered
-        .iter()
-        .filter_map(|&idx| {
-            app.columns_view
-                .profile
-                .get(idx)
-                .map(|p| (idx, profile_texts(p, column_mark(layout, idx))))
-        })
-        .collect();
-    let caps = [40, 14, 10, 10, 10, 20, 22, 22, 18, 18];
-    let mut widths_n = [0usize; 10];
-    for (i, name) in PROFILE_HEADERS.iter().enumerate() {
-        widths_n[i] = name.chars().count();
-    }
-    for (_, cells) in &texts {
-        for (i, text) in cells.iter().enumerate() {
-            widths_n[i] = widths_n[i].max(text.chars().count()).min(caps[i]);
-        }
-    }
-    // Too wide for the pane: min and max give way first, then the other statistics,
-    // so the column names stay whole.
-    let room = (chunks[1].width as usize).saturating_sub(2 + widths_n.len());
-    for (col, floor) in [(6, 8), (7, 8), (5, 8), (8, 8), (9, 8), (0, 12)] {
-        let total: usize = widths_n.iter().sum();
-        if total <= room {
-            break;
-        }
-        widths_n[col] = widths_n[col].saturating_sub(total - room).max(floor);
-    }
-    let rows: Vec<Row> = texts
-        .iter()
-        .enumerate()
-        .map(|(i, (idx, cells))| {
-            let p = &app.columns_view.profile[*idx];
-            profile_row(p, cells, &widths_n, i, theme)
-        })
-        .collect();
-    let widths: Vec<Constraint> = widths_n
-        .iter()
-        .map(|&w| Constraint::Length(w as u16))
-        .chain([Constraint::Fill(1)])
-        .collect();
-
-    let title = format!(
-        " Column Inspector — {} ({}/{} matched) ",
-        app.file_path,
-        app.columns_view.filtered.len(),
-        app.columns_view.profile.len()
-    );
-
-    let table = Table::new(rows, widths)
-        .header(header)
-        .block(
-            Block::default()
-                .title(title)
-                .title_style(
-                    Style::default()
-                        .fg(theme.success)
-                        .add_modifier(Modifier::BOLD),
-                )
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(theme.border_idle))
-                .style(Style::default().bg(theme.bg)),
-        )
-        .row_highlight_style(
-            Style::default()
-                .bg(theme.success)
-                .fg(theme.bg)
-                .add_modifier(Modifier::BOLD),
-        );
-
-    frame.render_stateful_widget(table, chunks[1], &mut app.columns_view.state);
-}
-
-/// How a column stands in the layout, for the column inspector.
-fn column_mark(layout: &crate::app::ColumnLayout, col: usize) -> &'static str {
-    if layout.hidden.contains(&col) {
-        "  (hidden)"
-    } else if layout.pinned.contains(&col) {
-        "  (pinned)"
-    } else {
-        ""
-    }
-}
-
-const PROFILE_HEADERS: [&str; 10] = [
-    "Column", "Type", "Count", "Nulls", "Unique", "Sum", "Min", "Max", "Mean", "Median",
-];
-/// Which columns of the list hold numbers, right-aligned so the digits line up. Min
-/// and max are right-aligned only on the rows of number columns.
-const PROFILE_RIGHT: [bool; 10] = [
-    false, false, true, true, true, true, false, false, true, true,
-];
-
 /// A statistic as it reads best: thousands grouped, no decimals on a whole number of
 /// a whole-number column, two decimals otherwise.
-fn stat_text(value: Option<f64>, integer: bool) -> String {
+pub(crate) fn stat_text(value: Option<f64>, integer: bool) -> String {
     match value {
         None => "—".to_string(),
         Some(v) if integer && v.fract() == 0.0 => crate::app::group_digits(&format!("{:.0}", v)),
         Some(v) => crate::app::group_digits(&format!("{:.2}", v)),
     }
-}
-
-/// The ten cells of a column's line in the list, as text.
-fn profile_texts(p: &ColumnProfile, mark: &str) -> [String; 10] {
-    let group = |n: usize| crate::app::group_digits(&n.to_string());
-    [
-        format!("{}{}", p.name, mark),
-        p.dtype.clone(),
-        group(p.count),
-        group(p.null_count),
-        group(p.unique),
-        stat_text(p.sum, p.integer),
-        p.min.clone(),
-        p.max.clone(),
-        stat_text(p.mean, false),
-        stat_text(p.median, p.integer),
-    ]
-}
-
-fn profile_row<'a>(
-    p: &ColumnProfile,
-    cells: &[String; 10],
-    widths: &[usize; 10],
-    idx: usize,
-    theme: &Theme,
-) -> Row<'a> {
-    let bg = if idx % 2 == 0 { theme.bg } else { theme.bg_alt };
-    let fg = |i: usize| match i {
-        0 if cells[0].ends_with("(hidden)") => theme.fg_muted,
-        3 if p.null_count > 0 => theme.error,
-        1 | 6 | 7 => theme.fg_dim,
-        5 | 8 | 9 => theme.accent,
-        _ => theme.fg,
-    };
-    Row::new(cells.iter().enumerate().map(|(i, text)| {
-        let text = fit_text(text, widths[i]);
-        let right = PROFILE_RIGHT[i] || (p.numeric && (i == 6 || i == 7));
-        let line = if i == 0 {
-            // The name, then its mark (hidden, pinned) in another colour.
-            let cut = text
-                .char_indices()
-                .nth(p.name.chars().count())
-                .map_or(text.len(), |(b, _)| b);
-            let (name, mark) = text.split_at(cut);
-            Line::from(vec![
-                Span::styled(name.to_string(), Style::default().fg(fg(0))),
-                Span::styled(mark.to_string(), Style::default().fg(theme.warn)),
-            ])
-        } else if right {
-            Line::from(text).right_aligned()
-        } else {
-            Line::from(text)
-        };
-        Cell::from(line).style(Style::default().fg(fg(i)))
-    }))
-    .style(Style::default().bg(bg))
 }
 
 /// The narrowest the value list gets: its buttons and their note fit.

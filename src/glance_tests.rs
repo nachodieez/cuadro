@@ -1,0 +1,481 @@
+//! Tests of the column list's lines: every number and shape computed by hand, the widths
+//! in a narrow pane, the reading in parts, and the list's keys.
+
+use super::*;
+use crate::app::Mode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+fn app_of(df: DataFrame) -> App {
+    let mut app = App::new(df, "t.csv".to_string(), crate::theme::default_theme());
+    app.state.select(Some(0));
+    app.state.select_column(Some(0));
+    app
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    crate::events::dispatch_viewer_key(app, &KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn shop() -> DataFrame {
+    df! {
+        "order_id" => [101i64, 102, 103, 104],
+        "status" => [Some("closed"), Some("closed"), Some("active"), None],
+        "amount" => [5.0f64, 1200.0, 30.0, 7.0],
+        "city" => ["Lyon", "Oslo", "Lyon", "Rome"],
+    }
+    .unwrap()
+}
+
+fn screen(app: &mut App, w: u16, h: u16) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            crate::ui::ui(frame, app, area);
+        })
+        .unwrap();
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn text(parts: &[(String, Role)]) -> String {
+    parts.iter().map(|(t, _)| t.as_str()).collect()
+}
+
+#[test]
+fn a_short_share_is_whole_from_ten_percent_and_never_rounds_to_none_or_all() {
+    assert_eq!(short_share(0.0), "0%");
+    assert_eq!(short_share(0.04), "<0.1%");
+    assert_eq!(short_share(0.6), "0.6%");
+    assert_eq!(short_share(9.4), "9.4%");
+    assert_eq!(short_share(9.96), "10%");
+    assert_eq!(short_share(57.4), "57%");
+    assert_eq!(short_share(99.6), ">99%");
+    assert_eq!(short_share(100.0), "100%");
+}
+
+#[test]
+fn bars_are_eighths_of_the_tallest_and_a_range_with_rows_shows() {
+    // 10 is the tallest: 5 → 40/10 = 4 eighths; 1 → 0.8, at least one; 2 → 1.6 → 2.
+    assert_eq!(
+        heights(&[10, 5, 0, 1, 0, 0, 0, 2]),
+        [8, 4, 0, 1, 0, 0, 0, 2]
+    );
+    assert_eq!(heights(&[0; BARS]), [0; BARS]);
+}
+
+#[test]
+fn eight_values_evenly_apart_fill_eight_bars() {
+    let values: Vec<f64> = (0..8).map(f64::from).collect();
+    assert_eq!(spread(&values, true), [8; BARS]);
+    // One value only: the middle bar.
+    assert_eq!(spread(&[3.0, 3.0], true), [0, 0, 0, 0, 8, 0, 0, 0]);
+}
+
+#[test]
+fn a_long_tail_is_spread_over_the_log() {
+    // Over the values, 1 to 64 all land in the first eighth of 1 to 1000: one bar and
+    // seven at the floor. Over ln(1 + v): 1 and 2 in the first range (8 rows), 4 and 8
+    // in the second (16), 16 (5), 32 (3), 64 (2), and 1000 in the last.
+    let mut values = Vec::new();
+    for (v, n) in [
+        (1, 3),
+        (2, 5),
+        (4, 8),
+        (8, 8),
+        (16, 5),
+        (32, 3),
+        (64, 2),
+        (1000, 1),
+    ] {
+        values.extend(std::iter::repeat_n(f64::from(v), n));
+    }
+    assert_eq!(spread(&values, true), [4, 8, 3, 2, 1, 0, 0, 1]);
+}
+
+#[test]
+fn a_measure_line_has_its_bars_its_median_and_its_p99() {
+    let s = Series::new("amount".into(), &[5i64, 1200, 1200, 30, 7]);
+    let g = glance(&s, Kind::Measure);
+    assert_eq!(g.distinct, 4);
+    // Sorted 5 7 30 1200 1200: the median is the 3rd (rank ⌈2.5⌉), p99 the 5th (⌈4.95⌉).
+    let Shape::Bars(bars, words) = &g.shape else {
+        panic!("{:?}", g.shape)
+    };
+    assert_eq!(
+        words,
+        &vec![
+            Part::Word("median ".to_string()),
+            Part::Value("30".to_string()),
+            Part::Word(" · p99 ".to_string()),
+            Part::Value("1,200".to_string()),
+        ]
+    );
+    // Over the values, 5, 7 and 30 fill the first range of 5..1200 and 1200 the last:
+    // six bars empty. Over ln(1 + v) (1.79 to 7.09, ranges 0.66 wide): 5 and 7 in the
+    // first, 30 (3.43) in the third, 1200 twice in the last: five empty, so the log.
+    assert_eq!(bars, &[8, 0, 4, 0, 0, 0, 0, 8]);
+    assert_eq!(text(&fit(&g.shape, 40)), "█ ▄    █  median 30 · p99 1,200");
+}
+
+#[test]
+fn a_category_line_lists_its_values_with_their_shares_of_rows() {
+    let s = Series::new(
+        "status".into(),
+        &[Some("closed"), Some("closed"), Some("active"), None],
+    );
+    let g = glance(&s, Kind::Category);
+    assert_eq!(g.distinct, 2);
+    // Of 4 rows: closed 2 (50%), active 1 (25%); the empty cell is not listed.
+    assert_eq!(
+        g.shape,
+        Shape::Shares(vec![
+            ("closed".to_string(), 50.0),
+            ("active".to_string(), 25.0)
+        ])
+    );
+    assert_eq!(text(&fit(&g.shape, 60)), "closed 50% · active 25%");
+}
+
+#[test]
+fn shares_stop_at_the_last_that_fits_and_the_first_is_cut() {
+    let shape = Shape::Shares(vec![
+        ("closed".to_string(), 57.0),
+        ("active".to_string(), 31.0),
+        ("paused".to_string(), 11.0),
+    ]);
+    assert_eq!(natural_width(&shape), 36);
+    assert_eq!(
+        text(&fit(&shape, 36)),
+        "closed 57% · active 31% · paused 11%"
+    );
+    assert_eq!(text(&fit(&shape, 30)), "closed 57% · active 31%");
+    assert_eq!(text(&fit(&shape, 8)), "clo… 57%");
+}
+
+#[test]
+fn an_id_line_says_whether_values_repeat() {
+    let unique = Series::new("order_id".into(), &[1i64, 2, 3]);
+    let g = glance(&unique, Kind::Id);
+    assert_eq!(g.distinct, 3);
+    assert_eq!(text(&fit(&g.shape, 40)), "all different");
+    // 1 and 3 appear again: 2 values.
+    let again = Series::new("customer_id".into(), &[1i64, 1, 2, 3, 3, 4]);
+    let g = glance(&again, Kind::Id);
+    assert_eq!(g.distinct, 4);
+    assert_eq!(text(&fit(&g.shape, 40)), "2 repeat");
+}
+
+#[test]
+fn a_date_line_has_rows_over_the_span_and_its_first_and_last_day() {
+    let s = Series::new(
+        "created".into(),
+        &[
+            Some("2026-01-01 10:00:00"),
+            Some("2026-01-05 12:00:00"),
+            Some("2026-01-09 00:00:00"),
+            None,
+        ],
+    );
+    let g = glance(&s, Kind::Date);
+    assert_eq!(g.distinct, 3);
+    // The span is 7 days 14 hours; Jan 5 12:00 is 4 days 2 hours in: 4.31 eighths → 4.
+    assert_eq!(
+        text(&fit(&g.shape, 40)),
+        "█   █  █  2026-01-01 to 2026-01-09"
+    );
+    let one_day = Series::new("created".into(), &["2026-01-01", "2026-01-01"]);
+    assert_eq!(
+        text(&fit(&glance(&one_day, Kind::Date).shape, 40)),
+        "    █     2026-01-01"
+    );
+}
+
+#[test]
+fn a_map_line_counts_its_keys_and_other_says_nothing() {
+    let s = Series::new(
+        "attrs".into(),
+        &[Some(r#"{"a": 1, "b": 2}"#), Some(r#"{"a": 3}"#), None],
+    );
+    let g = glance(&s, Kind::Map);
+    assert_eq!(text(&fit(&g.shape, 40)), "2 keys");
+    let notes = Series::new("note".into(), &["call me", "late"]);
+    let g = glance(&notes, Kind::Other);
+    assert_eq!((g.distinct, g.shape), (2, Shape::Nothing));
+}
+
+#[test]
+fn bars_are_left_out_when_they_do_not_fit_and_words_are_cut() {
+    let shape = Shape::Bars(
+        [8; BARS],
+        vec![
+            Part::Word("median ".to_string()),
+            Part::Value("24".to_string()),
+        ],
+    );
+    assert!(fit(&shape, 7).is_empty());
+    assert_eq!(text(&fit(&shape, 8)), "████████");
+    assert_eq!(text(&fit(&shape, 14)), "████████  med…");
+}
+
+#[test]
+fn a_narrow_pane_cuts_the_shape_then_drops_it_before_the_name() {
+    // A space at either end and two between: 1 + 10 + 2 + 8 + 2 + 5 + 2 + 6 + 2 + 36 + 1.
+    let w = widths(10, 6, 36, 98);
+    assert_eq!((w.name, w.shape, w.inner), (10, 36, 75));
+    // 60 cells: 27 for the fixed columns, 10 for the name, 2 apart: 21 for the shape.
+    assert_eq!(widths(10, 6, 36, 60).shape, 21);
+    // 40 cells: 1 left for the shape: it is dropped, the name stays whole.
+    let w = widths(10, 6, 36, 40);
+    assert_eq!((w.name, w.shape, w.inner), (10, 0, 37));
+    // 45 cells and a long name: the name is cut to what is left.
+    let w = widths(30, 6, 36, 45);
+    assert_eq!((w.name, w.shape), (18, 0));
+}
+
+#[test]
+fn the_list_opens_with_every_line_read() {
+    let mut app = app_of(shop());
+    press(&mut app, KeyCode::Char('i'));
+    assert_eq!(app.mode, Mode::ColumnsView);
+    assert!(!app.columns_view.wide);
+    let kinds: Vec<Kind> = (0..4)
+        .map(|c| app.column_glance(c).map(|g| g.kind).unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [Kind::Id, Kind::Category, Kind::Measure, Kind::Category]
+    );
+    let s = screen(&mut app, 120, 20);
+    assert!(s.contains("Columns · 4 rows"), "{s}");
+    assert!(
+        s.contains("column              kind      empty  values  shape"),
+        "{s}"
+    );
+    // One status of four is empty: 25%; two values: closed 2 of 4 rows, active 1.
+    assert!(
+        s.contains("status              category    25%       2  closed 50% · active 25%"),
+        "{s}"
+    );
+    assert!(
+        s.contains("city                category     0%       3  Lyon 50% · Oslo 25% · Rome 25%"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_hidden_column_is_marked_in_the_list() {
+    let mut app = app_of(shop());
+    app.hide_column(1);
+    press(&mut app, KeyCode::Char('i'));
+    let s = screen(&mut app, 120, 20);
+    assert!(s.contains("status  (hidden)"), "{s}");
+}
+
+#[test]
+fn reading_in_parts_starts_with_the_lines_on_screen() {
+    let mut app = app_of(shop());
+    app.build_columns_profile();
+    app.columns_view.on_screen = (2, 1);
+    // No time at all: one line, the one on screen.
+    assert!(app.read_columns(Duration::ZERO));
+    assert!(app.column_glance(2).is_some());
+    assert!((0..4)
+        .filter(|&c| c != 2)
+        .all(|c| app.column_glance(c).is_none()));
+    // While the list is open the event loop reads the rest.
+    app.mode = Mode::ColumnsView;
+    while app.columns_tick() {}
+    assert!((0..4).all(|c| app.column_glance(c).is_some()));
+    assert!(!app.columns_tick());
+}
+
+#[test]
+fn an_unread_line_says_so_and_the_shape_keeps_its_widest_room() {
+    let mut app = app_of(shop());
+    app.build_columns_profile();
+    app.columns_view.wide = true;
+    app.mode = Mode::ColumnsView;
+    let s = screen(&mut app, 140, 20);
+    assert!(s.contains("order_id            …        "), "{s}");
+    // The widest shape is kept while lines are unread, so the box does not grow later:
+    // 1 + 8 (order_id) + 10 (room for a mark) + 2 + 8 + 2 + 5 + 2 + 6 + 2 + 48 + 1 = 95
+    // inside the borders.
+    let top = s.lines().find(|l| l.contains("Columns · 4 rows")).unwrap();
+    let from = top.chars().position(|c| c == '╭').unwrap();
+    let to = top.chars().position(|c| c == '╮').unwrap();
+    assert_eq!(to - from + 1, 97, "{top}");
+}
+
+#[test]
+fn a_line_is_read_again_when_the_rows_or_its_kind_change() {
+    let mut app = app_of(shop());
+    press(&mut app, KeyCode::Char('i'));
+    assert!(app.column_glance(3).is_some());
+    app.info.chosen.insert("city".to_string(), Kind::Id);
+    assert!(app.column_glance(3).is_none());
+    app.read_columns(Duration::MAX);
+    assert_eq!(app.column_glance(3).map(|g| g.kind), Some(Kind::Id));
+    app.add_filter("city", "= Lyon").unwrap();
+    assert!(app.column_glance(0).is_none());
+}
+
+#[test]
+fn a_shows_every_hidden_column_and_says_how_many() {
+    let mut app = app_of(shop());
+    app.hide_column(1);
+    app.hide_column(3);
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('a'));
+    assert!(app.layout.hidden.is_empty());
+    assert_eq!(app.layout.display(), &[0, 1, 2, 3]);
+    assert_eq!(app.mode, Mode::ColumnsView);
+    assert_eq!(
+        app.status.as_deref(),
+        Some(" ✓ Showing 2 hidden columns again ")
+    );
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.status.as_deref(), Some(" No column is hidden "));
+}
+
+#[test]
+fn e_opens_the_box_of_the_line_and_closing_it_goes_back_to_the_list() {
+    let mut app = app_of(shop());
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.mode, Mode::Info);
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!((info.col, info.from_list), (1, true));
+    // The table's cursor has not moved.
+    assert_eq!(app.state.selected_column(), Some(0));
+    // l moves the box and the list's cursor together.
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.info.open.as_ref().map(|i| i.col), Some(2));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::ColumnsView);
+    assert!(app.info.open.is_none());
+    assert_eq!(app.columns_view.state.selected(), Some(2));
+    // The list is drawn again, the box gone.
+    let s = screen(&mut app, 120, 20);
+    assert!(s.contains("Columns · 4 rows"), "{s}");
+}
+
+#[test]
+fn the_box_from_the_list_is_drawn_over_the_list() {
+    let mut app = app_of(shop());
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('e'));
+    let s = screen(&mut app, 120, 24);
+    assert!(s.contains("╭ Columns · 4"), "{s}");
+    assert!(s.contains("order_id · id · 4 rows"), "{s}");
+}
+
+#[test]
+fn enter_in_a_box_from_the_list_acts_on_that_column_in_the_table() {
+    let mut app = app_of(shop());
+    app.hide_column(1);
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('e'));
+    // The first line of the status box: closed, 2 rows.
+    let info = app.info.open.as_mut().unwrap();
+    info.cursor = info
+        .lines
+        .iter()
+        .position(|l| l.fact.label == "closed")
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.view.height(), 2);
+    assert_eq!(app.state.selected_column(), Some(1));
+    assert!(!app.layout.hidden.contains(&1));
+}
+
+#[test]
+fn the_last_line_is_the_one_acted_on_after_g_before_a_frame() {
+    let mut app = app_of(shop());
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.layout.hidden.contains(&3));
+}
+
+/// The time to open the list on 50 columns of 100,000 rows, and to read every line.
+/// `cargo test --release glance_timing -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn glance_timing() {
+    let rows = 100_000usize;
+    let mut columns = Vec::new();
+    let statuses = ["closed", "active", "paused"];
+    for c in 0..50 {
+        let name = format!("col_{c}");
+        let column: Column = match c % 6 {
+            0 => Series::new(
+                name.into(),
+                (0..rows)
+                    .map(|i| ((i * 7919) % 10_007) as f64 * 1.37 / (1 + i % 97) as f64)
+                    .collect::<Vec<f64>>(),
+            ),
+            1 => Series::new(
+                name.into(),
+                (0..rows).map(|i| (i % 10) as i64).collect::<Vec<i64>>(),
+            ),
+            2 => Series::new(
+                name.into(),
+                (0..rows)
+                    .map(|i| statuses[i % 3].to_string())
+                    .collect::<Vec<String>>(),
+            ),
+            3 => Series::new(
+                name.into(),
+                (0..rows)
+                    .map(|i| format!("City{:03}", (i * 31) % 300))
+                    .collect::<Vec<String>>(),
+            ),
+            4 => Series::new(
+                name.into(),
+                (0..rows)
+                    .map(|i| 20_000_000 + i as i64)
+                    .collect::<Vec<i64>>(),
+            ),
+            _ => Series::new(
+                name.into(),
+                (0..rows)
+                    .map(|i| format!("2026-{:02}-{:02} 10:00:00", 1 + i % 12, 1 + i % 28))
+                    .collect::<Vec<String>>(),
+            ),
+        }
+        .into();
+        columns.push(column);
+    }
+    let df = DataFrame::new(columns).unwrap();
+    let mut app = app_of(df);
+    let start = Instant::now();
+    press(&mut app, KeyCode::Char('i'));
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 30)).unwrap();
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            crate::ui::ui(frame, &mut app, area);
+        })
+        .unwrap();
+    let opened = start.elapsed();
+    let read_at_open = (0..50).filter(|&c| app.column_glance(c).is_some()).count();
+    while app.columns_tick() {}
+    let all = start.elapsed();
+    let again = Instant::now();
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('i'));
+    let reopened = again.elapsed();
+    println!(
+        "open and first frame: {opened:?} ({read_at_open} of 50 lines read); every line: {all:?}; open again: {reopened:?}"
+    );
+}

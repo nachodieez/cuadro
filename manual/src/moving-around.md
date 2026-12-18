@@ -60,21 +60,59 @@ off to the side.
 
 ## A quick look at a column
 
-<kbd>e</kbd> opens a small box with the numbers of the current column, over the rows the
-filters leave: how many rows, how many are empty and how many values are different, the
-smallest and the largest value, and for a number column the percentiles (p25, median,
-p75, p90, p99), the mean and the sum. A percentile is always a value that is in the
-column: p90 is the value 90% of the rows are at or below. For a text column the box shows
-its most common value instead. The box follows the cursor to the next column;
-<kbd>e</kbd> again or <kbd>Esc</kbd> closes it.
+<kbd>e</kbd> opens the **info box** of the current column, over the rows the filters
+leave. It first decides what the column is, from its values and not only its type, and
+then answers the questions of that kind of column. The title names the column and its
+kind.
+
+| Kind | What it is | What the box says |
+|---|---|---|
+| id | Almost every row has a value of its own (`order_id`) | Empty, different values, how many appear once (and their share of the values), how many appear again (and the rows they hold), the most rows for one value and which |
+| measure | Numbers that repeat or have decimals: amounts, counts | Empty, zero and negative, each with its share of the rows; different values; min, p25, median, p75, p90, p99, max; the mean, and how many times the median it is; how much of the sum the top 1% and 10% of rows hold; the most common value |
+| category | Text, or codes such as a year, with values that repeat | Every value with its rows and share; past 12, the first ones and how many more there are (<kbd>u</kbd> lists them) |
+| flag | true and false, or only 0 and 1 | The same as a category |
+| date | A date, or a date and time (also written as text) | First, last, the span in days, days with rows and days without, rows per day (median), the busiest day and, with times, the busiest hour |
+| map | JSON objects | Empty and different values; <kbd>u</kbd> lists the keys |
+| other | Anything else, such as free notes | Empty and different values |
+
+A percentile is always a value that is in the column: p90 is the value 90% of the rows
+are at or below. There is no sum: the [selection line](copy-and-export.md#copy-a-block-of-cells)
+has one for whoever needs a total.
+
+When cuadro guessed the kind wrong (a year read as a category is right, a rating read as
+a measure may not be), <kbd>t</kbd> switches it to the next kind the column's type
+allows. The choice is kept for that column of that tab.
+
+The box has a cursor, and a line can act:
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd> | Move over the lines |
+| <kbd>Enter</kbd> | Do what the line is about, close the box and show it: Min or Max goes to that row; a percentile keeps the rows at or above it; Empty, Zero or Negative keeps those rows; "Appear again" keeps the rows of the values that repeat; a value of a category keeps its rows; the busiest day keeps that day. The key bar says what <kbd>Enter</kbd> does on the line, and leaves it out on a line that only says something |
+| <kbd>y</kbd> | Copy the value of the line |
+| <kbd>M</kbd> | Copy the whole box as a Markdown table |
+| <kbd>t</kbd> | Switch the kind |
+| <kbd>h</kbd> / <kbd>l</kbd> | The box of the column before or after |
+| <kbd>e</kbd> or <kbd>Esc</kbd> | Close |
+
+What <kbd>Enter</kbd> keeps is an ordinary filter: the status line shows it and
+<kbd>F</kbd> clears it. When more than 1,000 values repeat, the bottom line says so
+instead of making a filter that long.
+
+**These rows against all rows.** While a filter is on, the box has two columns of
+numbers: the same lines for the rows the filters leave and for every row of the table.
+Counts become shares, so the two can be compared: is the group I filtered different from
+everyone else? Without a filter, and on a grouped table (which it describes as it is),
+the box has one column.
 
 ## Every column at once
 
-<kbd>i</kbd> opens the **column inspector**: one line per column with its type, how many
-values are filled in, how many are empty, how many are distinct, and min, max, mean
-and median. Move with <kbd>j</kbd> / <kbd>k</kbd>, press <kbd>Enter</kbd> to jump to
-that column in the table, or <kbd>Esc</kbd> to go back. In a wide file, press
-<kbd>/</kbd> and type part of a column's name to find it.
+<kbd>i</kbd> opens the **column inspector**: one line per column with its kind, its share
+of empty cells, how many different values it holds, and a short shape (bars for numbers
+and dates, the first values with their shares for a category). Move with <kbd>j</kbd> /
+<kbd>k</kbd>, press <kbd>Enter</kbd> to jump to that column in the table, <kbd>e</kbd> for
+its info box, or <kbd>Esc</kbd> to go back. In a wide file, press <kbd>/</kbd> and type
+part of a column's name to find it. See [the column list](wide-tables.md#the-column-list).
 
 It's the fastest way to get to know a file you've never seen.
 

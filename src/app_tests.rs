@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_stats_empty_view() {
+    fn test_info_box_on_an_empty_view() {
         let df = df! {
             "val" => [1i64, 2, 3],
         }
@@ -238,9 +238,10 @@ mod tests {
         let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
         app.filter.filters = vec![("val".to_string(), "zzznomatch".to_string())];
         app.update_filter();
-        // Should return default stats without panicking
-        let stats = app.compute_stats(0);
-        assert_eq!(stats.count, 0);
+        // Opens on zero rows without panicking, and still compares with all rows.
+        app.open_info();
+        let info = app.info.open.as_ref().unwrap();
+        assert_eq!((info.rows, info.all_rows), (0, Some(3)));
     }
 
     #[test]
@@ -445,32 +446,18 @@ mod columns_view_tests {
     use super::*;
 
     #[test]
-    fn test_build_columns_profile_numeric() {
+    fn test_build_columns_profile_counts_empty_cells_and_rows() {
         let df = df! {
-            "val" => [1i64, 2, 3],
+            "val" => [Some(1i64), None, Some(3)],
         }
         .unwrap();
         let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
         app.build_columns_profile();
         let p = &app.columns_view.profile[0];
         assert_eq!(p.name, "val");
-        assert_eq!(p.count, 3);
-        assert_eq!(p.null_count, 0);
-        assert!(p.mean.is_some());
-        assert!(p.median.is_some());
-    }
-
-    #[test]
-    fn test_build_columns_profile_string_no_stats() {
-        let df = df! {
-            "name" => ["a", "b", "c"],
-        }
-        .unwrap();
-        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
-        app.build_columns_profile();
-        let p = &app.columns_view.profile[0];
-        assert!(p.mean.is_none());
-        assert!(p.median.is_none());
+        assert_eq!(p.null_count, 1);
+        assert_eq!(app.columns_view.rows, 3);
+        assert_eq!(app.columns_view.version, app.view_version);
     }
 }
 
@@ -1037,34 +1024,6 @@ mod chained_filter_tests {
         app.filter.query = "> 5".to_string();
         app.update_filter();
         assert!(app.filter.error.is_some());
-    }
-}
-
-mod stats_tests {
-    use super::*;
-
-    #[test]
-    fn test_compute_stats_values() {
-        let df = df! {
-            "val" => [10i64, 20, 30],
-        }
-        .unwrap();
-        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
-        let stats = app.compute_stats(0);
-        assert_eq!(stats.count, 3);
-        assert_eq!(stats.min, "10");
-        assert_eq!(stats.max, "30");
-        assert!((stats.mean.unwrap() - 20.0).abs() < 1e-9);
-        assert_eq!(stats.percentiles[1], ("Median", "20".to_string()));
-    }
-
-    #[test]
-    fn test_compute_stats_out_of_bounds_col() {
-        let df = df! { "val" => [1i64] }.unwrap();
-        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
-        // col index 99 is out of bounds — should return default without panic
-        let stats = app.compute_stats(99);
-        assert_eq!(stats.count, 0);
     }
 }
 
@@ -2510,5 +2469,128 @@ mod mark_width_tests {
         assert_eq!(app.header_label(0), "customer");
         assert_eq!(app.header_label(1), "amount_sum");
         assert_eq!(app.column_widths, [8, 10]);
+    }
+}
+
+mod value_list_copy_tests {
+    use super::*;
+
+    fn regions() -> App {
+        let df = df! {
+            "region" => [Some("South"), Some("South"), Some("North"), None, Some("South")],
+            "amount" => [10i64, 20, 5, 1, 30],
+        }
+        .unwrap();
+        let mut app = App::new(df, "t.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        app.build_unique_values();
+        app.mode = Mode::UniqueValues;
+        app
+    }
+
+    fn press(app: &mut App, c: char) {
+        let key = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(c),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        crate::events::dispatch_viewer_key(app, &key);
+    }
+
+    #[test]
+    fn the_list_as_markdown_has_each_value_its_rows_and_its_share() {
+        let app = regions();
+        // Of 5 rows: South 3 (60%), the empty cell 1 and North 1 (20% each); the same
+        // count is in the order of the text, and "(" comes before "N".
+        let (text, n) = app.unique_values_markdown().unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(
+            text,
+            "| region | rows | share of rows |\n\
+             | --- | ---: | ---: |\n\
+             | South | 3 | 60.0% |\n\
+             | (null) | 1 | 20.0% |\n\
+             | North | 1 | 20.0% |"
+        );
+    }
+
+    #[test]
+    fn with_a_measure_on_the_markdown_has_its_sum_and_share_of_the_sum() {
+        let mut app = regions();
+        press(&mut app, 'm');
+        // amount: South 10 + 20 + 30 = 60 of 66 (90.9%), empty 1 (1.5%), North 5 (7.6%).
+        let (text, _) = app.unique_values_markdown().unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "| region | rows | share of rows | Σ amount | share of the sum |"
+        );
+        assert_eq!(lines[2], "| South | 3 | 60.0% | 60 | 90.9% |");
+        assert_eq!(lines[3], "| (null) | 1 | 20.0% | 1 | 1.5% |");
+        assert_eq!(lines[4], "| North | 1 | 20.0% | 5 | 7.6% |");
+        press(&mut app, 'M');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 3 values of region as a Markdown table, with Σ amount ")
+        );
+    }
+
+    #[test]
+    fn m_copies_the_ticked_values_else_the_narrowed_ones() {
+        let mut app = regions();
+        app.unique_values.query = "th".to_string();
+        app.filter_unique_values();
+        let (text, n) = app.unique_values_markdown().unwrap();
+        assert_eq!(n, 2);
+        assert!(text.ends_with("| South | 3 | 60.0% |\n| North | 1 | 20.0% |"));
+        press(&mut app, 'M');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 2 values of region holding “th” as a Markdown table ")
+        );
+        // North ticked: only North, wherever the cursor and the narrowing are.
+        app.unique_values.checked.insert("North".to_string());
+        let (text, n) = app.unique_values_markdown().unwrap();
+        assert_eq!(n, 1);
+        assert!(text.ends_with("| --- | ---: | ---: |\n| North | 1 | 20.0% |"));
+        press(&mut app, 'M');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 1 ticked value of region as a Markdown table ")
+        );
+    }
+
+    #[test]
+    fn m_refuses_a_list_longer_than_a_note_and_an_empty_one() {
+        let mut app = regions();
+        app.unique_values.filtered = (0..=crate::config::MAX_MARKDOWN_ROWS)
+            .map(|i| (i.to_string(), 1))
+            .collect();
+        press(&mut app, 'M');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✗ 501 values is too long for a note: tick the ones to copy, or narrow with / ")
+        );
+        app.unique_values.filtered.clear();
+        press(&mut app, 'M');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✗ Nothing to copy: no value is listed ")
+        );
+    }
+
+    #[test]
+    fn y_copies_the_value_under_the_cursor() {
+        let mut app = regions();
+        press(&mut app, 'y');
+        assert_eq!(app.status.as_deref(), Some(" ✓ Copied South — region "));
+        press(&mut app, 'j');
+        press(&mut app, 'y');
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied an empty cell — region ")
+        );
+        // The list stays open.
+        assert_eq!(app.mode, Mode::UniqueValues);
     }
 }

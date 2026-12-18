@@ -15,9 +15,48 @@ care about in sight, and let you read one row or one long value whole.
 The bottom line counts the hidden columns: `Col 3/14 · 2 hidden`. A line `│` follows the
 pinned columns.
 
-In the column list (<kbd>i</kbd>), <kbd>/</kbd> searches by name, <kbd>Enter</kbd> goes to
-the column (and shows it again if it was hidden), <kbd>Space</kbd> hides or shows it, and
-<kbd>!</kbd> pins it. While you type a search, <kbd>Tab</kbd> hides or shows.
+## The column list
+
+<kbd>i</kbd> lists every column, hidden ones included, one line each, so a wide result
+answers "what is in here" at a glance:
+
+```
+column        kind      empty  values  shape
+order_id      id           0%   1,240  all different
+amount        measure    2.3%     611  ▁▃█▆▃▁▁▁  median 24 · p99 890
+status        category     0%       4  closed 57% · active 31% · paused 11%
+created_at    date         0%   1,212  ▂▃▃▅▅▆██  2026-01-02 to 2026-07-31
+```
+
+Each line gives the column's kind (the same as in the [info box](moving-around.md#a-quick-look-at-a-column)),
+its share of empty cells, how many different values it holds, and a shape that depends
+on the kind:
+
+| Kind | Shape |
+|---|---|
+| measure | Eight bars: how the rows spread from the smallest value to the largest; then the median and the 99th percentile |
+| date | Eight bars: the rows over the span; then the first and the last day |
+| category, flag | The values with their share of the rows, the most rows first, as many as fit |
+| id | `all different`, or how many values appear again (`330 repeat`) |
+| map | How many keys the maps hold |
+
+When a few values are far larger than the rest, the bars of a measure spread over the
+log of the values, so the picture is not one bar and seven empty ones. The facts are
+about the rows in view: filter the table and the list describes what is left.
+
+| Key in the list | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move |
+| <kbd>Enter</kbd> | Go to the column (and show it again if it was hidden) |
+| <kbd>Space</kbd> | Hide or show the column |
+| <kbd>a</kbd> | Show every hidden column; the bottom line says how many came back |
+| <kbd>!</kbd> | Pin the column |
+| <kbd>e</kbd> | Open the column's info box; <kbd>h</kbd> / <kbd>l</kbd> there move along the list, <kbd>Esc</kbd> comes back to the list |
+| <kbd>/</kbd> | Narrow the list by name. While you type, <kbd>Tab</kbd> hides or shows |
+| <kbd>Esc</kbd> / <kbd>i</kbd> | Close |
+
+On a result of many rows the list opens at once and fills in its lines while it is
+open; a line not read yet shows `…`.
 
 Good to know:
 

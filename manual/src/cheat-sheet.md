@@ -26,8 +26,8 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
 | <kbd>p</kbd> | Chart: a histogram of a number column, rows per day of a date column; on a block, a scatter of two numbers or a number over time |
-| <kbd>e</kbd> | Numbers of the column: rows, empty, distinct, min, percentiles, max, mean, sum |
-| <kbd>i</kbd> | Column inspector: every column, to go to, hide, show or pin |
+| <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind. With a filter on: these rows beside all rows |
+| <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin |
 | <kbd>H</kbd> | Hide this column |
 | <kbd>!</kbd> | Pin this column to the left, or unpin it |
 | <kbd>Enter</kbd> | The whole value of this cell; a map is shown one line per key |
@@ -41,7 +41,8 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>M</kbd> | Copy the view (or the selection) as a Markdown table |
 | <kbd>C</kbd> in the value list | Copy the ticked values (or the one under the cursor) as a SQL list |
 | <kbd>m</kbd> in the value list | Sum a number column for each value, with its share of the whole |
-| <kbd>v</kbd> | Select a block of cells (the bottom line shows its count, sum and average); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
+| <kbd>y</kbd> / <kbd>M</kbd> in the value list | Copy the value under the cursor / the list as a Markdown table (the ticked values, else the narrowed ones) |
+| <kbd>v</kbd> | Select a block of cells (the bottom line shows its count; for measures the sum, median, min and max, else the different values); then <kbd>y</kbd> copies it with the column names, <kbd>Y</kbd> the whole rows |
 | <kbd>w</kbd> | Save the view as CSV (the columns that are shown) |
 | <kbd>T</kbd> | Change theme; <kbd>Enter</kbd> keeps it for light or dark mode, which cuadro follows |
 | <kbd>?</kbd> | Help |
@@ -69,6 +70,8 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>a</kbd> | Unique values: tick all / none |
 | <kbd>Enter</kbd> | Filter to the ticked values, or the one under the cursor / jump to the column |
 | <kbd>Space</kbd> / <kbd>!</kbd> | Column inspector: hide or show the column / pin it |
+| <kbd>a</kbd> | Column inspector: show every hidden column |
+| <kbd>e</kbd> | Column inspector: the column's info box; <kbd>Esc</kbd> comes back to the list |
 | <kbd>Esc</kbd> | Close |
 
 ## Value viewer, row card and key list
@@ -82,6 +85,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>Enter</kbd> | Row card: go to the column. Key list: the values of the key |
 | <kbd>l</kbd> | Row card: open the whole value of the field |
 | <kbd>Space</kbd>, <kbd>a</kbd> | Key list: tick the key, tick all or none |
+| <kbd>y</kbd> / <kbd>M</kbd> | Key list: copy the key / the keys as a Markdown table |
 | <kbd>Esc</kbd> | Close (the row card: back to the table) |
 
 ## Mouse
