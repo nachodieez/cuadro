@@ -45,6 +45,16 @@ pub fn chart_text(buf: &Buffer, area: Rect) -> String {
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
+    // The pane's empty lines between the drawing and its bottom line are filler: the
+    // text keeps one, so it pastes as the drawing and then the bottom line.
+    if lines.len() >= 3 {
+        let bottom = lines.pop().unwrap_or_default();
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.push(String::new());
+        lines.push(bottom);
+    }
     lines.join("\n")
 }
 
@@ -81,6 +91,25 @@ mod tests {
             .render(area, &mut buf);
         buf.set_string(2, 2, "█▄ 12", Style::default());
         buf.set_string(2, 3, "sum", Style::default());
-        assert_eq!(chart_text(&buf, area), "amount\n█▄ 12\nsum");
+        assert_eq!(chart_text(&buf, area), "amount\n█▄ 12\n\nsum");
+    }
+
+    #[test]
+    fn chart_text_leaves_out_the_empty_lines_of_the_pane() {
+        // Two bars, eight empty lines, then the bottom line: one empty line stays.
+        let area = Rect::new(0, 0, 20, 13);
+        let mut buf = Buffer::empty(area);
+        Block::default()
+            .title(" status ")
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .render(area, &mut buf);
+        buf.set_string(1, 1, "open   ██ 3", Style::default());
+        buf.set_string(1, 2, "closed █ 1", Style::default());
+        buf.set_string(1, 11, "open 3 rows", Style::default());
+        assert_eq!(
+            chart_text(&buf, area),
+            "status\nopen   ██ 3\nclosed █ 1\n\nopen 3 rows"
+        );
     }
 }

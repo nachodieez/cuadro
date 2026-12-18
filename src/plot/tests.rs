@@ -476,7 +476,11 @@ fn the_key_bar_lists_each_key_once() {
     for (w, h) in [(100, 25), (150, 30)] {
         let lines = screen(&mut app, w, h);
         let bar = &lines[h as usize - 1];
+        // Each key at most once; what opens another view or chart always.
         for key in ["h l", "Enter", "> <", "x y", "Esc"] {
+            assert!(bar.matches(key).count() <= 1, "{w}: {bar}");
+        }
+        for key in [" v ", " Tab ", " Enter ", " Esc "] {
             assert_eq!(bar.matches(key).count(), 1, "{w}: {bar}");
         }
     }
@@ -1200,6 +1204,9 @@ fn the_key_bars_of_bars_and_boxes_name_each_key_once() {
         let lines = screen(&mut app, w, h);
         let bar = &lines[h as usize - 1];
         for key in ["j k", "Enter", "m ", "Esc"] {
+            assert!(bar.matches(key).count() <= 1, "{w}: {bar}");
+        }
+        for key in [" v ", " Tab ", " m ", " Enter ", " Esc "] {
             assert_eq!(bar.matches(key).count(), 1, "{w}: {bar}");
         }
     }
@@ -1294,7 +1301,8 @@ fn tab_in_a_histogram_draws_the_running_total_then_the_share_curve() {
         .map(|(n, _)| n.parse().unwrap())
         .unwrap_or_else(|| panic!("{line}"));
     assert!(
-        line.contains(" of rows (") && line.contains(") are "),
+        // One amount is empty: the shares are of the rows with a value, and say so.
+        line.contains(" of the rows with a value (") && line.contains(") are "),
         "{line}"
     );
     press(&mut app, KeyCode::Enter);
@@ -1328,13 +1336,13 @@ fn the_share_curve_reads_a_sentence_about_the_top_rows() {
     keys(&mut app, "1");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "the top 9.1% of rows (1) hold 34.5% of the sum · they are ≥ 200"
+        "the top 9.1% of rows with a value (1) hold 34.5% of the sum · they are ≥ 200"
     );
     // 6: 10% is 1.1 rows, so 2: 200 + 100 = 300 of 579.5.
     keys(&mut app, "6");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "the top 18.2% of rows (2) hold 51.8% of the sum · they are ≥ 100"
+        "the top 18.2% of rows with a value (2) hold 51.8% of the sum · they are ≥ 100"
     );
     // l and h move a column along the curve; on 11 rows over 60 columns, a row each.
     keys(&mut app, "l");
@@ -1345,7 +1353,7 @@ fn the_share_curve_reads_a_sentence_about_the_top_rows() {
     keys(&mut app, "9");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "the top 54.5% of rows (6) hold 93.2% of the sum · they are ≥ 30"
+        "the top 54.5% of rows with a value (6) hold 93.2% of the sum · they are ≥ 30"
     );
     // m, x, y, + and - leave the cursor where it is.
     keys(&mut app, "xy+-m");
@@ -1379,6 +1387,11 @@ fn the_share_curve_counts_every_row_of_a_tied_cut() {
 fn the_share_curve_says_why_it_is_not_drawn() {
     let df = df! { "n" => [-2.0f64, 1.0, 3.0], "z" => [0i64, 0, 0] }.unwrap();
     let mut app = App::new(df, "signed.csv".to_string(), crate::theme::default_theme());
+    // Only zeros reads as a flag, which draws bars: read as a measure (`t`), it is a
+    // histogram whose curve has no sum.
+    app.info
+        .chosen
+        .insert("z".to_string(), crate::kind::Kind::Measure);
     for (col, why) in [
         (
             "n",
@@ -1395,6 +1408,14 @@ fn the_share_curve_says_why_it_is_not_drawn() {
         press(&mut app, KeyCode::Tab);
         let all = screen(&mut app, 100, 25).join("\n");
         assert!(all.contains(why), "{all}");
+        // The key bar offers only what does something here.
+        let bar = bar_at_100(&mut app);
+        for gone in ["1-9", "Enter", " o ", " h l ", "Y M"] {
+            assert!(!bar.contains(gone), "{gone}: {bar}");
+        }
+        for kept in [" Tab  Histogram ", " v  Versus ", " Esc "] {
+            assert!(bar.contains(kept), "{kept}: {bar}");
+        }
         // Its keys do nothing, and Tab still goes on.
         keys(&mut app, "l9");
         press(&mut app, KeyCode::Enter);
@@ -1661,13 +1682,13 @@ fn tab_draws_a_grid_of_weekday_by_hour_for_times() {
     keys(&mut app, "llllll");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "Monday 06:00 to 07:00   3 rows · 60.0% of rows"
+        "Monday 06:00 to 07:00   3 rows · 60.0% of rows with a value"
     );
     keys(&mut app, "j");
     keys(&mut app, "G");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "Tuesday 23:00 to 00:00   1 row · 20.0% of rows"
+        "Tuesday 23:00 to 00:00   1 row · 20.0% of rows with a value"
     );
     // No filter can keep a weekday and an hour: Enter says so; o goes to a row.
     press(&mut app, KeyCode::Enter);
@@ -1691,7 +1712,7 @@ fn tab_draws_a_grid_of_weekday_by_hour_for_times() {
     keys(&mut app, "p");
     assert_eq!(
         bottom_line(&mut app, 100, 25),
-        "Tuesday 23:00 to 00:00   1 row · 20.0% of rows"
+        "Tuesday 23:00 to 00:00   1 row · 20.0% of rows with a value"
     );
 }
 
@@ -2558,4 +2579,218 @@ fn other_and_the_totals_are_not_shaded_nor_counted_in_the_shades() {
         key.contains("up to 14 ") && !key.contains("up to 8"),
         "{key}"
     );
+}
+
+/// 120 orders: `items` 1 to 4 (a measure by the guess), `customer` numbers of four
+/// digits with 55 different values, each on two or three rows (an id that repeats),
+/// `amount` with decimals.
+fn kinds_frame() -> App {
+    let df = df! {
+        "items" => (0..120).map(|i| 1 + i % 4).collect::<Vec<i64>>(),
+        "customer" => (0..120).map(|i| 1000 + i % 55).collect::<Vec<i64>>(),
+        "amount" => (0..120).map(|i| 0.5 + i as f64 * 1.25).collect::<Vec<f64>>(),
+    }
+    .unwrap();
+    App::new(df, "kinds.csv".to_string(), crate::theme::default_theme())
+}
+
+fn chart_kind(app: &App) -> Kind {
+    app.plot.chart.as_ref().unwrap().kind.clone()
+}
+
+#[test]
+fn p_on_a_number_goes_by_its_kind() {
+    let mut app = kinds_frame();
+    use crate::kind::Kind as K;
+    column_on(&mut app, "items");
+    assert_eq!(app.column_kind(0), K::Measure);
+    keys(&mut app, "p");
+    assert_eq!(
+        chart_kind(&app),
+        Kind::Histogram {
+            col: "items".into()
+        }
+    );
+    press(&mut app, KeyCode::Esc);
+    // t in the info box makes it a category: p draws its bars.
+    keys(&mut app, "e");
+    while app.column_kind(0) != K::Category {
+        keys(&mut app, "t");
+    }
+    press(&mut app, KeyCode::Esc);
+    keys(&mut app, "p");
+    assert_eq!(
+        chart_kind(&app),
+        Kind::Bars {
+            col: "items".into()
+        }
+    );
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(all.contains("Bars · sorted by rows"), "{all}");
+    press(&mut app, KeyCode::Esc);
+    // Back to a measure: the histogram again, not the bars left a moment ago.
+    app.info.chosen.insert("items".into(), K::Measure);
+    keys(&mut app, "p");
+    assert_eq!(
+        chart_kind(&app),
+        Kind::Histogram {
+            col: "items".into()
+        }
+    );
+    press(&mut app, KeyCode::Esc);
+    // An id draws bars opened on "values by rows".
+    column_on(&mut app, "customer");
+    assert_eq!(app.column_kind(1), K::Id);
+    keys(&mut app, "p");
+    assert_eq!(
+        chart_kind(&app),
+        Kind::Bars {
+            col: "customer".into()
+        }
+    );
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(all.contains("Values by rows"), "{all}");
+    press(&mut app, KeyCode::Esc);
+    // The decimals stay a histogram.
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    assert_eq!(
+        chart_kind(&app),
+        Kind::Histogram {
+            col: "amount".into()
+        }
+    );
+}
+
+#[test]
+fn bars_left_under_one_kind_do_not_come_back_under_another() {
+    use crate::kind::Kind as K;
+    let mut app = kinds_frame();
+    column_on(&mut app, "customer");
+    app.info.chosen.insert("customer".into(), K::Category);
+    keys(&mut app, "p");
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(all.contains("Bars · sorted by rows"), "{all}");
+    press(&mut app, KeyCode::Esc);
+    // Read as an id again: the bars open on "values by rows", not as they were left.
+    app.info.chosen.remove("customer");
+    keys(&mut app, "p");
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(all.contains("Values by rows"), "{all}");
+    // Left on the bars, they open on the bars next time, while it stays an id.
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Esc);
+    keys(&mut app, "p");
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(all.contains("Bars · sorted by rows"), "{all}");
+}
+
+#[test]
+fn ids_are_never_summed() {
+    // kinds_frame with a city: bars of city measure amount, never customer (an id).
+    let mut app = kinds_frame();
+    let city: Vec<&str> = (0..120).map(|i| ["Lyon", "Oslo", "Rome"][i % 3]).collect();
+    app.df
+        .with_column(Series::new("city".into(), city))
+        .unwrap();
+    app.headers.push("city".into());
+    app.column_widths.push(8);
+    app.layout.rebuild(app.headers.len());
+    app.update_filter();
+    column_on(&mut app, "city");
+    keys(&mut app, "p");
+    assert_eq!(chart_kind(&app), Kind::Bars { col: "city".into() });
+    // m: the list of numbers to measure leaves the id out.
+    keys(&mut app, "m");
+    let items: Vec<String> = app
+        .plot
+        .chart
+        .as_ref()
+        .unwrap()
+        .picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect();
+    assert_eq!(items, ["items", "amount"]);
+    press(&mut app, KeyCode::Esc);
+    // v onto the id: the bottom line says why, and nothing is drawn.
+    keys(&mut app, "v");
+    keys(&mut app, "/customer");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(chart_kind(&app), Kind::Bars { col: "city".into() });
+    assert_eq!(app.plot.chart.as_ref().unwrap().measure, Measure::Rows);
+    assert_eq!(
+        app.status.as_deref(),
+        Some(" ✗ customer is an id: a sum of ids says nothing · pick a measure ")
+    );
+}
+
+/// The key bar of the chart on screen at 100 × 25.
+fn bar_at_100(app: &mut App) -> String {
+    let lines = screen(app, 100, 25);
+    lines[24].clone()
+}
+
+#[test]
+fn a_narrow_key_bar_keeps_the_keys_that_open_something() {
+    let has = |bar: &str, keys: &[&str]| {
+        for key in keys {
+            assert!(bar.contains(key), "{key}: {bar}");
+        }
+    };
+    let (v, tab, m, b) = (" v  Versus ", " Tab ", " m  Measure ", " b  ");
+    // Histogram, running total, share curve.
+    let mut app = store();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    for _ in 0..3 {
+        has(&bar_at_100(&mut app), &[v, tab]);
+        press(&mut app, KeyCode::Tab);
+    }
+    press(&mut app, KeyCode::Esc);
+    // Bars and values by rows; a box per value; a grid and its shares.
+    column_on(&mut app, "status");
+    keys(&mut app, "p");
+    has(&bar_at_100(&mut app), &[v, tab, m]);
+    press(&mut app, KeyCode::Tab);
+    has(&bar_at_100(&mut app), &[v, tab]);
+    press(&mut app, KeyCode::Tab);
+    keys(&mut app, "v/customer");
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(chart_kind(&app), Kind::Grid { .. }));
+    for _ in 0..4 {
+        has(&bar_at_100(&mut app), &[v, tab, m]);
+        press(&mut app, KeyCode::Tab);
+    }
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    column_on(&mut app, "amount");
+    keys(&mut app, "pv/status");
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(chart_kind(&app), Kind::Boxes { .. }));
+    has(&bar_at_100(&mut app), &[v, tab]);
+    // A scatter and its medians.
+    let mut app = shop();
+    column_on(&mut app, "total");
+    keys(&mut app, "pv/weight");
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(chart_kind(&app), Kind::Scatter { .. }));
+    has(&bar_at_100(&mut app), &[v, tab, b]);
+    press(&mut app, KeyCode::Tab);
+    has(&bar_at_100(&mut app), &[v, tab]);
+    // Rows over time, weekday by hour, a line per value.
+    let mut app = traffic();
+    column_on(&mut app, "first");
+    keys(&mut app, "p");
+    has(&bar_at_100(&mut app), &[v, tab, b]);
+    press(&mut app, KeyCode::Tab);
+    has(&bar_at_100(&mut app), &[v, tab, b]);
+    press(&mut app, KeyCode::Tab);
+    keys(&mut app, "b/page");
+    press(&mut app, KeyCode::Enter);
+    has(&bar_at_100(&mut app), &[v, tab, b]);
 }

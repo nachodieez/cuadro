@@ -479,3 +479,37 @@ fn glance_timing() {
         "open and first frame: {opened:?} ({read_at_open} of 50 lines read); every line: {all:?}; open again: {reopened:?}"
     );
 }
+
+#[test]
+fn a_long_list_stays_inside_the_frame_and_says_where_it_is() {
+    let columns: Vec<Column> = (0..40)
+        .map(|i| Column::new(format!("label_{i:02}").into(), [i as i64, 2, 3]))
+        .collect();
+    let mut app = app_of(DataFrame::new(columns).unwrap());
+    press(&mut app, KeyCode::Char('i'));
+    let text = screen(&mut app, 100, 25);
+    let lines: Vec<&str> = text.lines().collect();
+    // The table's title stays whole on its border; the list starts under it.
+    assert!(lines[0].contains(" t.csv "), "{text}");
+    assert!(!lines[0].contains("Columns"), "{text}");
+    assert!(lines[1].contains("Columns · 3 rows"), "{text}");
+    // 40 columns do not fit: the bottom border says which are shown, and follows.
+    assert!(text.contains(" 1–18 of 40 "), "{text}");
+    for _ in 0..20 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    let text = screen(&mut app, 100, 25);
+    assert!(text.contains(" 4–21 of 40 "), "{text}");
+}
+
+#[test]
+fn a_cut_result_says_so_in_the_title() {
+    let mut app = app_of(shop());
+    app.partial = true;
+    press(&mut app, KeyCode::Char('i'));
+    let text = screen(&mut app, 100, 25);
+    assert!(
+        text.contains("Columns · 4 rows · first 4 rows only"),
+        "{text}"
+    );
+}

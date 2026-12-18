@@ -723,7 +723,9 @@ assert_contains "G/date-holes"   "Days with rows  *26  2 without"
 assert_contains "G/date-hour"    "Busiest hour"
 send "G" 0.15; send "k" 0.15    # Busiest day
 enter 0.30
-assert_contains "G/day-keeps" "Filter created_at: ^2026-03-"
+# The times are read as dates with times: the day is kept as the time series keeps
+# one, from the day to the next, never with a pattern.
+assert_contains "G/day-keeps" "Filter created_at: >= 2026-03-[0-9]* · created_at: < 2026-03-"
 send "F" 0.20
 send "l" 0.15
 send "e" 0.30
@@ -878,6 +880,14 @@ assert_contains "H2/wide-opens" "╭ Columns · 30,000 rows "
 assert_contains "H2/wide-first" "row_id  *id  *0%  *30,000  all different"
 sleep 1.5
 assert_contains "H2/wide-reads" "plan_18  *category  *0%  *3  basic 57% · pro 29% · team 14%"
+# In a pane of 100 × 25 the 40 lines do not fit: the list stays under the table's title
+# and its bottom border says which lines are shown, as it scrolls.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+assert_contains     "H2/list-place"     "─ 1–18 of 40 ╯"
+assert_contains     "H2/list-under-title" "^╭ .*wide_rows.csv ─"
+send "G" 0.20
+assert_contains     "H2/list-scrolled"  "─ 23–40 of 40 ╯"
 quit
 
 # ── Suite I: Group-by ─────────────────────────────────────────────────────────
@@ -950,7 +960,7 @@ assert_contains "J/keys"          "Enter  Filter"
 
 # J2: h l g G move bin by bin; the readout follows.
 send "g"
-assert_contains "J/first-bin"     "\[0, 100)   34 rows · 34.0%   at or above 0: 100 · 100%"
+assert_contains "J/first-bin"     "\[0, 100)   34 rows · 34.0% of rows   at or above 0: 100 · 100%"
 send "l"
 assert_contains "J/next-bin"      "\[100, 200)   18 rows"
 send "G"
@@ -1164,6 +1174,13 @@ assert_contains "J4/bar"          "closed    █*[▏▎▍▌▋▊▉█]* *34
 assert_contains "J4/readout"      "closed   344 rows · 57.3% of rows"
 assert_contains "J4/state"        "Bars · sorted by rows"
 assert_contains "J4/keys"         "m  Measure"
+# Y copies the five bars without the pane's empty lines: the title, the bars, one empty
+# line and the bottom line.
+drop_buffers
+send "Y" 0.30
+Y_LINES="$(clip_text | wc -l | tr -d ' ')"
+if [ "$Y_LINES" = "7" ]; then ok "J4/Y-no-filler"; else bad "J4/Y-no-filler" "$((Y_LINES + 1)) lines copied"; fi
+assert_contains "J4/Y-says"       "Copied the chart as text, 8 lines"
 
 # J4-2: j k move; the bottom line follows.
 send "j"
@@ -1373,20 +1390,22 @@ send "p" 0.40
 send "x" 0.25             # log X: the cursor's bin is the first, from 12
 BINS_HIST="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
 assert_contains "J6/log-first-bin" "\[12, 15)   482 rows"
+# 58 amounts are empty: the shares are of the 1,942 rows with a value, and say so.
+assert_contains "J6/readout-base" "482 rows · 24.8% of rows with a value   at or above 12: 1,942 · 100%"
 key Tab
 assert_contains "J6/running"      "amount · share of rows at or below · 2,000 rows · 58 empty"
 BINS_RUN="$(cap | grep -o 'Running total · [0-9]* bins' | grep -o '[0-9]*')"
 if [ -n "$BINS_HIST" ] && [ "$BINS_HIST" = "$BINS_RUN" ]; then ok "J6/running-same-bins"; else bad "J6/running-same-bins" "histogram $BINS_HIST, running total $BINS_RUN"; fi
-assert_contains "J6/running-bin"  "24.8% of rows (482) are below 15"
+assert_contains "J6/running-bin"  "24.8% of the rows with a value (482) are below 15"
 # The curve is cut where the cursor's bin starts, as the histogram's "at or above 12"
 # reads (it once kept 0, where the linear bins had put the cursor).
 key Tab
-assert_contains "J6/curve-at-bin" "the top 100% of rows (1,942) hold 100% of the sum · they are ≥ 12  "
+assert_contains "J6/curve-at-bin" "the top 100% of rows with a value (1,942) hold 100% of the sum · they are ≥ 12  "
 key Tab
 key Tab
 send "g" 0.20
-assert_contains "J6/running-line" "% of rows ([0-9,]*) are below "
-RUN_ROWS="$(cap | grep -o 'of rows ([0-9,]*) are below' | grep -o '[0-9,]*' | tr -d ,)"
+assert_contains "J6/running-line" "% of the rows with a value ([0-9,]*) are below "
+RUN_ROWS="$(cap | grep -o 'with a value ([0-9,]*) are below' | grep -o '[0-9,]*' | tr -d ,)"
 enter 0.30
 assert_contains "J6/running-kept" "Row 1/${RUN_ROWS:-x} "
 send "F" 0.20
@@ -1397,11 +1416,11 @@ key Tab
 assert_contains "J6/curve-title"  "amount · share of the sum, largest rows first · 2,000 rows · 58 empty"
 assert_contains "J6/curve-state"  "Share curve | p50 21.97"
 send "3" 0.20
-assert_contains "J6/curve-1pc"    "the top 1.0% of rows (20) hold 30.7% of the sum · they are ≥ 737.54"
+assert_contains "J6/curve-1pc"    "the top 1.0% of rows with a value (20) hold 30.7% of the sum · they are ≥ 737.54"
 send "1" 0.20
-assert_contains "J6/curve-0.1pc"  "the top 0.1% of rows (2) hold 15.0% of the sum · they are ≥ 2,451.63"
+assert_contains "J6/curve-0.1pc"  "the top 0.1% of rows with a value (2) hold 15.0% of the sum · they are ≥ 2,451.63"
 send "xym+" 0.20
-assert_contains "J6/curve-stays"  "the top 0.1% of rows (2) hold 15.0% of the sum"
+assert_contains "J6/curve-stays"  "the top 0.1% of rows with a value (2) hold 15.0% of the sum"
 send "l" 0.20
 assert_not_contains "J6/curve-moved" "they are ≥ 2,451.63"
 send "3" 0.20
@@ -1410,7 +1429,7 @@ send "3" 0.20
 drop_buffers
 send "Y" 0.30
 assert_buffer_contains "J6/Y-title"    "amount · share of the sum, largest rows first"
-assert_buffer_contains "J6/Y-sentence" "the top 1.0% of rows (20) hold 30.7% of the sum · they are ≥ 737.54"
+assert_buffer_contains "J6/Y-sentence" "the top 1.0% of rows with a value (20) hold 30.7% of the sum · they are ≥ 737.54"
 if clip_text | grep -q "Esc  Close"; then bad "J6/Y-no-keys" "the key bar was copied"; else ok "J6/Y-no-keys"; fi
 assert_contains "J6/Y-says"       "Copied the chart as text, [0-9]* lines"
 drop_buffers
@@ -1426,7 +1445,7 @@ send "F" 0.20
 
 # J6-8: the chart opens again on the share curve, on its cut.
 send "p" 0.40
-assert_contains "J6/curve-reopen" "the top 1.0% of rows (20) hold 30.7% of the sum"
+assert_contains "J6/curve-reopen" "the top 1.0% of rows with a value (20) hold 30.7% of the sum"
 key Tab
 assert_contains "J6/curve-back"   "Histogram · [0-9]* bins"
 
@@ -1435,7 +1454,7 @@ rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
 sleep 0.3
 key Tab
 key Tab
-assert_contains "J6/100-curve"    "the top 1.0% of rows (20) hold 30.7% of the sum"
+assert_contains "J6/100-curve"    "the top 1.0% of rows with a value (20) hold 30.7% of the sum"
 assert_contains "J6/100-keys"     "Esc  Close"
 esc
 send "hhhh" 0.15          # created: rows per 6 hours at this width, the latest at 18:00
@@ -2476,6 +2495,16 @@ enter 0.30
 send "s" 0.25
 assert_contains "CUT3/narrow-count" " Row 1/19 of 100 rows (19.0%) | Col 10/12 | "
 assert_contains "CUT3/narrow-cut"   "| first 100 rows only"
+# The chart, the info box and the column list of the cut result say so too.
+send "p" 0.40
+assert_contains "CUT3/chart-cut"    "^ Histogram.* | first 100 rows only *$"
+esc
+send "e" 0.30
+assert_contains "CUT3/info-cut"     "these rows  first 100 rows"
+esc
+send "i" 0.30
+assert_contains "CUT3/list-cut"     "Columns · 19 rows · first 100 rows only"
+esc
 # The next result is not partial unless it says so, and its history starts afresh.
 assert_ctl "CUT4/open-whole" '"partial":false' open "{\"path\":\"$ORDERS_PATH\"}"
 assert_not_contains "CUT4/no-notice" "rows only"
@@ -2508,12 +2537,14 @@ assert_tab() {
 start_app "--socket-name $TAB_NAME --title first --at 10:00:05 tests/fixtures/orders.csv"
 # TAB1: one tab that is not pinned shows no strip: the table title is the top line.
 assert_tab "TAB1/one-tab" '"active":0,"tabs":[{"at":"10:00:05"' tabs
-cap | head -1 | grep -q "orders.csv" && ok "TAB1/no-strip" || bad "TAB1/no-strip" "the first line is not the table title"
+# The frame shows the title given with --title, not the file.
+cap | head -1 | grep -q "╭ first ─" && ok "TAB1/no-strip" || bad "TAB1/no-strip" "the first line is not the table title"
 
 # TAB2: a new table replaces the tab that is not pinned.
 assert_tab "TAB2/open-replaces" '"title":"second"' open "{\"path\":\"$SMALL\",\"title\":\"second\"}"
 assert_tab "TAB2/still-one" '"index":0,"partial":false,"pinned":false' tabs
 assert_not_contains "TAB2/no-strip-yet" "● "
+cap | head -1 | grep -q "╭ second ─" && ok "TAB2/frame-title" || bad "TAB2/frame-title" "the frame does not show the title given to open"
 
 # TAB3: P pins, the strip appears, and the next table opens beside the pinned one.
 send "P" 0.20

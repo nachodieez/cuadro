@@ -31,25 +31,63 @@ pub fn literal(value: &str, bare: bool) -> String {
     }
 }
 
+/// A value of a date or date-with-time column as a typed literal: `DATE '2026-03-14'`,
+/// `TIMESTAMP '2026-03-14 19:15:00.000'`. A value that does not start with a date stays
+/// in quotes.
+pub fn date_literal(value: &str) -> String {
+    let date = value.get(..10).is_some_and(crate::app::is_date_text);
+    match (date, value.len()) {
+        (true, 10) => format!("DATE '{value}'"),
+        (true, _) => format!("TIMESTAMP '{}'", value.replace('\'', "''")),
+        (false, _) => literal(value, false),
+    }
+}
+
 /// What a column is, for writing a condition on it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     /// Numbers and true/false: values go bare.
     Number,
+    /// Dates, with or without a time: values go as typed literals.
+    Date,
     /// Everything else: values go in quotes.
     Text,
+}
+
+impl Kind {
+    /// The kind of a column of this type.
+    pub fn of(dtype: &polars::prelude::DataType) -> Kind {
+        use polars::prelude::DataType;
+        if dtype.is_primitive_numeric()
+            || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean)
+        {
+            Kind::Number
+        } else if matches!(dtype, DataType::Date | DataType::Datetime(_, _)) {
+            Kind::Date
+        } else {
+            Kind::Text
+        }
+    }
+
+    /// A value of a column of this kind, as SQL reads it.
+    pub fn literal(self, value: &str) -> String {
+        match self {
+            Kind::Number => literal(value, true),
+            Kind::Date => date_literal(value),
+            Kind::Text => literal(value, false),
+        }
+    }
 }
 
 /// One filter as a SQL condition. `column` is how the column is written in SQL (see
 /// [`column_expr`]). Returns `None` for a filter that has no SQL form.
 pub fn condition(column: &str, query: &str, kind: Kind) -> Option<String> {
-    let bare = kind == Kind::Number;
     if let Some(list) = parse_value_list(query) {
         let values: Vec<String> = list
             .values
             .iter()
             .flatten()
-            .map(|v| literal(v, bare))
+            .map(|v| kind.literal(v))
             .collect();
         let has_null = list.values.iter().any(Option::is_none);
         let listed = format!("({})", values.join(", "));
@@ -72,8 +110,8 @@ pub fn condition(column: &str, query: &str, kind: Kind) -> Option<String> {
             "{column} IS {}NULL",
             if op == "=" { "" } else { "NOT " }
         )),
-        "=" => Some(format!("{column} = {}", literal(rest, bare))),
-        "!=" => Some(format!("{column} <> {}", literal(rest, bare))),
+        "=" => Some(format!("{column} = {}", kind.literal(rest))),
+        "!=" => Some(format!("{column} <> {}", kind.literal(rest))),
         // A date, as a chart's period keeps it: a typed literal.
         ">" | "<" | ">=" | "<=" if crate::app::is_date_text(rest) => Some(format!(
             "{column} {op} {} '{rest}'",
@@ -88,7 +126,7 @@ pub fn condition(column: &str, query: &str, kind: Kind) -> Option<String> {
         _ if !rest.is_empty() => {
             let text = match kind {
                 Kind::Text => column.to_string(),
-                Kind::Number => format!("CAST({column} AS varchar)"),
+                Kind::Number | Kind::Date => format!("CAST({column} AS varchar)"),
             };
             Some(format!("regexp_like({text}, {})", literal(rest, false)))
         }
@@ -215,6 +253,46 @@ mod tests {
             condition("id", "99", n).unwrap(),
             "regexp_like(CAST(id AS varchar), '99')"
         );
+    }
+
+    #[test]
+    fn values_of_a_date_column_are_typed_literals() {
+        let d = Kind::Date;
+        assert_eq!(
+            condition("day", "= 2026-03-14", d).unwrap(),
+            "day = DATE '2026-03-14'"
+        );
+        assert_eq!(
+            condition("ordered_at", "= 2026-03-14 19:15:00.000", d).unwrap(),
+            "ordered_at = TIMESTAMP '2026-03-14 19:15:00.000'"
+        );
+        assert_eq!(
+            condition("ordered_at", "!= 2026-03-14 19:15:00.000", d).unwrap(),
+            "ordered_at <> TIMESTAMP '2026-03-14 19:15:00.000'"
+        );
+        assert_eq!(
+            condition("day", r#"in ["2026-03-14","2026-03-15"]"#, d).unwrap(),
+            "day IN (DATE '2026-03-14', DATE '2026-03-15')"
+        );
+        assert_eq!(
+            condition("day", r#"not in ["2026-03-14"]"#, d).unwrap(),
+            "(day NOT IN (DATE '2026-03-14') OR day IS NULL)"
+        );
+        assert_eq!(
+            condition("day", r#"in ["2026-03-14",null]"#, d).unwrap(),
+            "(day IN (DATE '2026-03-14') OR day IS NULL)"
+        );
+        assert_eq!(condition("day", "= (null)", d).unwrap(), "day IS NULL");
+        assert_eq!(
+            condition("day", ">= 2026-03-14", d).unwrap(),
+            "day >= DATE '2026-03-14'"
+        );
+        // A pattern reads the date as text.
+        assert_eq!(
+            condition("ordered_at", "^2026-03-14", d).unwrap(),
+            "regexp_like(CAST(ordered_at AS varchar), '^2026-03-14')"
+        );
+        assert_eq!(Kind::of(&polars::prelude::DataType::Date), Kind::Date);
     }
 
     #[test]

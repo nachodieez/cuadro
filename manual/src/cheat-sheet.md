@@ -25,7 +25,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>b</kbd> | Make the column a group key |
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
-| <kbd>p</kbd> | Chart: a histogram of a number column, bars of a text column, rows per day of a date column; on a block, the chart of the two columns |
+| <kbd>p</kbd> | Chart: a histogram of a number column (bars when its kind is a category, a flag or an id), bars of a text column, rows per day of a date column; on a block, the chart of the two columns |
 | <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind. With a filter on: these rows beside all rows |
 | <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin |
 | <kbd>H</kbd> | Hide this column |

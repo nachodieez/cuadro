@@ -98,6 +98,42 @@ pub fn density_ramp(theme: &Theme) -> [Color; 4] {
     ]
 }
 
+/// The relative luminance of a colour (WCAG), from 0 for black to 1 for white.
+pub fn luminance(c: Color) -> f64 {
+    let Color::Rgb(r, g, b) = c else {
+        return 0.5;
+    };
+    let lin = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/// The contrast of two colours (WCAG), from 1 to 21.
+pub fn contrast(a: Color, b: Color) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// The shades of a grid, from a little to the most: the background mixed with the
+/// theme's info colour at rising strengths, so their luminance moves one way (darker for
+/// more on a light background, brighter on a dark one). The strongest is the strongest
+/// mix on which the text still reads at 4.5:1; the others are a quarter, a half and
+/// three quarters of it.
+pub fn shade_ramp(theme: &Theme) -> [Color; 4] {
+    let strongest = (0..=100)
+        .map(|i| i as f64 / 100.0)
+        .take_while(|&t| contrast(theme.fg, mix(theme.bg, theme.info, t)) >= 4.5)
+        .last()
+        .unwrap_or(0.0);
+    [1.0, 2.0, 3.0, 4.0].map(|k| mix(theme.bg, theme.info, strongest * k / 4.0))
+}
+
 /// The step of the ramp for a cell holding `count` points when the fullest holds `max`.
 pub fn density_level(count: u32, max: u32) -> usize {
     if count <= 1 || max <= 1 {
@@ -110,6 +146,46 @@ pub fn density_level(count: u32, max: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shades_of_a_grid_move_one_way_and_keep_the_numbers_readable() {
+        for theme in crate::theme::list_themes() {
+            let ramp = shade_ramp(theme);
+            let lum: Vec<f64> = std::iter::once(theme.bg)
+                .chain(ramp)
+                .map(luminance)
+                .collect();
+            let up = lum[1] > lum[0];
+            for w in lum.windows(2) {
+                // One way, and each step a visible one.
+                assert_eq!(w[1] > w[0], up, "{}: {lum:?}", theme.name);
+                assert!((w[1] - w[0]).abs() > 0.002, "{}: {lum:?}", theme.name);
+            }
+            for shade in ramp {
+                let c = contrast(theme.fg, shade);
+                assert!(c >= 4.5, "{}: {c}", theme.name);
+            }
+            // Darker for more on a light background, brighter on a dark one.
+            assert_eq!(up, luminance(theme.bg) < 0.5, "{}", theme.name);
+        }
+        // Catppuccin Mocha and Latte, as the dark and the light appearance show them.
+        let mocha = crate::theme::list_themes()
+            .iter()
+            .find(|t| t.name == "mocha")
+            .unwrap();
+        let lum = |c: Color| match c {
+            Color::Rgb(r, g, b) => {
+                (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64).round() as u8
+            }
+            _ => 0,
+        };
+        assert_eq!(shade_ramp(mocha).map(lum), [46, 61, 76, 92]);
+        let latte = crate::theme::list_themes()
+            .iter()
+            .find(|t| t.name == "latte")
+            .unwrap();
+        assert_eq!(shade_ramp(latte).map(lum), [229, 217, 205, 194]);
+    }
 
     #[test]
     fn bars_are_full_blocks_under_a_partial_top() {

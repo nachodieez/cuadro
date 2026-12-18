@@ -166,6 +166,7 @@ impl Tabs {
         let title: String = title.trim().chars().take(MAX_TITLE).collect();
         match self.tabs.get_mut(index) {
             Some(tab) if !title.is_empty() => {
+                tab.app.title = Some(title.clone());
                 tab.title = title;
                 true
             }

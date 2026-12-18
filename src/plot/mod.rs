@@ -213,6 +213,9 @@ pub struct Kept {
     /// The text column `b` picked (`Some(None)`: none), for a scatter's colours or a
     /// time series' lines.
     pub by: Option<Option<String>>,
+    /// The kind of the column when `p` opened the chart: a chart left under another
+    /// kind (before `t`) does not come back in its place.
+    pub as_kind: Option<crate::kind::Kind>,
 }
 
 /// The open chart and how every chart was last left. Lives in `App::plot`.
@@ -226,6 +229,30 @@ impl PlotState {
     /// Open a chart of `kind`, as it was left the last time.
     pub fn open(&mut self, kind: Kind) {
         self.open_with(kind, None);
+    }
+
+    /// Open `p`'s chart of a number column whose kind is `as_kind`: as it was left
+    /// under that kind, or fresh; bars of an id open on "values by rows".
+    pub fn open_as(&mut self, kind: Kind, as_kind: crate::kind::Kind) {
+        let kept = self
+            .kept
+            .get(&kind.key())
+            .filter(|k| k.as_kind.map_or(true, |a| a == as_kind))
+            .cloned();
+        let kept = kept.unwrap_or_else(|| Kept {
+            view: usize::from(
+                as_kind == crate::kind::Kind::Id && matches!(kind, Kind::Bars { .. }),
+            ),
+            seen: as_kind == crate::kind::Kind::Id,
+            ..Kept::default()
+        });
+        self.chart = Some(Chart::new(
+            kind,
+            Kept {
+                as_kind: Some(as_kind),
+                ..kept
+            },
+        ));
     }
 
     /// Open a chart of `kind` as it was left, measuring `measure` when one is given.
@@ -359,6 +386,9 @@ impl Picker {
 
 pub struct Chart {
     pub kind: Kind,
+    /// The number columns whose kind is id (the guess or `t`): never summed, so `m`
+    /// leaves them out and `v` onto one from bars says why. Set by the caller.
+    pub ids: Vec<String>,
     pub log_x: bool,
     pub log_y: bool,
     /// Steps of `+` (up) and `-` (down) from the automatic bins.
@@ -421,6 +451,8 @@ pub struct Chart {
     grid_window: ((usize, usize), (usize, usize)),
     /// Whether the chart was open before (see [`Kept::seen`]).
     seen: bool,
+    /// The kind of the column `p` opened it for (see [`Kept::as_kind`]).
+    as_kind: Option<crate::kind::Kind>,
     /// The key of the chart as it was opened, before `b` changed it: how it is left
     /// is kept under this name too.
     origin: String,
@@ -502,6 +534,7 @@ impl Chart {
             grid_numbers: None,
             grid_window: ((0, 0), (0, 0)),
             seen: kept.seen,
+            as_kind: kept.as_kind,
             origin,
             asked_by: kept.by,
             by,
@@ -509,6 +542,7 @@ impl Chart {
             ranges: None,
             rank: None,
             boxsel: None,
+            ids: Vec::new(),
         }
     }
 
@@ -528,6 +562,7 @@ impl Chart {
             cell: self.cell.clone(),
             seen: true,
             by: self.asked_by.clone(),
+            as_kind: self.as_kind,
         }
     }
 
@@ -703,7 +738,12 @@ impl Chart {
     /// The share curve of the histogram's column, or why there is none.
     fn curve(&mut self) -> Option<&Result<curve::Curve, String>> {
         if self.curve.is_none() {
-            let curve = curve::curve(&self.sample()?.sorted);
+            let sample = self.sample()?;
+            let empty = sample.empty;
+            let curve = curve::curve(&sample.sorted).map(|mut c| {
+                c.empty = empty;
+                c
+            });
             self.curve = Some(curve);
         }
         self.curve.as_ref()
@@ -1243,6 +1283,10 @@ impl Chart {
                 Outcome::Stay
             }
             Pick::Versus => match cross(view, self.kind.first(), &name) {
+                // Bars would sum the ids: nothing is drawn, the list stays.
+                Ok((_, Some(Measure::Sum(s)))) if self.ids.contains(&s) => Outcome::Say(format!(
+                    " ✗ {s} is an id: a sum of ids says nothing · pick a measure "
+                )),
                 Ok((kind, measure)) => {
                     self.picker = None;
                     self.request = Some(Request::Open(kind, measure));
@@ -1572,7 +1616,7 @@ impl Chart {
         }
         let names: Vec<String> = data::number_columns(view)
             .into_iter()
-            .filter(|n| n != col)
+            .filter(|n| n != col && !self.ids.contains(n))
             .collect();
         if names.is_empty() {
             return Outcome::Say(" ✗ No number column to measure ".to_string());
@@ -1862,10 +1906,11 @@ impl Chart {
                     Some(Err(why)) => return Err(why.clone()),
                     None => return Err(none()),
                 };
+                let of_rows = format!("share of {}", scale::rows_base(curve.empty));
                 let header = [
                     "top",
                     "rows",
-                    "share of rows",
+                    of_rows.as_str(),
                     "at or above",
                     "share of the sum",
                 ];
@@ -1894,7 +1939,8 @@ impl Chart {
             Kind::Histogram { col } => {
                 let running = self.on("Running total");
                 let bins = self.bins().cloned().ok_or_else(none)?;
-                let mut header = vec![col, "rows".into(), "share of rows".into()];
+                let of_rows = format!("share of {}", scale::rows_base(bins.empty));
+                let mut header = vec![col, "rows".into(), of_rows];
                 if running {
                     header.push("rows so far".into());
                     header.push("share so far".into());
@@ -2186,26 +2232,56 @@ impl Chart {
                 ]
             };
         }
+        // A view that says why it is not drawn offers only the keys that do something
+        // there: another view, another column, another measure, and out.
+        let refused_grid = match (&self.kind, &self.data) {
+            (Kind::Grid { .. }, Some(Ok(Data::Grid(x)))) if self.view != 0 => {
+                grid::no_shares(&self.measure, x, self.grid_numbers.as_ref()).is_some()
+            }
+            _ => false,
+        };
+        let refused_curve = self.on("Share curve") && matches!(self.curve, Some(Err(_)));
+        if self.problem().is_some() || refused_curve || refused_grid {
+            let mut keys = Vec::new();
+            if refused_grid {
+                keys.push(("m", "Measure", 8));
+            }
+            if refused_curve {
+                keys.push(("Tab", "Histogram", 8));
+            } else if refused_grid {
+                keys.push(("Tab", "Next view", 8));
+            }
+            keys.push(("v", "Versus", 8));
+            if self.back.is_some() {
+                keys.push(("Esc", "Back", 10));
+                keys.push(("p", "Close", 6));
+            } else {
+                keys.push(("Esc", "Close", 10));
+            }
+            return keys;
+        }
+        // The rank: what opens another chart or view (v, Tab, m, b) stays in a narrow
+        // pane; moving, going to a row, the order and copying go first.
         let mut keys = match self.kind {
             Kind::Histogram { .. } if self.on("Share curve") => vec![
-                ("h l", "Move", 9),
-                ("1-9", "Top 0.1% to 50%", 8),
+                ("h l", "Move", 1),
+                ("1-9", "Top 0.1% to 50%", 5),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("Tab", "Histogram", 7),
-                ("v", "Versus", 4),
+                ("o", "Go to row", 2),
+                ("Tab", "Histogram", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Histogram { .. } => vec![
-                ("h l", "Bin", 9),
+                ("h l", "Bin", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("> <", "Tail", 6),
+                ("o", "Go to row", 2),
+                ("> <", "Tail", 5),
                 if self.on("Running total") {
-                    ("x", "Log X", 7)
+                    ("x", "Log X", 6)
                 } else {
-                    ("x y", "Log X/Y", 7)
+                    ("x y", "Log X/Y", 6)
                 },
-                ("+ -", "Bins", 5),
+                ("+ -", "Bins", 4),
                 (
                     "Tab",
                     if self.on("Running total") {
@@ -2213,9 +2289,9 @@ impl Chart {
                     } else {
                         "Running total"
                     },
-                    6,
+                    8,
                 ),
-                ("v", "Versus", 4),
+                ("v", "Versus", 8),
             ],
             Kind::Scatter { .. } if self.boxsel.is_some() => {
                 return vec![
@@ -2225,74 +2301,74 @@ impl Chart {
                 ]
             }
             Kind::Scatter { .. } if self.on("Median in ranges") => vec![
-                ("h l", "Range", 9),
+                ("h l", "Range", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("x y", "Log X/Y", 7),
-                ("Tab", "Points", 6),
-                ("v", "Versus", 4),
+                ("o", "Go to row", 2),
+                ("x y", "Log X/Y", 6),
+                ("Tab", "Points", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Scatter { .. } => vec![
-                ("h j k l", "Point", 9),
-                ("Enter", "Go to row", 8),
+                ("h j k l", "Point", 1),
+                ("Enter", "Go to row", 9),
                 ("V", "Box", 6),
-                ("b", "Colour by", 5),
-                ("x y", "Log X/Y", 7),
-                ("Tab", "Medians", 6),
-                ("v", "Versus", 4),
+                ("b", "Colour by", 8),
+                ("x y", "Log X/Y", 5),
+                ("Tab", "Medians", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Timeline { .. } if self.on("Weekday by hour") => vec![
-                ("h l", "Hour", 9),
-                ("j k", "Day", 9),
-                ("o", "Go to row", 6),
-                ("Tab", "Over time", 7),
-                ("b", "Split by", 4),
-                ("v", "Versus", 4),
+                ("h l", "Hour", 1),
+                ("j k", "Day", 1),
+                ("o", "Go to row", 2),
+                ("Tab", "Over time", 8),
+                ("b", "Split by", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Timeline { .. } => {
                 let counts = self.timeline().map_or(true, |t| t.counts);
                 let mut keys = vec![
-                    ("h l", "Time", 9),
-                    ("g G", "First / last", 5),
-                    ("Enter", "Filter", 8),
-                    ("o", "Go to row", 6),
+                    ("h l", "Time", 1),
+                    ("g G", "First / last", 1),
+                    ("Enter", "Filter", 9),
+                    ("o", "Go to row", 2),
                 ];
                 if counts {
                     keys.push(("+ -", "Step", 6));
                 }
                 match self.view_name() {
-                    Some("Rows") => keys.push(("Tab", "Shares", 7)),
-                    Some("Share of the period") => keys.push(("Tab", "Rows", 7)),
-                    Some("Rows over time") => keys.push(("Tab", "Weekday × hour", 7)),
+                    Some("Rows") => keys.push(("Tab", "Shares", 8)),
+                    Some("Share of the period") => keys.push(("Tab", "Rows", 8)),
+                    Some("Rows over time") => keys.push(("Tab", "Weekday × hour", 8)),
                     _ => {}
                 }
                 if !self.on("Share of the period") {
                     keys.push(("y", "Log Y", 5));
                 }
-                keys.push(("b", "Split by", 4));
-                keys.push(("v", "Versus", 4));
+                keys.push(("b", "Split by", 8));
+                keys.push(("v", "Versus", 8));
                 keys
             }
             Kind::Bars { .. } if self.on("Values by rows") => vec![
-                ("j k", "Line", 9),
+                ("j k", "Line", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("Tab", "Bars", 7),
-                ("v", "Versus", 4),
+                ("o", "Go to row", 2),
+                ("Tab", "Bars", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Bars { .. } => vec![
-                ("j k", "Bar", 9),
+                ("j k", "Bar", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("m", "Measure", 7),
-                ("s", "Sort", 6),
-                ("Tab", "Values by rows", 5),
-                ("v", "Versus", 4),
+                ("o", "Go to row", 2),
+                ("m", "Measure", 8),
+                ("s", "Sort", 2),
+                ("Tab", "Values by rows", 8),
+                ("v", "Versus", 8),
             ],
             Kind::Boxes { .. } => vec![
-                ("j k", "Value", 9),
+                ("j k", "Value", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
+                ("o", "Go to row", 2),
                 (
                     "Tab",
                     if self.view == 0 {
@@ -2300,16 +2376,16 @@ impl Chart {
                     } else {
                         "Boxes"
                     },
-                    7,
+                    8,
                 ),
                 ("x", "Log X", 6),
-                ("v", "Versus", 4),
+                ("v", "Versus", 8),
             ],
             Kind::Grid { .. } => vec![
-                ("h j k l", "Cell", 9),
+                ("h j k l", "Cell", 1),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 3),
-                ("m", "Measure", 7),
+                ("o", "Go to row", 2),
+                ("m", "Measure", 8),
                 (
                     "Tab",
                     match self.view {
@@ -2318,9 +2394,9 @@ impl Chart {
                         2 => "Share of all",
                         _ => "Values",
                     },
-                    6,
+                    8,
                 ),
-                ("v", "Versus", 4),
+                ("v", "Versus", 8),
             ],
         };
         keys.push(("Y M", "Copy", 2));
@@ -2786,12 +2862,12 @@ impl Chart {
         let y = inner.bottom() - 1;
         if running {
             let sentence = bins.running(cursor);
-            let (share, rest) = sentence.split_once(" of rows").unwrap_or((&sentence, ""));
+            let (share, rest) = sentence.split_once(" of ").unwrap_or((&sentence, ""));
             let bold = Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD);
             let x = draw::put(buf, inner, inner.x + 1, y, share, bold);
-            let rest = format!(" of rows{rest}");
+            let rest = format!(" of {rest}");
             draw::put(buf, inner, x, y, &rest, Style::default().fg(theme.fg));
             return;
         }
@@ -2926,7 +3002,7 @@ impl Chart {
     /// The grid of weekday by hour: seven lines, 24 columns, each cell shaded by its
     /// rows against the fullest cell.
     fn render_week(&mut self, buf: &mut Buffer, inner: Rect, theme: &Theme) {
-        let Some(week) = self.timeline().map(timeline::week) else {
+        let Some((week, empty)) = self.timeline().map(|t| (timeline::week(t), t.empty)) else {
             return;
         };
         if self.grid.is_none() {
@@ -2964,7 +3040,9 @@ impl Chart {
             let x = x0 + hour as u16 * cw;
             draw::put(buf, inner, x, inner.y, &label, dim);
         }
-        let ramp = draw::density_ramp(theme);
+        // The grid's shades, under glyphs as dense as the share.
+        let ramp = draw::shade_ramp(theme);
+        let shade = |level: usize| Style::default().fg(theme.info).bg(ramp[level - 1]);
         for (d, name) in timeline::WEEKDAYS.iter().enumerate() {
             let y = top + d as u16 * rh;
             let here_line = d == gd;
@@ -2983,11 +3061,7 @@ impl Chart {
                     n => ((n * 4).div_ceil(max)).clamp(1, 4),
                 };
                 let symbol = SHADES[level];
-                let mut style = if level == 0 {
-                    dim
-                } else {
-                    Style::default().fg(ramp[level - 1])
-                };
+                let mut style = if level == 0 { dim } else { shade(level) };
                 if (d, hour) == (gd, gh) {
                     style = Style::default().fg(theme.accent).bg(theme.bg_sel);
                 }
@@ -3007,7 +3081,7 @@ impl Chart {
         let key_y = top + 7 * rh + 1 - (rh - filled);
         let mut x = draw::put(buf, inner, inner.x + 1, key_y, "· none", dim) + 2;
         let mut below = 0;
-        for level in 1..=4 {
+        for (level, symbol) in SHADES.iter().enumerate().skip(1) {
             let upto = max * level / 4;
             if upto <= below {
                 continue;
@@ -3020,8 +3094,7 @@ impl Chart {
             if level == 4 {
                 text += " rows";
             }
-            let shade = Style::default().fg(ramp[level - 1]);
-            x = draw::put(buf, inner, x, key_y, SHADES[level], shade);
+            x = draw::put(buf, inner, x, key_y, symbol, shade(level));
             x = draw::put(buf, inner, x + 1, key_y, &text, dim) + 2;
             below = upto;
         }
@@ -3033,7 +3106,12 @@ impl Chart {
             gh,
             (gh + 1) % 24
         );
-        let rest = format!("   {} · {} of rows", rows(n), scale::share(n, week.total));
+        let rest = format!(
+            "   {} · {} of {}",
+            rows(n),
+            scale::share(n, week.total),
+            scale::rows_base(empty)
+        );
         let y = inner.bottom() - 1;
         let x = draw::put(
             buf,
@@ -3974,9 +4052,10 @@ impl Chart {
         let (c0, cn) = grid::window(&slots, room, c_from, cc);
         let (r0, rn) = grid::window(&vec![1; tr + 1], lines_room as u16, r_from, cr);
 
-        // The shades: the theme's density colours laid over the background.
-        let ramp = draw::density_ramp(theme);
-        let tint = |level: usize| draw::mix(theme.bg, ramp[level - 1], 0.35);
+        // The shades: the background mixed with one colour of the theme, stronger for
+        // more, the numbers readable on each.
+        let ramp = draw::shade_ramp(theme);
+        let tint = |level: usize| ramp[level - 1];
         let shown = |r: usize, c: usize| -> Option<f64> {
             match show {
                 grid::Show::Value => grid::amount(measure, x, numbers, r, c),

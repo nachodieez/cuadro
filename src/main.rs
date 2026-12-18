@@ -529,8 +529,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let mut app = App::new(df, title.clone(), theme);
+    app.title = cli.title.clone();
     let tab_title = cli.title.unwrap_or_else(|| tabs::title_of(&title));
-    let mut app = App::new(df, title, theme);
     app.autofit_all_columns();
     let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
     app.status = warning;

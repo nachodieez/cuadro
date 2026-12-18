@@ -6,9 +6,16 @@ the cursor, whatever it holds:
 
 | Column | Chart |
 |---|---|
-| A number | Histogram |
+| A number read as a measure | Histogram |
+| A number read as a category or a flag | Bars: the rows of each value |
+| A number read as an id | Bars, opened on "values by rows" |
 | A text, or true and false | Bars: the rows of each value |
 | A date | Rows per day (or week, month, hour) |
+
+What a number column is read as is its kind, the one the
+[info box](moving-around.md#a-quick-look-at-a-column) shows: cuadro's guess, or the one you chose
+there with <kbd>t</kbd>. So <kbd>t</kbd> decides the chart too: a column of item counts
+switched to a category draws bars, and back to a measure a histogram again.
 
 From inside any chart, <kbd>v</kbd> brings in a second column, and the chart becomes
 the cross of the two. The first column is the one the chart was opened on:
@@ -31,7 +38,7 @@ scatter by its values, or splits a time series into a line per value.
 |---|---|
 | <kbd>v</kbd> | Versus: pick a second column from a list |
 | <kbd>b</kbd> | By: colour a scatter, or split a time series, by a text column |
-| <kbd>m</kbd> | Measure: what a bar or a cell counts. Rows, then the sum, mean or median of a number column |
+| <kbd>m</kbd> | Measure: what a bar or a cell counts. Rows, then the sum, mean or median of a number column. A column read as an id is not offered: a sum of ids says nothing, and <kbd>v</kbd> from bars onto one says so |
 | <kbd>Enter</kbd> | Keep what the cursor is on: a bin, a bar, a value, a cell, a period. Adds ordinary filters and closes |
 | <kbd>o</kbd> | Go to a row of what the cursor is on, without filtering |
 | <kbd>Tab</kbd> | Another view of the same columns, where a chart has one |
@@ -74,6 +81,9 @@ values are spread: one bar per range of values (a bin), as tall as the rows in i
   values.
 - The bottom line of the chart reads the bin under the cursor: its range, its rows
   and their share, and the rows at or above it.
+- The shares of the histogram, its running total, its share curve and their tables
+  are of the rows with a value. When some cells are empty, they say so:
+  `74.0% of rows with a value`.
 
 | Key | Does |
 |---|---|
@@ -99,6 +109,9 @@ the cursor:
 ```text
 92.0% of rows (11,408) are at or below 50
 ```
+
+With empty cells in the column, it reads
+`88.6% of the rows with a value (2,521) are below 100`.
 
 A column of whole numbers reads "at or below 49"; a bin of fractions, which stops
 just before its end, reads "below 50". <kbd>Enter</kbd> keeps those rows (`< 50`).
@@ -188,8 +201,9 @@ have 1 row, 2 rows, 3 rows and so on.
 ```
 
 When there are more counts than fit (or more than 12), they are put in ranges: 1, 2,
-3, 4, 5 to 9, 10 to 19, 20 to 49, 50 to 99, 100 to 199 and so on, and the last line
-reads `100 or more rows` when even those do not fit. The bottom line reads the line
+3, 4, 5 to 9, 10 to 19, 20 to 49, 50 to 99, 100 to 199 and so on. The last range ends
+at the largest count there is (`50 to 94 rows`), and reads `100 or more rows` when
+even those do not fit. The bottom line reads the line
 under the cursor:
 
 ```text
@@ -222,7 +236,8 @@ total        685      410       176      161         68   1,500
 - Up to 12 values each way are drawn, the ones with the most rows; the rest are one
   `other` line or column. The title says when values were folded:
   `city: top 12 of 173 values`.
-- Each cell is shaded by its value, darker for more, in quarters of the fullest cell; a
+- Each cell is shaded by its value, stronger for more (darker on a light theme,
+  brighter on a dark one), in quarters of the fullest cell; a
   key under the grid says what each shade stands for. The totals and `other` are not
   shaded: they are not one value to compare.
 - Columns are as wide as their values and names. When the grid is wider than the pane,
@@ -323,8 +338,8 @@ of the first, with a band from p25 to p75 (`░`). On skewed data this shows whe
 grows with the other better than the dots do.
 
 The ranges are the histogram's bins of the first number (round edges, the same log
-scale), joined left to right until each holds at least 10 rows, or one row in fifty
-when there are more than 500; a short last range joins the one before it. The status
+scale), joined left to right until each holds at least 10 rows, or a fiftieth of the rows
+(rounded down) when that is more; a short last range joins the one before it. The status
 line says how many rows each holds at least. The bottom line reads the range under the
 cursor:
 
@@ -398,6 +413,9 @@ The bottom line reads the cell under the cursor:
 ```text
 Tuesday 14:00 to 15:00   1,234 rows · 3.2% of rows
 ```
+
+The share is of the rows with a time; when some are empty, it says
+`of rows with a value`.
 
 | Key | Does |
 |---|---|

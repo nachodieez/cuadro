@@ -568,6 +568,16 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             app.should_quit = true
         }
         Mode::Plot => {
+            // What is an id, for `m` and `v` (never summed), by the kinds the info box uses.
+            if matches!(
+                key.code,
+                event::KeyCode::Char('m' | 'v') | event::KeyCode::Enter
+            ) {
+                let ids = app.number_ids();
+                if let Some(chart) = app.plot.chart.as_mut() {
+                    chart.ids = ids;
+                }
+            }
             let outcome = app.plot.handle_key(key, &app.view, app.view_version);
             plot_outcome(app, outcome);
         }
@@ -763,7 +773,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
 }
 
 /// `p`: what the cursor's column, or the selected block, can be drawn as. A number
-/// column gives a histogram, a text column its bars, a date column its rows over time;
+/// column gives a histogram, or its bars when its kind is a category, a flag or an id
+/// (opened on "values by rows"); a text column its bars, a date column its rows over time;
 /// a block of two columns the chart `v` would draw for them (`plot::cross`), and a
 /// third column of text one line per value. Anything else is said in the status line,
 /// with what works.
@@ -798,12 +809,27 @@ fn open_chart(app: &mut App) {
         [k] if is_label(k) => Kind::Bars {
             col: names[0].clone(),
         },
-        [_] => match data::refusal(&app.view, &names[0]) {
-            Some(why) => return refuse(app, why),
-            None => Kind::Histogram {
-                col: names[0].clone(),
-            },
-        },
+        [_] => {
+            // A number goes by its kind (the guess, or the one chosen with `t`): a
+            // measure draws its histogram, a category, a flag or an id its bars.
+            let as_kind = app.column_kind(block[0]);
+            use crate::kind::Kind as K;
+            if matches!(as_kind, K::Category | K::Flag | K::Id) {
+                let col = names[0].clone();
+                app.plot.open_as(Kind::Bars { col }, as_kind);
+                app.mode = Mode::Plot;
+                return;
+            }
+            match data::refusal(&app.view, &names[0]) {
+                Some(why) => return refuse(app, why),
+                None => {
+                    let col = names[0].clone();
+                    app.plot.open_as(Kind::Histogram { col }, as_kind);
+                    app.mode = Mode::Plot;
+                    return;
+                }
+            }
+        }
         [a, b] if is_number(a) && is_number(b) => Kind::Scatter {
             x: names[0].clone(),
             y: names[1].clone(),
@@ -819,6 +845,9 @@ fn open_chart(app: &mut App) {
             by: find(&is_label),
         },
         [_, _] => match crate::plot::cross(&app.view, &names[0], &names[1]) {
+            Ok((_, Some(crate::plot::Measure::Sum(s)))) if app.number_ids().contains(&s) => {
+                return refuse(app, format!("{s} is an id: a sum of ids says nothing"))
+            }
             Ok((kind, measure)) => {
                 app.plot.open_with(kind, measure);
                 app.mode = Mode::Plot;

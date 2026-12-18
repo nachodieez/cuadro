@@ -20,6 +20,8 @@ pub struct Curve {
     pub desc: Vec<f64>,
     /// `sums[k]` is the sum of the first `k` values; `sums[n]` the whole sum.
     sums: Vec<f64>,
+    /// Rows without a value, left out: the shares of rows say they are of the others.
+    pub empty: usize,
 }
 
 /// The curve of `sorted` (ascending, as a histogram's sample holds them). Says why not
@@ -45,7 +47,11 @@ pub fn curve(sorted: &[f64]) -> Result<Curve, String> {
     if sum <= 0.0 {
         return Err("The share curve needs a sum above zero: every value is zero".to_string());
     }
-    Ok(Curve { desc, sums })
+    Ok(Curve {
+        desc,
+        sums,
+        empty: 0,
+    })
 }
 
 impl Curve {
@@ -111,8 +117,9 @@ impl Curve {
     pub fn sentence(&self, v: f64) -> String {
         let k = self.at_or_above(v);
         format!(
-            "the top {} of rows ({}) hold {} of the sum · they are ≥ {}",
+            "the top {} of {} ({}) hold {} of the sum · they are ≥ {}",
             scale::share(k, self.len()),
+            scale::rows_base(self.empty),
             scale::count(k),
             share_of(self.sums[k], self.total()),
             scale::exact_grouped(v)
@@ -158,6 +165,12 @@ mod tests {
         assert_eq!(
             c.sentence(0.0),
             "the top 100% of rows (10) hold 100% of the sum · they are ≥ 0"
+        );
+        // With rows that have no value, the shares are of the ten that have one.
+        let c = Curve { empty: 3, ..c };
+        assert_eq!(
+            c.sentence(100.0),
+            "the top 10.0% of rows with a value (1) hold 50.0% of the sum · they are ≥ 100"
         );
     }
 

@@ -74,7 +74,9 @@ the list of tabs; the commands above act on the tab that is showing.
 | `quit` | Close the viewer |
 
 `partial` is optional and false when left out; a file opened from the command line is
-partial only with `--partial`. A change made with these commands is one step for <kbd>U</kbd>, so the
+partial only with `--partial`. The charts' status line and the column list's title end
+with the same notice, and the info box heads its second column `first 10,000 rows`
+rather than `all rows`. A change made with these commands is one step for <kbd>U</kbd>, so the
 user can take it back.
 
 Filters use the same conditions as the <kbd>f</kbd> key: see

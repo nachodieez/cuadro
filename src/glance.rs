@@ -564,6 +564,12 @@ impl App {
 
 /// Draws the list over `area` (the table's), as wide as its lines need.
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    // Inside the table's frame: never over its top border and title, or its bottom.
+    let area = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(2),
+        ..area
+    };
     app.refresh_columns_list();
     let rows = app.columns_view.rows;
     let total = app.columns_view.profile.len();
@@ -603,7 +609,12 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
             count(rows)
         )
     };
-    let width_needed = (w.inner.max(width(&title) + 2) + 2) as u16;
+    // A cut result says so last, as the table's status line does.
+    let cut_notice = app
+        .partial
+        .then(|| format!("first {} rows only ", count(app.df.height())));
+    let title_w = width(&title) + cut_notice.as_deref().map_or(0, |c| 2 + width(c));
+    let width_needed = (w.inner.max(title_w + 2) + 2) as u16;
     let height_needed = (total + 3) as u16;
     let (pw, ph) = (width_needed.min(area.width), height_needed.min(area.height));
     let popup = Rect {
@@ -731,13 +742,16 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     }
 
     frame.render_widget(Clear, popup);
+    let title_style = Style::default()
+        .fg(theme.success)
+        .add_modifier(Modifier::BOLD);
+    let mut title = vec![Span::styled(title, title_style)];
+    if let Some(notice) = cut_notice {
+        title.push(Span::styled("· ", title_style));
+        title.push(Span::styled(notice, Style::default().fg(theme.warn)));
+    }
     let mut block = Block::default()
-        .title(title)
-        .title_style(
-            Style::default()
-                .fg(theme.success)
-                .add_modifier(Modifier::BOLD),
-        )
+        .title(Line::from(title))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.info));
@@ -745,6 +759,20 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         block = block.title_bottom(Line::from(format!(" /{query}_ ")).style(plain));
     } else if !query.is_empty() {
         block = block.title_bottom(Line::from(format!(" /{query} ")).style(dim));
+    }
+    // Where the lines on screen are, when they are not all of them.
+    if shown > page {
+        let last = (offset + page).min(shown);
+        block = block.title_bottom(
+            Line::from(format!(
+                " {}–{} of {} ",
+                count(offset + 1),
+                count(last),
+                count(shown)
+            ))
+            .style(dim)
+            .right_aligned(),
+        );
     }
     frame.render_widget(
         Paragraph::new(text)

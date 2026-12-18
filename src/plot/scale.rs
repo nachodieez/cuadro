@@ -369,6 +369,16 @@ pub fn count(n: usize) -> String {
 }
 
 /// A share as a percentage that never reads 0% or 100% unless it is.
+/// What a share of a number column's rows is of: `rows`, or `rows with a value` when
+/// some rows have none (they are left out of the count).
+pub fn rows_base(empty: usize) -> &'static str {
+    if empty > 0 {
+        "rows with a value"
+    } else {
+        "rows"
+    }
+}
+
 pub fn share(part: usize, whole: usize) -> String {
     if whole == 0 {
         return "0%".to_string();

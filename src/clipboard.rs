@@ -108,9 +108,7 @@ pub fn sql_list(
     let mut empty = 0;
     for &col in cols {
         let column = df.get_columns().get(col)?;
-        let dtype = column.dtype();
-        let bare = dtype.is_primitive_numeric()
-            || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean);
+        let kind = crate::sql::Kind::of(column.dtype());
         let s = column.as_materialized_series().slice(first as i64, len);
         let str_s = s.cast(&DataType::String).ok()?;
         for value in str_s.str().ok()?.into_iter() {
@@ -118,10 +116,9 @@ pub fn sql_list(
                 empty += 1;
                 continue;
             };
-            let text = if bare {
-                value.to_string()
-            } else {
-                format!("'{}'", value.replace('\'', "''"))
+            let text = match kind {
+                crate::sql::Kind::Number => value.to_string(),
+                kind => kind.literal(value),
             };
             if seen.insert(text.clone()) {
                 values.push(text);
@@ -328,6 +325,29 @@ mod tests {
         // Two columns: the values of both, in the order met.
         assert_eq!(sql_list(&df, 1..=1, &[0, 1]).unwrap().0, "('bob', 2)");
         assert_eq!(sql_list(&df, 2..=4, &[0]), None);
+    }
+
+    #[test]
+    fn a_sql_list_of_dates_has_typed_literals() {
+        let days = df!["d" => ["2026-03-14", "2026-03-15"]].unwrap();
+        let days = days
+            .lazy()
+            .with_column(col("d").str().to_date(Default::default()))
+            .collect()
+            .unwrap();
+        assert_eq!(
+            sql_list(&days, 0..=1, &[0]).unwrap().0,
+            "(DATE '2026-03-14', DATE '2026-03-15')"
+        );
+        let times = days
+            .lazy()
+            .with_column(col("d").cast(DataType::Datetime(TimeUnit::Milliseconds, None)))
+            .collect()
+            .unwrap();
+        assert_eq!(
+            sql_list(&times, 0..=0, &[0]).unwrap().0,
+            "(TIMESTAMP '2026-03-14 00:00:00.000')"
+        );
     }
 
     #[test]

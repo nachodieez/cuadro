@@ -478,7 +478,8 @@ fn describe(before: &Shape, after: &Shape) -> String {
             .map(|(c, _)| *c)
             .find(|&c| direction_of(&before.sorts, c) != direction_of(&after.sorts, c));
         parts.push(match changed {
-            _ if after.sorts.is_empty() && before.sorts.len() > 1 => "clear sorts".to_string(),
+            // No sort left: `S` (or the last `s`) cleared them, one or several.
+            _ if after.sorts.is_empty() => "clear sorts".to_string(),
             Some(c) => match direction_of(&after.sorts, c) {
                 Some(d) => format!("sort {} {}", after.name(c), arrow(&d)),
                 None => format!("no sort on {}", before.name(c)),
@@ -588,6 +589,9 @@ pub fn share_of_rows(rows: usize, total: usize) -> String {
     };
     let pct = if pct > 0.0 && pct < 0.1 {
         "<0.1%".to_string()
+    } else if rows < total && pct >= 99.95 {
+        // Rows were dropped: never round to all of them.
+        ">99.9%".to_string()
     } else {
         format!("{pct:.1}%")
     };
@@ -658,6 +662,9 @@ pub struct App {
     pub state: TableState,
     pub should_quit: bool,
     pub file_path: String,
+    /// The tab's title when one was given (`--title`, `ctl open` with `title`, a
+    /// rename): the table's frame shows it in place of the file.
+    pub title: Option<String>,
     pub column_widths: Vec<u16>,
     pub mode: Mode,
     pub show_help: bool,
@@ -1124,6 +1131,7 @@ impl App {
             status: None,
             export_path: String::new(),
             partial: false,
+            title: None,
             history: History::default(),
         };
         app.layout.rebuild(column_count);
@@ -1327,7 +1335,9 @@ impl App {
                     AggFunc::Count => col(name).count(),
                     AggFunc::Min => col(name).min(),
                     AggFunc::Max => col(name).max(),
-                    AggFunc::Median => col(name).median(),
+                    // Nearest rank, as the info box and the charts give it: a value of
+                    // the column, never one between two of them.
+                    AggFunc::Median => col(name).quantile(lit(0.5), QuantileMethod::Lower),
                     AggFunc::Distinct => col(name).drop_nulls().n_unique(),
                 };
                 expr.alias(format!("{}_{}", name, func.suffix()))
@@ -2311,7 +2321,7 @@ impl App {
 
     /// The rows of the view as rows of the table as loaded, built the way
     /// [`App::update_filter`] builds the view. `None` while grouped: a row is a group.
-    fn view_row_ids(&self) -> Option<Vec<IdxSize>> {
+    pub(crate) fn view_row_ids(&self) -> Option<Vec<IdxSize>> {
         if self.groupby.active {
             return None;
         }
@@ -2559,13 +2569,11 @@ impl App {
                 .collect()
         };
         let name = self.headers.get(uv.col)?;
-        let dtype = self.view.column(name).ok()?.dtype().clone();
-        let bare = dtype.is_primitive_numeric()
-            || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean);
+        let kind = crate::sql::Kind::of(self.view.column(name).ok()?.dtype());
         let values: Vec<String> = picked
             .into_iter()
             .filter(|v| *v != "(null)")
-            .map(|v| crate::sql::literal(v, bare))
+            .map(|v| kind.literal(v))
             .collect();
         (!values.is_empty()).then(|| (format!("({})", values.join(", ")), values.len()))
     }
@@ -2727,18 +2735,7 @@ impl App {
             self.status = Some(" ✗ No filters to copy: f adds one ".to_string());
             return;
         }
-        let kind_of = |name: &str| {
-            let dtype = self.df.column(name).ok()?.dtype().clone();
-            Some(
-                if dtype.is_primitive_numeric()
-                    || matches!(dtype, DataType::Decimal(_, _) | DataType::Boolean)
-                {
-                    crate::sql::Kind::Number
-                } else {
-                    crate::sql::Kind::Text
-                },
-            )
-        };
+        let kind_of = |name: &str| Some(crate::sql::Kind::of(self.df.column(name).ok()?.dtype()));
         let (text, left_out) =
             crate::sql::where_clause(&self.filter.filters, kind_of, &self.key_columns);
         let copied = self.filter.filters.len() - left_out;

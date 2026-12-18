@@ -15,6 +15,9 @@ once there are two tabs, or once you pin the only one:
 The tab you are looking at is highlighted. `●` marks a pinned tab, followed by
 when its table was made if the sender said so.
 
+The frame of the table shows the tab's name when it was given one (`--title`, `open`
+with a `title`, or a rename); otherwise it shows the file.
+
 ## Pin a table to keep it
 
 | Key | Does |

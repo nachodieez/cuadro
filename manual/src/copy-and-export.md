@@ -69,8 +69,10 @@ The rows you found are often the start of the next query. Two keys copy them in 
 | <kbd>C</kbd> in the [value list](finding-rows.md#unique-values-pick-from-a-list) | The ticked values, or the one under the cursor |
 
 In the list each value comes once, in the order it is first met. Numbers are written
-bare and everything else in single quotes, with a quote inside a value doubled. Empty
-cells are left out, and the bottom line says how many.
+bare, dates as `DATE '2026-03-14'` and dates with a time as
+`TIMESTAMP '2026-03-14 19:15:00.000'`, and everything else in single quotes, with a
+quote inside a value doubled. Empty cells are left out, and the bottom line says how
+many.
 
 The `WHERE` keeps the same rows as the filters on screen:
 
@@ -80,7 +82,9 @@ WHERE region IN ('North', 'South')
   AND regexp_like(customer_name, '^J')
 ```
 
-A filter typed as text (a pattern) becomes `regexp_like`. A filter on a list of
+A filter typed as text (a pattern) becomes `regexp_like`; on a number or a date
+column it reads the value as text, `regexp_like(CAST(ordered_at AS varchar), '^2026-03')`.
+A value of a date column is a typed literal, as in the list. A filter on a list of
 values keeps the empty cells the same way cuadro does: `not in` keeps them, so the
 condition says `OR region IS NULL`. A filter on a column made from a
 [key of a map](maps.md) is written as the map's element, `attrs['plan']`. A filter on a

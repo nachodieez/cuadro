@@ -153,10 +153,43 @@ fn a_measure_gives_real_values_at_nearest_rank() {
     assert_eq!(fact(&f, "Mean").note, "5.5 × the median");
     // A negative value: no share of the sum.
     assert!(f.lines.iter().all(|l| !l.label.starts_with("Top")));
-    let common = fact(&f, "Most common");
-    assert_eq!((common.value.as_str(), common.pct), ("0.0", Some(20.0)));
+    // 0 is the most common value, which the Zero line says; no other value repeats.
+    assert!(f.lines.iter().all(|l| !l.label.starts_with("Most common")));
     // No sum line any more.
     assert!(f.lines.iter().all(|l| l.label != "Sum"));
+}
+
+#[test]
+fn when_zero_is_the_most_common_the_last_line_gives_the_next() {
+    // 0 three times, 5 twice, 7 and -2 once: the Zero line says 0, the last line 5.
+    let series = Series::new("n".into(), [0i64, 0, 0, 5, 5, 7, -2]);
+    let f = facts(&series, Kind::Measure);
+    assert!(f.lines.iter().all(|l| l.label != "Most common"));
+    let next = fact(&f, "Most common, not 0");
+    assert_eq!((next.value.as_str(), next.pct), ("5", Some(200.0 / 7.0)));
+    assert_eq!(next.action, Action::Filter("= 5".into()));
+    // These rows against all rows: the same line in both columns. Rows without the
+    // -2 and the 7 still have 0 most common; all rows give 5 too.
+    let mut app = app_of(df!("n" => [0i64, 0, 0, 5, 5, 7, -2]).unwrap());
+    app.add_filter("n", ">= 0").unwrap();
+    type_keys(&mut app, "e");
+    let info = app.info.open.as_ref().unwrap();
+    let last = line(&info.lines, "Most common, not 0");
+    assert_eq!(
+        (last.fact.value.as_str(), last.all.as_deref()),
+        ("5", Some("5"))
+    );
+    // Rows where 5 is the most common, beside all rows where 0 is: all rows give
+    // their most common, 0, on the same line.
+    let mut app = app_of(df!("n" => [0i64, 0, 0, 5, 5, 7, -2]).unwrap());
+    app.add_filter("n", "> 0").unwrap();
+    type_keys(&mut app, "e");
+    let info = app.info.open.as_ref().unwrap();
+    let last = line(&info.lines, "Most common");
+    assert_eq!(
+        (last.fact.value.as_str(), last.all.as_deref()),
+        ("5", Some("0"))
+    );
 }
 
 #[test]
@@ -336,11 +369,25 @@ fn a_date_with_times_has_a_busiest_hour_and_keeps_its_day_by_its_start() {
     assert_eq!(value(&f, "Busiest hour"), "21:00");
     assert_eq!(fact(&f, "Busiest hour").note, "3 rows");
     assert_eq!(value(&f, "Span"), "2 days");
+    // Times are kept from the day to the next, as the time series keeps a day: two
+    // filters that SQL writes with typed literals, never a pattern.
     assert_eq!(
         fact(&f, "Busiest day").action,
-        Action::Filter("^2026-01-02".into())
+        Action::Filters(vec![">= 2026-01-02".into(), "< 2026-01-03".into()])
     );
     assert!(value(&f, "First").starts_with("2026-01-02 08:00"));
+    // Enter keeps the three rows of that day, and W writes typed literals.
+    let mut app = app_of(DataFrame::new(vec![times.into()]).unwrap());
+    type_keys(&mut app, "e");
+    cursor_to(&mut app, "Busiest day");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.view.height(), 3);
+    let kind_of = |name: &str| Some(crate::sql::Kind::of(app.df.column(name).ok()?.dtype()));
+    let (sql, _) = crate::sql::where_clause(&app.filter.filters, kind_of, &app.key_columns);
+    assert_eq!(
+        sql,
+        "WHERE at >= DATE '2026-01-02'\n  AND at < DATE '2026-01-03'"
+    );
 }
 
 #[test]
@@ -381,10 +428,8 @@ fn e_opens_the_box_titled_with_the_column_and_its_kind() {
     assert_eq!(words(&text, "Empty"), ["Empty", "1", "12.5%", "of", "rows"]);
     assert_eq!(words(&text, "Zero"), ["Zero", "2", "25.0%"]);
     assert_eq!(words(&text, "Max"), ["Max", "500", "row", "7"]);
-    assert_eq!(
-        words(&text, "Most common"),
-        ["Most", "common", "0", "25.0%", "of", "rows"]
-    );
+    // 0 is the most common value: the Zero line says so, and nothing says it again.
+    assert!(!text.contains("Most common"), "{text}");
     assert_eq!(end_of(&text, "Zero", "2"), end_of(&text, "Max", "500"));
     assert_eq!(end_of(&text, "Mean", "85.71"), end_of(&text, "Max", "500"));
     // The key bar names the keys, Enter last with what it does here.
@@ -411,7 +456,7 @@ fn j_and_k_move_over_the_lines_and_skip_the_blank_ones() {
     type_keys(&mut app, "G");
     assert_eq!(
         app.info.open.as_ref().unwrap().current().unwrap().label,
-        "Most common"
+        "Top 10% of rows hold"
     );
     type_keys(&mut app, "g");
     assert_eq!(app.info.open.as_ref().unwrap().cursor, 0);
@@ -471,6 +516,28 @@ fn enter_on_empty_zero_and_a_value_keeps_those_rows() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.filter.filters, [("status".into(), "= open".into())]);
     assert_eq!(app.view.height(), 3);
+}
+
+#[test]
+fn enter_on_a_value_keeps_the_cursor_on_its_row_or_goes_to_the_first() {
+    // open is on rows 1, 4 and 5. The cursor on row 4 stays on it: the 2nd row kept.
+    let mut app = app_of(orders());
+    app.state.select(Some(4));
+    type_keys(&mut app, "lej");
+    assert_eq!(
+        app.info.open.as_ref().unwrap().current().unwrap().label,
+        "open"
+    );
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.view.height(), 3);
+    assert_eq!(app.state.selected(), Some(1));
+    // On row 6 (closed), the row is not kept: the cursor goes to the first row.
+    let mut app = app_of(orders());
+    app.state.select(Some(6));
+    type_keys(&mut app, "lej");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.view.height(), 3);
+    assert_eq!(app.state.selected(), Some(0));
 }
 
 #[test]
@@ -702,7 +769,7 @@ fn a_tall_box_scrolls_with_its_cursor_in_a_short_pane() {
     assert!(text.contains("Empty"), "{text}");
     type_keys(&mut app, "G");
     let text = screen(&mut app, 100, 12);
-    assert!(text.contains("Most common"), "{text}");
+    assert!(text.contains("Top 10% of rows hold"), "{text}");
     assert!(!text.contains("Empty "), "{text}");
 }
 

@@ -68,10 +68,10 @@ kind.
 | Kind | What it is | What the box says |
 |---|---|---|
 | id | Almost every row has a value of its own (`order_id`) | Empty, different values, how many appear once (and their share of the values), how many appear again (and the rows they hold), the most rows for one value and which |
-| measure | Numbers that repeat or have decimals: amounts, counts | Empty, zero and negative, each with its share of the rows; different values; min, p25, median, p75, p90, p99, max; the mean, and how many times the median it is; how much of the sum the top 1% and 10% of rows hold; the most common value |
+| measure | Numbers that repeat or have decimals: amounts, counts | Empty, zero and negative, each with its share of the rows; different values; min, p25, median, p75, p90, p99, max; the mean, and how many times the median it is; how much of the sum the top 1% and 10% of rows hold (left out when a value is below zero; beside all rows, `—` where all rows have one below zero); the most common value, or the most common other than 0 when 0 is the most common (the Zero line says that one) |
 | category | Text, or codes such as a year, with values that repeat | Every value with its rows and share; past 12, the first ones and how many more there are (<kbd>u</kbd> lists them) |
 | flag | true and false, or only 0 and 1 | The same as a category |
-| date | A date, or a date and time (also written as text) | First, last, the span in days, days with rows and days without, rows per day (median), the busiest day and, with times, the busiest hour |
+| date | A date, or a date and time (also written as text) | First, last, the span in days, days with rows and days without, rows per day (median), the busiest day and, with times, the busiest hour of the day (over every day) |
 | map | JSON objects | Empty and different values; <kbd>u</kbd> lists the keys |
 | other | Anything else, such as free notes | Empty and different values |
 
@@ -81,7 +81,9 @@ has one for whoever needs a total.
 
 When cuadro guessed the kind wrong (a year read as a category is right, a rating read as
 a measure may not be), <kbd>t</kbd> switches it to the next kind the column's type
-allows. The choice is kept for that column of that tab.
+allows. The choice is kept for that column of that tab, and it decides the chart
+<kbd>p</kbd> draws for a number column: a histogram for a measure, bars for a
+category, a flag or an id (see [Charts](plots.md)).
 
 The box has a cursor, and a line can act:
 

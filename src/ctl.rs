@@ -322,6 +322,7 @@ fn open(tabs: &mut Tabs, p: OpenParams) -> Result<(), Error> {
     // Every table opens fitted (a `fit` field from older callers is ignored).
     app.autofit_all_columns();
     app.partial = p.partial;
+    app.title = p.title.clone();
     let title = p.title.unwrap_or_else(|| crate::tabs::title_of(&p.path));
     tabs.open(app, title, p.at)
         .map(drop)
@@ -888,6 +889,8 @@ mod tests {
         assert_eq!(list["tabs"][0]["title"], "orders");
         assert_eq!(list["tabs"][0]["rows"], 2);
         assert_eq!(list["tabs"][0]["file"], path);
+        // The table's frame shows the title given, not the path.
+        assert_eq!(tabs.app().title.as_deref(), Some("orders"));
 
         tab_call(&mut tabs, "pin", json!({}));
         let reply = tab_call(
@@ -904,6 +907,10 @@ mod tests {
             "the file name when untitled"
         );
         assert_eq!(list["tabs"][1]["at"], "10:00:05");
+        // Untitled, the frame shows the file as before.
+        assert_eq!(tabs.app().title, None);
+        tab_call(&mut tabs, "rename", json!({"title": "late orders"}));
+        assert_eq!(tabs.app().title.as_deref(), Some("late orders"));
     }
 
     #[test]

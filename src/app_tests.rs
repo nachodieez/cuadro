@@ -1911,6 +1911,9 @@ mod share_tests {
         assert_eq!(share_of_rows(3, 61000), "3 of 61,000 rows (<0.1%)");
         assert_eq!(share_of_rows(0, 10), "0 of 10 rows (0.0%)");
         assert_eq!(share_of_rows(10, 10), "10 of 10 rows (100.0%)");
+        // One row dropped of 3,000 is not all of them.
+        assert_eq!(share_of_rows(2999, 3000), "2,999 of 3,000 rows (>99.9%)");
+        assert_eq!(share_of_rows(2997, 3000), "2,997 of 3,000 rows (99.9%)");
         assert_eq!(share_of_rows(0, 0), "0 of 0 rows (0.0%)");
     }
 }
@@ -2188,6 +2191,19 @@ mod history_tests {
     }
 
     #[test]
+    fn clearing_one_sort_says_clear_sorts() {
+        let mut app = make_app();
+        app.state.select_column(Some(2));
+        app.sort_by_column();
+        app.checkpoint();
+        app.clear_sorts();
+        app.checkpoint();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: clear sorts "));
+        assert_eq!(app.sort.sorts, [(2, SortDirection::Ascending)]);
+    }
+
+    #[test]
     fn hiding_and_pinning_are_steps() {
         let mut app = make_app();
         app.hide_column(1);
@@ -2406,6 +2422,46 @@ mod new_summary_tests {
             .into_no_null_iter()
             .collect();
         assert_eq!(distinct, [2, 1]);
+    }
+
+    #[test]
+    fn a_group_median_is_a_value_of_the_column() {
+        // free: 16.23 16.25 → the nearest rank is 16.23 (an average of the two would
+        // be 16.240000000000002); pro: 100 200 300 600 → 200, not 250.
+        let df = df!(
+            "plan" => ["free", "free", "pro", "pro", "pro", "pro"],
+            "amount" => [16.25, 16.23, 600.0, 100.0, 300.0, 200.0],
+            "items" => [3i64, 1, 4, 2, 9, 7],
+        )
+        .unwrap();
+        let mut app = App::new(df, "m.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        cycle_to(&mut app, 1, AggFunc::Median);
+        cycle_to(&mut app, 2, AggFunc::Median);
+        app.apply_groupby();
+        let amounts: Vec<f64> = app
+            .view
+            .column("amount_median")
+            .unwrap()
+            .f64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect();
+        assert_eq!(amounts, [16.23, 200.0]);
+        // free: 1 3 → 1; pro: 2 4 7 9 → 4.
+        let items: Vec<f64> = app
+            .view
+            .column("items_median")
+            .unwrap()
+            .cast(&DataType::Float64)
+            .unwrap()
+            .f64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect();
+        assert_eq!(items, [1.0, 4.0]);
+        assert_eq!(app.cell_value(0, 1), Some(Some("16.23".to_string())));
     }
 
     #[test]

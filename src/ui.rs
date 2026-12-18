@@ -264,7 +264,10 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         .header(header_cells.bottom_margin(1))
         .block(
             Block::default()
-                .title(format!(" {} ", app.file_path))
+                .title(format!(
+                    " {} ",
+                    app.title.as_deref().unwrap_or(&app.file_path)
+                ))
                 .title_style(
                     Style::default()
                         .fg(theme.accent)
@@ -946,6 +949,29 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         spans.push(Span::styled(" | ", base.fg(theme.border_idle)));
         spans.push(Span::styled(filters, base.fg(theme.info)));
     }
+    // A cut result says so last, as on the table's status line, and is never cut away:
+    // the parts before it are shortened instead.
+    if app.partial {
+        let rows = crate::app::group_digits(&app.df.height().to_string());
+        let cut = format!("first {rows} rows only");
+        let mut room =
+            (chunks[1].width as usize).saturating_sub(3 + Span::raw(cut.as_str()).width());
+        let mut kept = Vec::new();
+        for mut span in spans {
+            let w = span.width();
+            if w > room {
+                let keep = room.saturating_sub(1);
+                span.content = (span.content.chars().take(keep).collect::<String>() + "…").into();
+                kept.push(span);
+                break;
+            }
+            room -= w;
+            kept.push(span);
+        }
+        spans = kept;
+        spans.push(Span::styled(" | ", base.fg(theme.border_idle)));
+        spans.push(Span::styled(cut, base.fg(theme.warn)));
+    }
     // Styled like the table's status line, so it keeps its shape when the chart opens.
     frame.render_widget(Paragraph::new(Line::from(spans).style(base)), chunks[1]);
     app.plot.chart = Some(chart);
@@ -1260,7 +1286,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         Line::raw(""),
         section("Charts"),
         key("p", "Chart this column, or the block"),
-        key("", "  number: histogram · text: bars"),
+        key("", "  number: histogram (bars for an id"),
+        key("", "  or a category: t in e) · text: bars"),
         key("", "  date: rows per day"),
         key("v", "Versus: draw against a column"),
         key("", "  two numbers: scatter · number and"),
@@ -2030,6 +2057,61 @@ mod cell_layout_tests {
             short.starts_with(" Row 1/50 of 1,000 rows (5.0%) | Col 3/3 | "),
             "{short}"
         );
+    }
+
+    /// The screen as lines of text.
+    fn screen_lines(app: &mut App, w: u16, h: u16) -> Vec<String> {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| ui(frame, app, frame.area())).unwrap();
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chart_and_the_info_box_on_a_cut_result_say_so() {
+        let mut app = orders();
+        app.partial = true;
+        app.add_filter("status", "= closed").unwrap();
+        app.add_filter("city", "= Nice").unwrap();
+        app.state.select_column(Some(2));
+        let key = |app: &mut App, c: char| {
+            crate::events::dispatch_viewer_key(
+                app,
+                &crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char(c),
+                    crossterm::event::KeyModifiers::NONE,
+                ),
+            )
+        };
+        // The chart's status line ends with the notice, at both sizes; the parts before
+        // it are shortened, never the notice.
+        key(&mut app, 'p');
+        for (w, h) in [(150, 30), (100, 25), (60, 25)] {
+            let lines = screen_lines(&mut app, w, h);
+            let status = lines[h as usize - 2].trim_end().to_string();
+            assert!(
+                status.ends_with(" | first 1,000 rows only"),
+                "{w}: {status}"
+            );
+        }
+        crate::events::dispatch_viewer_key(
+            &mut app,
+            &crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        );
+        // The info box's second column is of the first 1,000 rows, not of all rows.
+        key(&mut app, 'e');
+        let text = screen_lines(&mut app, 100, 30).join("\n");
+        assert!(text.contains("these rows  first 1,000 rows"), "{text}");
+        assert!(!text.contains("all rows"), "{text}");
     }
 
     #[test]

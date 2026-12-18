@@ -41,6 +41,8 @@ pub enum Action {
     GoToRow(usize),
     /// Add this filter on the column.
     Filter(String),
+    /// Add these filters on the column (a day of times: `>=` it and `<` the next).
+    Filters(Vec<String>),
     /// Say this in the bottom line instead (a filter that would be too long).
     Say(String),
     /// Open the value list (`u`), or the key list of a map.
@@ -156,6 +158,9 @@ pub struct Facts {
     pub distinct: usize,
     /// For a category or a flag: each value's share of the rows, by its key.
     pub shares: HashMap<String, f64>,
+    /// Lines not shown, for the other column of a comparison to say the same line
+    /// (a measure's "Most common" and "Most common, not 0").
+    pub spare: Vec<Fact>,
 }
 
 fn count(n: usize) -> String {
@@ -295,6 +300,7 @@ fn id_facts(series: &Series) -> Facts {
         lines,
         distinct,
         shares: HashMap::new(),
+        spare: Vec::new(),
     }
 }
 
@@ -316,6 +322,7 @@ fn measure_facts(series: &Series) -> Facts {
             fact
         }
     };
+    let mut spare = Vec::new();
     let mut lines = vec![
         empty_fact(series),
         with_action(Fact::count("Zero", zero, rows), zero, "= 0"),
@@ -392,22 +399,39 @@ fn measure_facts(series: &Series) -> Facts {
                 lines.push(fact);
             }
         }
+        // The most common value, and the most common other than 0: when 0 is the most
+        // common, the Zero line says it already, so the last line gives the other.
         let counts = value_counts(series);
-        if let Some((Some(value), most)) = counts.iter().find(|(v, _)| v.is_some()).cloned() {
-            if most > 1 {
-                let mut fact = Fact::new("Most common", group_digits(&value));
+        let is_zero = |v: &str| v.parse::<f64>().is_ok_and(|x| x == 0.0);
+        let line = |label: &str, zero: bool| {
+            let (value, most) = counts
+                .iter()
+                .find(|(v, _)| v.as_deref().is_some_and(|v| zero || !is_zero(v)))
+                .cloned()?;
+            let value = value?;
+            (most > 1).then(|| {
+                let mut fact = Fact::new(label, group_digits(&value));
                 fact.pct = Some(pct(most, rows));
                 fact.unit = "of rows";
                 fact.copy = value.clone();
                 fact.action = Action::Filter(keep_value(Some(&value)));
-                lines.push(fact);
-            }
+                fact
+            })
+        };
+        let (any, not_zero) = (line("Most common", true), line("Most common, not 0", false));
+        if any.as_ref().is_some_and(|f| is_zero(&f.copy)) {
+            lines.extend(not_zero);
+            spare.extend(any);
+        } else {
+            lines.extend(any);
+            spare.extend(not_zero);
         }
     }
     Facts {
         lines,
         distinct,
         shares: HashMap::new(),
+        spare,
     }
 }
 
@@ -446,6 +470,7 @@ fn category_facts(series: &Series) -> Facts {
         lines,
         distinct,
         shares,
+        spare: Vec::new(),
     }
 }
 
@@ -541,6 +566,7 @@ fn date_facts(series: &Series) -> Facts {
             lines,
             distinct,
             shares: HashMap::new(),
+            spare: Vec::new(),
         };
     };
     let shown = |row: usize| {
@@ -582,16 +608,22 @@ fn date_facts(series: &Series) -> Facts {
     // The busiest day; on a tie the earliest.
     if let Some((&busiest, &most)) = per.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) {
         let date = day_text(busiest);
-        // A date is equal to its day; a time or a text starts with it.
-        let query = if exact_day {
-            format!("= {date}")
+        // A date is equal to its day; times are kept from the day to the next one, as
+        // the time series keeps a day; a text starts with it.
+        let action = if exact_day {
+            Action::Filter(format!("= {date}"))
+        } else if matches!(series.dtype(), DataType::Datetime(_, _)) {
+            Action::Filters(vec![
+                format!(">= {date}"),
+                format!("< {}", day_text(busiest + 1)),
+            ])
         } else {
-            format!("^{date}")
+            Action::Filter(format!("^{date}"))
         };
         let mut fact = Fact::new("Busiest day", date.clone());
         fact.copy = date;
         fact.note = format!("{} rows", count(most));
-        fact.action = Action::Filter(query);
+        fact.action = action;
         lines.push(fact);
     }
     if timed && filled.iter().any(|(_, v)| v.rem_euclid(per_day) != 0) {
@@ -615,6 +647,7 @@ fn date_facts(series: &Series) -> Facts {
         lines,
         distinct,
         shares: HashMap::new(),
+        spare: Vec::new(),
     }
 }
 
@@ -634,6 +667,7 @@ fn plain_facts(series: &Series, map: bool) -> Facts {
         lines,
         distinct,
         shares: HashMap::new(),
+        spare: Vec::new(),
     }
 }
 
@@ -679,6 +713,7 @@ pub fn compose(these: &Facts, rows: usize, all: Option<(&Facts, usize)>) -> Vec<
             // Not given over all rows (no share of the sum with values below zero).
             all.lines
                 .iter()
+                .chain(&all.spare)
                 .find(|f| f.key == fact.key)
                 .map_or_else(|| "—".to_string(), Fact::compared)
         };
@@ -713,6 +748,8 @@ pub struct InfoBox {
     pub rows: usize,
     /// Rows of the whole table, when the box compares.
     pub all_rows: Option<usize>,
+    /// The sender cut the result: the whole table is its first rows only.
+    pub partial: bool,
     pub distinct: usize,
     pub lines: Vec<BoxLine>,
     pub cursor: usize,
@@ -728,6 +765,15 @@ pub struct InfoBox {
 }
 
 impl InfoBox {
+    /// The heading of the column of all rows: `all rows`, or `first 1,000 rows` for a
+    /// result that was cut.
+    fn all_heading(&self) -> String {
+        match (self.partial, self.all_rows) {
+            (true, Some(n)) => format!("first {} rows", count(n)),
+            _ => ALL.to_string(),
+        }
+    }
+
     /// The line under the cursor.
     pub fn current(&self) -> Option<&Fact> {
         self.lines.get(self.cursor).map(|l| &l.fact)
@@ -766,7 +812,11 @@ impl InfoBox {
         let mut out = Vec::new();
         match self.all_rows {
             Some(_) => {
-                out.push(format!("| {} | {THESE} | {ALL} |", clean(&self.title())));
+                out.push(format!(
+                    "| {} | {THESE} | {} |",
+                    clean(&self.title()),
+                    self.all_heading()
+                ));
                 out.push("| --- | ---: | ---: |".to_string());
             }
             None => {
@@ -848,7 +898,7 @@ impl InfoBox {
                 .collect();
             (
                 cells,
-                Some([THESE.to_string(), ALL.to_string(), String::new()]),
+                Some([THESE.to_string(), self.all_heading(), String::new()]),
             )
         } else {
             let pct_w = self
@@ -1004,7 +1054,7 @@ pub fn key_bar(info: Option<&InfoBox>) -> Vec<(&'static str, &'static str, u8)> 
     ];
     let enter = match info.and_then(InfoBox::current).map(|f| &f.action) {
         Some(Action::GoToRow(_)) => Some("Go to the row"),
-        Some(Action::Filter(_) | Action::Say(_)) => Some("Keep these rows"),
+        Some(Action::Filter(_) | Action::Filters(_) | Action::Say(_)) => Some("Keep these rows"),
         Some(Action::OpenValues) => Some("List them"),
         _ => None,
     };
@@ -1017,6 +1067,25 @@ pub fn key_bar(info: Option<&InfoBox>) -> Vec<(&'static str, &'static str, u8)> 
 impl App {
     /// The kind of a column of the view: the one chosen with `t`, else the guess, made
     /// once per view.
+    /// The names of the number columns whose kind is id.
+    pub fn number_ids(&mut self) -> Vec<String> {
+        let numbers: Vec<usize> = (0..self.headers.len())
+            .filter(|&c| {
+                self.view
+                    .get_columns()
+                    .get(c)
+                    .is_some_and(|s| s.dtype().is_primitive_numeric())
+            })
+            .collect();
+        let mut ids = Vec::new();
+        for c in numbers {
+            if self.column_kind(c) == Kind::Id {
+                ids.push(self.headers[c].clone());
+            }
+        }
+        ids
+    }
+
     pub fn column_kind(&mut self, col: usize) -> Kind {
         let Some(name) = self.headers.get(col).cloned() else {
             return Kind::Other;
@@ -1084,6 +1153,7 @@ impl App {
             kind,
             rows,
             all_rows: all.map(|_| all_rows),
+            partial: self.partial,
             distinct: these.distinct,
             lines,
             cursor: 0,
@@ -1210,16 +1280,30 @@ impl App {
                 self.leave_info(col);
                 self.state.select(Some(row));
             }
-            Action::Filter(query) => {
+            Action::Filter(_) | Action::Filters(_) => {
+                let queries = match action {
+                    Action::Filter(query) => vec![query],
+                    Action::Filters(queries) => queries,
+                    _ => Vec::new(),
+                };
                 self.leave_info(col);
-                if let Err(e) = self.add_filter(&name, &query) {
-                    self.status = Some(format!(" ✗ {e} "));
+                let row = self.state.selected().unwrap_or(0);
+                let before = self.view_row_ids();
+                for query in &queries {
+                    if let Err(e) = self.add_filter(&name, query) {
+                        self.status = Some(format!(" ✗ {e} "));
+                        return;
+                    }
                 }
-                // The cursor stays on its row when the rows kept still reach it.
-                let rows = self.view.height();
-                if self.state.selected().is_some_and(|r| r >= rows) {
-                    self.state.select(rows.checked_sub(1));
-                }
+                // The cursor stays on its row when it is kept, as with `*`; else it
+                // goes to the first row.
+                let kept = match (before, self.view_row_ids()) {
+                    (Some(old), Some(new)) => {
+                        old.get(row).and_then(|id| new.iter().position(|x| x == id))
+                    }
+                    _ => None,
+                };
+                self.state.select(Some(kept.unwrap_or(0)));
             }
             Action::OpenValues => {
                 self.leave_info(col);

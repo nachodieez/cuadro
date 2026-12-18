@@ -39,6 +39,9 @@ pub struct Bins {
     pub closed_last: bool,
     /// Values counted.
     pub total: usize,
+    /// Rows without a value, left out of `total`: the shares then say they are of the
+    /// rows with a value.
+    pub empty: usize,
     pub scale: Scale,
     /// `+` cannot make the bins any narrower (whole numbers one wide, or no room).
     pub finest: bool,
@@ -90,6 +93,13 @@ pub fn auto_count(sorted: &[f64], c: f64) -> usize {
 
 /// The bins for `sample` (which must hold at least one number).
 pub fn build(sample: &Sample, spec: Spec) -> Bins {
+    Bins {
+        empty: sample.empty,
+        ..build_bins(sample, spec)
+    }
+}
+
+fn build_bins(sample: &Sample, spec: Spec) -> Bins {
     let sorted = &sample.sorted;
     let integer = sample.integer;
     let c = scale::log_constant(sorted, integer);
@@ -199,6 +209,7 @@ fn finish(sorted: &[f64], edges: Vec<f64>, integer: bool, scale: Scale, finest: 
         integer,
         closed_last,
         total: sorted.len(),
+        empty: 0,
         scale,
         finest,
     }
@@ -214,16 +225,19 @@ pub struct Readout {
     pub from: String,
     pub above: usize,
     pub above_share: String,
+    /// What the shares are of: `rows`, or `rows with a value`.
+    pub base: &'static str,
 }
 
 impl Readout {
     pub fn text(&self) -> String {
         format!(
-            "{}   {} {} · {}   at or above {}: {} · {}",
+            "{}   {} {} · {} of {}   at or above {}: {} · {}",
             self.range,
             scale::count(self.count),
             if self.count == 1 { "row" } else { "rows" },
             self.share,
+            self.base,
             self.from,
             scale::count(self.above),
             self.above_share,
@@ -279,6 +293,7 @@ impl Bins {
             from: scale::exact_grouped(self.edges[i]),
             above,
             above_share: scale::share(above, self.total),
+            base: scale::rows_base(self.empty),
         }
     }
 
@@ -301,12 +316,17 @@ impl Bins {
         format!("below {}", g(hi))
     }
 
-    /// The running total's bottom line: `92.0% of rows (11,408) are at or below 50`.
+    /// The running total's bottom line: `92.0% of rows (11,408) are at or below 50`,
+    /// or `of the rows with a value` when some rows have none.
     pub fn running(&self, i: usize) -> String {
         let n = self.up_to(i);
         format!(
-            "{} of rows ({}) are {}",
+            "{} of {} ({}) are {}",
             scale::share(n, self.total),
+            match self.empty {
+                0 => "rows",
+                _ => "the rows with a value",
+            },
             scale::count(n),
             self.below_text(i)
         )
@@ -445,6 +465,7 @@ mod tests {
             integer: true,
             closed_last: false,
             total: 10,
+            empty: 0,
             scale: Scale::linear(),
             finest: false,
         };
@@ -462,6 +483,23 @@ mod tests {
             fractions.running(2),
             "100% of rows (10) are at or below 100"
         );
+        // Two more rows without a value: the shares stay of the ten with one, and say so.
+        let with_empty = Bins {
+            empty: 2,
+            ..fractions.clone()
+        };
+        assert_eq!(
+            with_empty.running(1),
+            "90.0% of the rows with a value (9) are below 50"
+        );
+        assert!(with_empty
+            .readout(0)
+            .text()
+            .contains("6 rows · 60.0% of rows with a value"));
+        assert!(fractions
+            .readout(0)
+            .text()
+            .contains("6 rows · 60.0% of rows   "));
     }
 
     #[test]
@@ -568,7 +606,10 @@ mod tests {
         assert_eq!(r.range, "2");
         assert_eq!((r.count, r.share.as_str()), (2, "40.0%"));
         assert_eq!((r.above, r.above_share.as_str()), (4, "80.0%"));
-        assert_eq!(r.text(), "2   2 rows · 40.0%   at or above 2: 4 · 80.0%");
+        assert_eq!(
+            r.text(),
+            "2   2 rows · 40.0% of rows   at or above 2: 4 · 80.0%"
+        );
         let f = build(&sample_of(&[0.5, 1.2, 2.6, 3.9], false), spec(false));
         let last = f.len() - 1;
         assert!(f.range_label(last).ends_with(']'));
