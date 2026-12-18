@@ -29,7 +29,9 @@ use std::sync::Arc;
 
 pub mod closed;
 pub mod fold;
+pub mod list;
 pub mod read;
+pub mod rows;
 
 /// Rows looked at to decide whether a column holds maps.
 const SAMPLE_ROWS: usize = 50;
@@ -130,6 +132,42 @@ pub fn pairs(text: &str) -> Option<Vec<(String, Value)>> {
     }
 }
 
+/// Every pair of a map in the order the map writes them, a key written twice once, in
+/// its first place, with the value written last (as the reader takes it). Whole numbers
+/// too long for 64 bits are kept as text. `None` when `text` is not a JSON object.
+pub fn ordered_pairs(text: &str) -> Option<Vec<(String, Value)>> {
+    struct Ordered(Vec<(String, Value)>);
+
+    impl<'de> Visitor<'de> for &mut Ordered {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                let value = map.next_value::<Value>()?;
+                match self.0.iter_mut().find(|(k, _)| *k == key) {
+                    Some(pair) => pair.1 = value,
+                    None => self.0.push((key, value)),
+                }
+            }
+            Ok(())
+        }
+    }
+
+    if !text.trim_start().starts_with('{') {
+        return None;
+    }
+    let json = read::long_numbers_as_text(text);
+    let mut ordered = Ordered(Vec::new());
+    let mut reader = serde_json::Deserializer::from_str(&json);
+    reader.deserialize_map(&mut ordered).ok()?;
+    reader.end().ok()?;
+    Some(ordered.0)
+}
+
 /// `1 key`, `3 keys`, `1,204 items`.
 fn counted(n: usize, what: &str) -> String {
     let n_text = crate::app::group_digits(&n.to_string());
@@ -145,30 +183,11 @@ pub fn keys_count(n: usize) -> String {
     format!("{{{}}}", counted(n, "key"))
 }
 
-/// A JSON list too long for `width` cells, said by how many items it has: `[3 items]`
-/// (cut with `…` when even that does not fit). `None` when the text is not a JSON list
-/// or fits as it is, flat on one line.
+/// A list in brackets (a JSON array, or `[a, b]`) too long for `width` cells, said by
+/// how many items it has: `[3 items]` (cut with `…` when even that does not fit).
+/// `None` when the text is not a list or fits as it is, flat on one line.
 pub fn list_line(text: &str, width: usize) -> Option<String> {
-    let trimmed = text.trim();
-    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
-        return None;
-    }
-    let flat = text.replace(['\n', '\r', '\t'], " ");
-    if flat.chars().count() <= width {
-        return None;
-    }
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(trimmed) else {
-        return None;
-    };
-    let said = format!("[{}]", counted(items.len(), "item"));
-    if said.chars().count() <= width {
-        return Some(said);
-    }
-    let mut cut: String = said.chars().take(width.saturating_sub(1)).collect();
-    if width > 0 {
-        cut.push('…');
-    }
-    Some(cut)
+    list::list_line(text, width, &list::ListForm::Brackets)
 }
 
 /// A JSON list: `["gift","rush"]`.
@@ -195,16 +214,51 @@ pub fn empty_maps(series: &Series) -> usize {
 }
 
 /// Whether a column holds maps: a text column where nearly every value of a sample is a
-/// JSON object, an empty one (`{}`) included, and at least one has a key.
+/// JSON object with a key. The sample skips empty cells and empty maps (`{}`), so where
+/// they stand in the column changes nothing; a column whose filled cells are all `{}`
+/// holds maps.
 pub fn is_map_column(column: &Column) -> bool {
     let series = column.as_materialized_series();
     let Ok(text) = series.str() else {
         return false;
     };
-    let sample: Vec<&str> = text.into_iter().flatten().take(SAMPLE_ROWS).collect();
+    let mut empty = false;
+    let sample: Vec<&str> = text
+        .into_iter()
+        .flatten()
+        .filter(|t| {
+            let skip = is_empty_map(t);
+            empty |= skip;
+            !skip && !t.trim().is_empty()
+        })
+        .take(SAMPLE_ROWS)
+        .collect();
+    if sample.is_empty() {
+        return empty;
+    }
     let with_keys = sample.iter().filter(|t| preview(t, 1).is_some()).count();
-    let empty = sample.iter().filter(|t| is_empty_map(t)).count();
-    with_keys > 0 && (with_keys + empty) * 10 >= sample.len() * 9
+    with_keys * 10 >= sample.len() * 9
+}
+
+/// What a text column holds, decided once over the loaded table
+/// ([`crate::app::App::nested`]), so a sort or a filter of the view never changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nested {
+    Map,
+    List,
+    Plain,
+}
+
+/// What `column` holds: maps ([`is_map_column`]), else lists
+/// ([`list::is_list_series`]), else neither.
+pub fn nested_of(column: &Column) -> Nested {
+    if is_map_column(column) {
+        Nested::Map
+    } else if list::is_list_series(column.as_materialized_series()) {
+        Nested::List
+    } else {
+        Nested::Plain
+    }
 }
 
 /// The name of the column of `key` in the map `map`: `map.key`, or `map["key"]` when the
@@ -385,7 +439,7 @@ impl KeyType {
 
     /// The type of one JSON value under a key, as the reader would type it: a
     /// number written as text is a number.
-    fn of_value(value: &Value) -> Option<KeyType> {
+    pub(crate) fn of_value(value: &Value) -> Option<KeyType> {
         Some(match value {
             Value::Null => return None,
             Value::String(s) if s.is_empty() => return None,
@@ -505,6 +559,8 @@ pub enum Outcome {
     Copy(String, String),
     /// Say this in the bottom line.
     Say(String),
+    /// Open the map as rows (`L`), in a new tab.
+    Rows,
 }
 
 /// The keys of a map column: the popup `u` opens on such a column.
@@ -762,7 +818,7 @@ impl KeyList {
             }
             KeyCode::Char('y') => {
                 if let Some(key) = self.current() {
-                    let what = format!("{} — key of {}", key.key, self.name);
+                    let what = format!("{} — key of {}", key_shown(&key.key), self.name);
                     return Outcome::Copy(key.key.clone(), what);
                 }
             }
@@ -783,6 +839,7 @@ impl KeyList {
                     return Outcome::AddColumns(keys);
                 }
             }
+            KeyCode::Char('L') => return Outcome::Rows,
             // Esc (and q) first undoes the narrowing, then closes.
             KeyCode::Esc | KeyCode::Char('q') if !self.query.is_empty() => {
                 self.query.clear();
@@ -920,7 +977,7 @@ impl KeyList {
                 };
                 let row = Row::new([
                     Cell::from(mark).style(Style::default().fg(theme.fg_dim)),
-                    Cell::from(key.key.clone()),
+                    Cell::from(key_shown(&key.key).into_owned()),
                     Cell::from(key.kind.word()).style(Style::default().fg(theme.fg_dim)),
                     Cell::from(Line::from(digits(key.rows)).right_aligned()),
                     Cell::from(Line::from(format!("{share:.0}%")).right_aligned()),
@@ -984,6 +1041,15 @@ fn counted_rows(n: usize) -> String {
     counted(n, "row")
 }
 
+/// A key as it is drawn or listed: an empty key is `""`, so it is never taken for a
+/// map with no entries or an empty cell.
+pub fn key_shown(key: &str) -> std::borrow::Cow<'_, str> {
+    match key {
+        "" => std::borrow::Cow::Borrowed("\"\""),
+        key => std::borrow::Cow::Borrowed(key),
+    }
+}
+
 /// The spans of a map cell cut to `width` cells: `key: value · key: value …`, with the
 /// keys dimmed. `None` when the text is not a map.
 pub fn cell_line(text: &str, width: usize, theme: &Theme) -> Option<Line<'static>> {
@@ -992,7 +1058,7 @@ pub fn cell_line(text: &str, width: usize, theme: &Theme) -> Option<Line<'static
     let last = pairs.len() - 1;
     let mut parts: Vec<(String, Style)> = Vec::new();
     for (i, (key, value)) in pairs.into_iter().enumerate() {
-        parts.push((format!("{key}: "), key_style));
+        parts.push((format!("{}: ", key_shown(&key)), key_style));
         parts.push((value, Style::default()));
         if i < last {
             parts.push((" · ".to_string(), key_style));
@@ -1203,8 +1269,13 @@ mod tests {
             [r#"{"note":"gift"}"#, "{}", "{}", r#"{"note":"rush"}"#],
         );
         assert!(is_map_column(&half));
+        // Filled cells that are all empty maps: a map column, every row with none.
         let only_empty = Column::new("e".into(), ["{}", "{ }"]);
-        assert!(!is_map_column(&only_empty));
+        assert!(is_map_column(&only_empty));
+        // Empty maps first are skipped by the sample, however many.
+        let mut late = vec!["{}"; 60];
+        late.extend(vec![r#"{"note":"gift"}"#; 40]);
+        assert!(is_map_column(&Column::new("e".into(), late)));
         assert_eq!(key_name("details", "total"), "details.total");
         assert_eq!(key_name("details", "gift wrap"), r#"details["gift wrap"]"#);
         assert_eq!(key_name("details", "a.b"), r#"details["a.b"]"#);
@@ -1230,8 +1301,11 @@ mod tests {
             Some("[1 item]")
         );
         assert_eq!(list_line(tags, 6).as_deref(), Some("[3 it…"));
-        // Not a JSON list: drawn as text, cut as any text.
-        assert_eq!(list_line("[a, b, c, d, e, f]", 8), None);
+        // A list some SQL engines write, elements not quoted, the same way.
+        assert_eq!(
+            list_line("[a, b, c, d, e, f]", 10).as_deref(),
+            Some("[6 items]")
+        );
         assert_eq!(list_line("plain text that is long", 8), None);
         assert_eq!(keys_count(1), "{1 key}");
         assert_eq!(keys_count(2_000), "{2,000 keys}");

@@ -82,6 +82,18 @@ pub enum Outcome {
         map: String,
         key: String,
     },
+    /// The keys of a map keyed by data: open its rows view (`L`) with these filters on
+    /// its key column, and close; `what` is the key or the range.
+    KeyRows {
+        map: String,
+        filters: Vec<String>,
+        what: String,
+    },
+    /// The elements of a list column: keep the rows whose list holds `element`.
+    KeepElement {
+        list: String,
+        element: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -671,7 +683,7 @@ impl Chart {
                 "Share of all",
             ],
             Kind::Histogram { .. } => &["Histogram", "Percentiles", "Share curve", "Running total"],
-            Kind::Keys { .. } => &[keys::SHARES, keys::SUMS],
+            Kind::Keys { .. } => self.key_views(),
             Kind::Timeline {
                 value: None,
                 by: Some(_),
@@ -1003,7 +1015,18 @@ impl Chart {
             }
             KeyCode::Esc | KeyCode::Char('p') => Outcome::Close,
             KeyCode::Char('v' | 'b') if matches!(self.kind, Kind::Keys { .. }) => Outcome::Say(
-                " The keys are not a column to draw against: Enter charts the key ".to_string(),
+                match self.keys_of() {
+                    data::KeysOf::Map => {
+                        " The keys are not a column to draw against: Enter charts the key "
+                    }
+                    data::KeysOf::Data { .. } => {
+                        " The keys are not a column to draw against: Enter opens a key's rows "
+                    }
+                    data::KeysOf::List => {
+                        " The elements are not a column to draw against: Enter keeps their rows "
+                    }
+                }
+                .to_string(),
             ),
             KeyCode::Char('v') => self.versus(view),
             KeyCode::Char('b') => self.by_list(view),
@@ -2552,7 +2575,7 @@ impl Chart {
                 ("x", "Log X", 6),
                 ("v", "Versus", 8),
             ],
-            Kind::Keys { .. } => keys::key_bar(self.on(keys::SUMS)),
+            Kind::Keys { .. } => self.keys_bar(),
             Kind::Grid { .. } => vec![
                 ("h j k l", "Cell", 1),
                 ("Enter", "Filter", 10),
@@ -2660,7 +2683,7 @@ impl Chart {
                 let logs = if share { "" } else { logs };
                 format!(" Time series{}{}", per, logs)
             }
-            Kind::Keys { .. } => format!(" Keys · {}", self.view_name().unwrap_or_default()),
+            Kind::Keys { .. } => self.keys_status(),
             Kind::Bars { .. } if self.on("Values by rows") => " Values by rows".to_string(),
             Kind::Bars { .. } => format!(" Bars · sorted by {}", self.sort.name()),
             Kind::Boxes { .. } => format!(

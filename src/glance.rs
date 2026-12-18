@@ -8,7 +8,8 @@
 //! | date | eight bars of rows over the span, then the first and the last day |
 //! | category, flag | the values with their shares of the rows, as many as fit |
 //! | id | `all different`, or how many values appear again (`330 repeat`) |
-//! | map | how many keys |
+//! | map | how many keys, then the keys with their share of the rows (`keyed by data` and how many keys for a map whose keys are data) |
+//! | list | the items per list (median and most), then the most common elements with their share of the rows |
 //! | other | nothing |
 //!
 //! The facts are about the rows in view, as in the info box. A line is read per column,
@@ -85,6 +86,9 @@ pub enum Shape {
     /// A map: how many keys, then each key with its share of the rows, the most rows
     /// first, as many as fit, and `…` when some do not.
     Keys(usize, Vec<(String, f64)>),
+    /// A list: words (the items per list), then each element with its share of the
+    /// rows that hold it, the most rows first, as many as fit, and `…` for the rest.
+    Items(Vec<Part>, Vec<(String, f64)>),
 }
 
 /// A piece of the words of a shape: a value, or a word around it (drawn dim).
@@ -218,6 +222,10 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
                 .unwrap_or_default();
             return map_glance(series, &summary);
         }
+        Kind::List => {
+            let form = crate::maps::list::ListForm::Brackets;
+            return list_glance(series, &crate::maps::list::count(series, &form));
+        }
         Kind::Other => (info::distinct(series), Shape::Nothing),
     };
     Glance {
@@ -236,13 +244,47 @@ pub fn map_glance(series: &Series, summary: &crate::maps::Summary) -> Glance {
         .keys
         .iter()
         .filter(|k| k.rows > 0)
-        .map(|k| (k.key.clone(), pct(k.rows, rows)))
+        .map(|k| {
+            (
+                crate::maps::key_shown(&k.key).into_owned(),
+                pct(k.rows, rows),
+            )
+        })
         .collect();
     Glance {
         kind: Kind::Map,
         distinct: info::distinct(series),
         shape: Shape::Keys(summary.keys.len(), shares),
         empty: Some(crate::maps::empty_maps(series)),
+    }
+}
+
+/// The line of a list column whose elements were counted over its rows: `2 per list ·
+/// most 7  gift 41% · rush 22% …`. Its values are its different elements; its empty
+/// cells count its empty lists (`[]`) too.
+pub fn list_glance(series: &Series, elements: &crate::maps::list::Elements) -> Glance {
+    let rows = series.len();
+    let words = match elements.median_most() {
+        Some((median, most)) => vec![
+            Part::Value(count(median)),
+            Part::Word(" per list · most ".to_string()),
+            Part::Value(count(most)),
+        ],
+        None => Vec::new(),
+    };
+    let shares = elements
+        .counts
+        .iter()
+        .map(|(e, n)| {
+            let e = if e.is_empty() { "(empty)" } else { e.as_str() };
+            (e.to_string(), pct(*n, rows))
+        })
+        .collect();
+    Glance {
+        kind: Kind::List,
+        distinct: elements.counts.len(),
+        shape: Shape::Items(words, shares),
+        empty: Some(series.null_count() + elements.empty_lists),
     }
 }
 
@@ -352,11 +394,22 @@ pub fn natural_width(shape: &Shape) -> usize {
             })
             .sum(),
         Shape::Words(parts) => parts_width(parts),
-        Shape::Keys(n, list) => {
+        Shape::Keys(n, list) => natural_width(&Shape::Items(keys_parts(*n), list.clone())),
+        Shape::Items(words, list) => {
             let shares = natural_width(&Shape::Shares(list.clone()));
-            width(&count(*n)) + width(&keys_word(*n)) + if shares > 0 { 2 + shares } else { 0 }
+            let gap = if shares > 0 && !words.is_empty() {
+                2
+            } else {
+                0
+            };
+            parts_width(words) + gap + shares
         }
     }
+}
+
+/// The words of a map's line: `8 keys`.
+fn keys_parts(n: usize) -> Vec<Part> {
+    vec![Part::Value(count(n)), Part::Word(keys_word(n))]
 }
 
 /// How a piece of a line is drawn.
@@ -492,16 +545,17 @@ pub fn fit(shape: &Shape, room: usize) -> Vec<(String, Role)> {
             out
         }
         Shape::Words(parts) => fit_parts(parts, room),
-        Shape::Keys(n, list) => {
-            let words = vec![Part::Value(count(*n)), Part::Word(keys_word(*n))];
-            let mut out = fit_parts(&words, room);
+        Shape::Keys(n, list) => fit(&Shape::Items(keys_parts(*n), list.clone()), room),
+        Shape::Items(words, list) => {
+            let mut out = fit_parts(words, room);
             let used: usize = out.iter().map(|(t, _)| width(t)).sum();
-            if list.is_empty() || used + 2 >= room {
+            let gap = if words.is_empty() { 0 } else { 2 };
+            if list.is_empty() || used + gap >= room {
                 return out;
             }
-            // Room for ` …` when some keys do not fit.
+            // Room for ` …` when some elements do not fit.
             let all = natural_width(&Shape::Shares(list.clone()));
-            let left = room - used - 2;
+            let left = room - used - gap;
             let shown = if all <= left {
                 fit(&Shape::Shares(list.clone()), left)
             } else {
@@ -510,7 +564,9 @@ pub fn fit(shape: &Shape, room: usize) -> Vec<(String, Role)> {
             if shown.is_empty() {
                 return out;
             }
-            out.push(("  ".to_string(), Role::Word));
+            if gap > 0 {
+                out.push(("  ".to_string(), Role::Word));
+            }
             out.extend(shown);
             if all > left {
                 out.push((" …".to_string(), Role::Word));
@@ -575,7 +631,9 @@ pub struct Widths {
 
 /// The keys of the list, for the key bar, by how much each is needed (the bar leaves
 /// out the lowest first in a narrow pane).
-pub fn key_bar(searching: bool) -> Vec<(&'static str, &'static str, u8)> {
+/// The column list's key bar; `rows` on the line of a map or a list column, which `L`
+/// opens as rows.
+pub fn key_bar(searching: bool, rows: bool) -> Vec<(&'static str, &'static str, u8)> {
     if searching {
         vec![
             ("type", "Search", 9),
@@ -585,7 +643,7 @@ pub fn key_bar(searching: bool) -> Vec<(&'static str, &'static str, u8)> {
             ("Esc", "Exit search", 10),
         ]
     } else {
-        vec![
+        let mut keys = vec![
             ("/", "Search", 2),
             ("j / k", "Navigate", 1),
             ("Enter", "Go to", 9),
@@ -595,7 +653,11 @@ pub fn key_bar(searching: bool) -> Vec<(&'static str, &'static str, u8)> {
             ("e", "Info", 5),
             ("( )", "Keys", 4),
             ("Esc", "Close", 10),
-        ]
+        ];
+        if rows {
+            keys.insert(8, ("L", "Rows", 6));
+        }
+        keys
     }
 }
 
@@ -689,7 +751,7 @@ impl App {
         let kind = match chosen {
             Some(kind) => kind,
             None => {
-                let nested = crate::maps::is_map_column(&series.clone().into());
+                let nested = crate::maps::nested_of(&series.clone().into());
                 crate::kind::guess(&series, &name, nested)
             }
         };
@@ -845,7 +907,7 @@ impl App {
         };
         if read.by_data {
             self.status = Some(format!(
-                " ✗ {name} has {} keys, keyed by data: not opened ",
+                " ✗ {name} has {} keys, keyed by data: L opens it as rows ",
                 group_digits(&read.keys.len().to_string())
             ));
             return;
@@ -964,8 +1026,9 @@ impl App {
                 if read.by_data {
                     let mut line = map_glance(&series, &crate::maps::Summary::default());
                     line.shape = Shape::Words(vec![
+                        Part::Word("keyed by data  ".to_string()),
                         Part::Value(count(read.keys.len())),
-                        Part::Word(" keys, keyed by data".to_string()),
+                        Part::Word(keys_word(read.keys.len())),
                     ]);
                     line
                 } else {
@@ -974,6 +1037,9 @@ impl App {
                         None => continue,
                     }
                 }
+            } else if kind == Kind::List {
+                let form = self.form_of(&self.headers[col]);
+                list_glance(&series, &crate::maps::list::count(&series, &form))
             } else {
                 glance(&series, kind)
             };
@@ -1092,7 +1158,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     // A cut result says so last, as the table's status line does.
     let cut_notice = app
         .partial
-        .then(|| format!("first {} rows only ", count(app.df.height())));
+        .then(|| format!("first {} rows only ", count(app.cut_rows())));
     let title_w = width(&title) + cut_notice.as_deref().map_or(0, |c| 2 + width(c));
     let width_needed = (w.inner.max(title_w + 2) + 2) as u16;
     let height_needed = (total + 3) as u16;
@@ -1173,6 +1239,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
                     .key_column_of(*map, key)
                     .is_some_and(|c| app.layout.position(c).is_some());
                 let nulls = glance.and_then(|g| g.empty).unwrap_or(0);
+                let key = crate::maps::key_shown(key);
                 (format!("{KEY_INDENT}{key}"), "", nulls, !drawn, glance)
             }
         };

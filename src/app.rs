@@ -199,6 +199,9 @@ pub struct UniqueValuesState {
     pub measure: Option<usize>,
     /// The sum of the measure for each value, and over every row counted.
     pub sums: Option<(HashMap<String, f64>, f64)>,
+    /// The column is a list: the values are its elements, counted by the rows that
+    /// hold them, and `Enter` keeps the rows holding any ticked one (`holds`).
+    pub list: Option<crate::maps::list::ListForm>,
     /// Where the popup was drawn, recorded by [`crate::ui::ui`] for the mouse.
     pub layout: UniqueValuesLayout,
 }
@@ -846,8 +849,17 @@ pub struct App {
     /// The sender cut the result at a row limit (`ctl open` with `partial`), so the
     /// table is the first rows of a longer answer. A file opened by name never is.
     pub partial: bool,
+    /// The rows of the cut result a rows tab (`L`) was made from: its status line says
+    /// the source's cut, `first 2,000 rows only`, not its own count of entries.
+    pub partial_of: Option<usize>,
     /// The changes to the view, for `U` and `Ctrl-r`.
     pub history: History,
+    /// A table made here that asks for a tab of its own (`L`): the tabs take it after
+    /// the key.
+    pub new_tab: Option<Box<crate::maps::rows::NewTab>>,
+    /// Column name → whether it holds maps or lists, decided once over the loaded table
+    /// ([`App::nested`]) and kept while the tab lives.
+    nested: std::cell::RefCell<HashMap<String, crate::maps::Nested>>,
 }
 
 /// Strips a leading comparison operator from `query`.
@@ -999,6 +1011,9 @@ pub fn value_list_query(values: &[Option<&str>], negate: bool) -> String {
 /// A committed filter as the status bar shows it: a long value list is counted
 /// rather than spelled out, so it cannot push the row and column counters off screen.
 pub fn filter_label(query: &str) -> String {
+    if let Some(holds) = crate::maps::list::parse_holds(query) {
+        return holds.label();
+    }
     match parse_value_list(query) {
         Some(list) if list.values.len() > 3 => format!(
             "{} ({} values)",
@@ -1041,18 +1056,30 @@ struct FilterQuery<'a> {
     rest: &'a str,           // value portion after the operator
     raw: &'a str,            // original input (needed for substring fallback)
     list: Option<ValueList>, // `in [...]` / `not in [...]`; takes over from the rest
+    /// `holds [...]`: the rows whose list holds one of the elements.
+    holds: Option<crate::maps::list::Holds>,
 }
 
 impl<'a> FilterQuery<'a> {
     /// Parse an input string. Returns `None` if the operator is present but
     /// the value is empty (user is still typing an operator like `">"`).
     fn parse(input: &'a str) -> Option<Self> {
+        if let Some(holds) = crate::maps::list::parse_holds(input) {
+            return Some(Self {
+                op: "",
+                rest: "",
+                raw: input,
+                list: None,
+                holds: Some(holds),
+            });
+        }
         if let Some(list) = parse_value_list(input) {
             return Some(Self {
                 op: "",
                 rest: "",
                 raw: input,
                 list: Some(list),
+                holds: None,
             });
         }
         let (op, rest) = parse_operator(input);
@@ -1064,6 +1091,7 @@ impl<'a> FilterQuery<'a> {
             rest,
             raw: input,
             list: None,
+            holds: None,
         })
     }
 
@@ -1104,6 +1132,14 @@ impl<'a> FilterQuery<'a> {
 
     /// Build the Polars filter expression for this query against `col_name`.
     fn build_expr(&self, col_name: &str) -> Expr {
+        // Read cell by cell: an element is compared whole, never found inside another.
+        if let Some(holds) = &self.holds {
+            let holds = holds.clone();
+            return col(col_name).map(
+                move |c| holds.mask(&c).map(Some),
+                GetOutput::from_type(DataType::Boolean),
+            );
+        }
         if let Some(list) = &self.list {
             // Compared as text, the way the unique-values list shows every dtype.
             let texts: Vec<&str> = list.values.iter().flatten().map(String::as_str).collect();
@@ -1117,14 +1153,21 @@ impl<'a> FilterQuery<'a> {
             return if list.negate { member.not() } else { member };
         }
         if !self.op.is_empty() {
-            if let Ok(value) = self.rest.parse::<f64>() {
+            // A whole number is compared as one, so an id of 17 digits or one past i64
+            // is never rounded onto its neighbours through a decimal.
+            let value = match (self.rest.parse::<i64>(), self.rest.parse::<u64>()) {
+                (Ok(whole), _) => Some(lit(whole)),
+                (_, Ok(whole)) => Some(lit(whole)),
+                _ => self.rest.parse::<f64>().ok().map(lit),
+            };
+            if let Some(value) = value {
                 return match self.op {
-                    ">=" => col(col_name).gt_eq(lit(value)),
-                    "<=" => col(col_name).lt_eq(lit(value)),
-                    "!=" => col(col_name).neq(lit(value)),
-                    ">" => col(col_name).gt(lit(value)),
-                    "<" => col(col_name).lt(lit(value)),
-                    _ => col(col_name).eq(lit(value)),
+                    ">=" => col(col_name).gt_eq(value),
+                    "<=" => col(col_name).lt_eq(value),
+                    "!=" => col(col_name).neq(value),
+                    ">" => col(col_name).gt(value),
+                    "<" => col(col_name).lt(value),
+                    _ => col(col_name).eq(value),
                 };
             }
             // A date (validated against a date column): ISO text sorts as time does, and
@@ -1277,8 +1320,11 @@ impl App {
             status: None,
             export_path: String::new(),
             partial: false,
+            partial_of: None,
             title: None,
             history: History::default(),
+            new_tab: None,
+            nested: Default::default(),
         };
         app.layout.rebuild(column_count);
         if !app.df.is_empty() {
@@ -1878,10 +1924,34 @@ impl App {
 
     /// Whether a column of the view holds maps (JSON objects as text).
     pub fn is_map_column(&self, col: usize) -> bool {
-        self.view
-            .get_columns()
-            .get(col)
-            .is_some_and(crate::maps::is_map_column)
+        self.nested(col) == crate::maps::Nested::Map
+    }
+
+    /// Whether the column `col` holds maps or lists, decided once over the loaded table
+    /// (a column of the grouped table that is not in it: over the view) and kept, so a
+    /// sort, a filter or an empty view never changes the answer.
+    pub fn nested(&self, col: usize) -> crate::maps::Nested {
+        let Some(name) = self.headers.get(col) else {
+            return crate::maps::Nested::Plain;
+        };
+        if let Some(known) = self.nested.borrow().get(name) {
+            return *known;
+        }
+        let column = match self.df.column(name) {
+            Ok(column) => column,
+            Err(_) => match self.view.get_columns().get(col) {
+                Some(column) => column,
+                None => return crate::maps::Nested::Plain,
+            },
+        };
+        let found = crate::maps::nested_of(column);
+        self.nested.borrow_mut().insert(name.clone(), found);
+        found
+    }
+
+    /// The rows of the cut result this table is (or was made from, for a rows tab).
+    pub fn cut_rows(&self) -> usize {
+        self.partial_of.unwrap_or(self.df.height())
     }
 
     /// Opens the key list of a map column: every key found in the rows of the view,
@@ -3027,8 +3097,23 @@ impl App {
             return;
         }
         let kind_of = |name: &str| Some(crate::sql::Kind::of(self.df.column(name).ok()?.dtype()));
-        let (text, left_out) =
-            crate::sql::where_clause(&self.filter.filters, kind_of, &self.key_columns);
+        // The elements of a list, over every row, say what array SQL holds them in.
+        let elements_of = |name: &str, form: &crate::maps::list::ListForm| {
+            let column = self.df.column(name).map_err(|e| e.to_string())?;
+            crate::maps::list::sql_elements(column.as_materialized_series(), form)
+        };
+        let (text, left_out) = match crate::sql::where_lists(
+            &self.filter.filters,
+            kind_of,
+            &self.key_columns,
+            elements_of,
+        ) {
+            Ok(written) => written,
+            Err(why) => {
+                self.status = Some(format!(" ✗ {why} · nothing copied "));
+                return;
+            }
+        };
         let copied = self.filter.filters.len() - left_out;
         if copied == 0 {
             self.status =
@@ -3342,6 +3427,7 @@ impl App {
         self.unique_values.checked.clear();
         self.unique_values.all_but = false;
         self.unique_values.replaces = None;
+        self.unique_values.list = None;
         let Some(name) = self.headers.get(col_idx).cloned() else {
             self.unique_values.values.clear();
             self.unique_values.filtered.clear();
@@ -3495,6 +3581,9 @@ impl App {
     /// 500 values cannot say that, because the values past the cut are not ticked.
     pub fn unique_values_query(&self) -> Option<String> {
         let uv = &self.unique_values;
+        if let Some(form) = &uv.list {
+            return crate::maps::list::checklist_query(uv, form);
+        }
         // "(null)" is how an empty cell is listed; a filter spells it `null`.
         fn cells<'a>(values: &[&'a str]) -> Vec<Option<&'a str>> {
             values
@@ -3644,6 +3733,7 @@ impl App {
             Mode::RowCard => self.row_card.as_ref().is_some_and(|c| c.is_typing()),
             Mode::MapKeys => self.map_keys.as_ref().is_some_and(|k| k.is_typing()),
             Mode::Plot => self.plot.chart.as_ref().is_some_and(|c| c.is_typing()),
+            Mode::Info => self.info.asking.is_some(),
             _ => false,
         }
     }

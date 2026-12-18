@@ -170,7 +170,7 @@ fn build_bins(sample: &Sample, spec: Spec) -> Bins {
     finish(sorted, edges, integer, scale, finest)
 }
 
-fn linear_edges(lo: f64, hi: f64, step: Step, integer: bool) -> Vec<f64> {
+pub(super) fn linear_edges(lo: f64, hi: f64, step: Step, integer: bool) -> Vec<f64> {
     let first = step.floor_index(lo);
     let mut edges = vec![step.multiple(first)];
     let mut k = first;

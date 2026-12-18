@@ -439,7 +439,7 @@ fn key_fields(
                 map,
                 path: here.clone(),
             },
-            label: format!("{}{key}", INDENT.repeat(depth)),
+            label: format!("{}{}", INDENT.repeat(depth), crate::maps::key_shown(&key)),
             path: full.clone(),
             value: text,
             opened: inner.is_some(),

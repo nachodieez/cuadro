@@ -543,6 +543,8 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     app.close_map(col);
                 }
             }
+            // A map or a list as rows, in a new tab.
+            event::KeyCode::Char('L') => app.open_rows(),
             event::KeyCode::Char('w') => enter_export_mode(app),
             event::KeyCode::Char('T') => {
                 app.picker = Some(crate::theme_picker::ThemePicker::open(app.theme));
@@ -652,6 +654,12 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     event::KeyCode::Char('C') => app.copy_unique_values_as_sql(),
                     event::KeyCode::Char('y') => app.copy_unique_value(),
                     event::KeyCode::Char('M') => app.copy_unique_values_markdown(),
+                    event::KeyCode::Char('m') if app.unique_values.list.is_some() => {
+                        app.status = Some(
+                            " ✗ m sums a column per value: a list's elements share their rows "
+                                .to_string(),
+                        )
+                    }
                     event::KeyCode::Char('m') => app.cycle_unique_measure(),
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.unique_values.state.select_next()
@@ -715,6 +723,18 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     },
                     event::KeyCode::Char('(') => app.open_map_in_list(),
                     event::KeyCode::Char(')') => app.close_map_in_list(),
+                    // A map's or a list's line: its rows view, in a new tab.
+                    event::KeyCode::Char('L') => {
+                        if let Some(ListLine::Column(col)) = app.list_line() {
+                            match app.rows_tab(col) {
+                                Ok(tab) => {
+                                    app.mode = Mode::Normal;
+                                    app.new_tab = Some(Box::new(tab));
+                                }
+                                Err(why) => app.status = Some(format!(" ✗ {why} ")),
+                            }
+                        }
+                    }
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.columns_view.state.select_next()
                     }
@@ -833,10 +853,13 @@ fn open_chart(app: &mut App) {
     if block.len() < 2 {
         block = app.state.selected_column().into_iter().collect();
     }
-    // A closed map draws its keys.
+    // A closed map draws its keys; a list its elements.
     if let [col] = block[..] {
         if !app.groupby.active && app.is_map_column(col) {
             return app.chart_map(col);
+        }
+        if app.list_form(col).is_some() {
+            return app.chart_list(col);
         }
     }
     open_chart_on(app, block);
@@ -989,6 +1012,22 @@ fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
                 app.keep_rows_with_key(map_col, &key);
             }
         }
+        Outcome::KeyRows { map, filters, what } => {
+            app.plot.close();
+            app.mode = Mode::Normal;
+            app.clear_selection();
+            if let Some(map_col) = app.headers.iter().position(|h| *h == map) {
+                app.open_rows_of_key(map_col, &filters, &what);
+            }
+        }
+        Outcome::KeepElement { list, element } => {
+            app.plot.close();
+            app.mode = Mode::Normal;
+            app.clear_selection();
+            if let Some(col) = app.headers.iter().position(|h| *h == list) {
+                app.keep_rows_holding(col, &[Some(element.as_str())]);
+            }
+        }
         Outcome::GoToRow(row) => {
             app.plot.close();
             app.mode = Mode::Normal;
@@ -1120,6 +1159,14 @@ fn map_keys_outcome(app: &mut App, outcome: crate::maps::Outcome) {
         }
         Outcome::Say(message) => app.status = Some(message),
         Outcome::Picked(pick, key) => app.run_on_key(map_col, pick, &key),
+        Outcome::Rows => match app.rows_tab(map_col) {
+            Ok(tab) => {
+                app.map_keys = None;
+                app.mode = Mode::Normal;
+                app.new_tab = Some(Box::new(tab));
+            }
+            Err(why) => app.status = Some(format!(" ✗ {why} ")),
+        },
         Outcome::Chart(key) => {
             if app.view.height() == 0 {
                 app.status = Some(" ✗ No rows to chart ".to_string());
@@ -1295,6 +1342,12 @@ fn open_unique_values(app: &mut App) {
     let col = app.state.selected_column().unwrap_or(0);
     if !app.groupby.active && app.is_map_column(col) {
         return app.open_map_keys(col);
+    }
+    // A list's values are its elements.
+    if let Some(form) = app.list_form(col) {
+        app.build_list_values(form);
+        app.mode = Mode::UniqueValues;
+        return;
     }
     app.build_unique_values();
     app.mode = Mode::UniqueValues;

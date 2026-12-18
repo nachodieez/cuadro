@@ -19,17 +19,18 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>x</kbd> | Drop the rows with the value under the cursor (again on the same column: one `not in` filter) |
 | <kbd>U</kbd> / <kbd>Ctrl-r</kbd> | Undo / redo the last change to the table: a filter, sort, hidden or pinned column, group-by, a map opened or closed |
 | Paste | Filter the column by a pasted list (one per line, or `('a', 'b')`); <kbd>Enter</kbd> keeps it |
-| <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
+| <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys. On a list: its elements by the rows holding them; <kbd>Enter</kbd> keeps the rows holding any ticked one (`holds [...]`, exact), or after <kbd>a</kbd> and a few unticked, the rows holding none of them (`holds none of [...]`) |
 | <kbd>(</kbd> | Open a column of maps: its keys become columns in its place (those in 10% of the rows or more, at most 30; the rest in one `map.…` column). On a key that holds maps: one level deeper |
 | <kbd>)</kbd> | On a key column: close its map, the map is back |
+| <kbd>L</kbd> | A map or a list as rows, in a new tab after this one (`orders ▸ tags`): a row per entry, with `map.key` / `map.value` (or `list.n` / `list.item`) in its place. Also in the key list and on a line of the column inspector |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker. On a closed map: pick a key first |
 | <kbd>S</kbd> | Clear all sorts |
 | <kbd>b</kbd> | Make the column a group key. On a closed map: pick a key first |
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
-| <kbd>p</kbd> | Chart: a histogram of a number column (bars when its kind is a category, a flag or an id), bars of a text column, rows per day of a date column; on a block, the chart of the two columns. On a closed map: a bar per key (<kbd>Tab</kbd> sums, <kbd>Enter</kbd> charts the key, <kbd>f</kbd> keeps its rows) |
-| <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>h</kbd> <kbd>l</kbd> pick a value of a line of several (else the next column; <kbd>Tab</kbd> always), <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind. With a filter on: these rows beside all rows |
-| <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin. A map's line names its keys |
+| <kbd>p</kbd> | Chart: a histogram of a number column (bars when its kind is a category, a flag or an id), bars of a text column, rows per day of a date column; on a block, the chart of the two columns. On a closed map: a bar per key (<kbd>Tab</kbd> sums, <kbd>Enter</kbd> charts the key, <kbd>f</kbd> keeps its rows). On a map keyed by data: the sum of its values per key (the 30 largest, or every number key in key order, in ranges); <kbd>Enter</kbd> opens the key's rows in a tab. On a list: its elements; <kbd>Enter</kbd> keeps their rows |
+| <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>h</kbd> <kbd>l</kbd> pick a value of a line of several (else the next column; <kbd>Tab</kbd> always), <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind (`list` on a text asks for the separator, proposing the one found most often among `|` `,` `;`). With a filter on: these rows beside all rows |
+| <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin. A map's line names its keys (`keyed by data  300 keys` for one keyed by data); a list's says its items per list and most common elements |
 | <kbd>H</kbd> | Hide this column |
 | <kbd>!</kbd> | Pin this column to the left, or unpin it |
 | <kbd>Enter</kbd> | The whole value of this cell; a map is shown one line per key |
@@ -60,6 +61,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
 | <kbd>q</kbd> <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab. The first <kbd>q</kbd> only says what the second does |
+| <kbd>L</kbd> | A rows tab opens right after its tab; a new result never replaces it; refused at nine tabs |
 | <kbd>Q</kbd> | Quit, with every tab |
 
 ## Unique values and column inspector

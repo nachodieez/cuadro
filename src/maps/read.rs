@@ -480,7 +480,7 @@ pub fn float_text(x: f64) -> String {
 /// The map's JSON with every whole number too long for 64 bits written as a text, so
 /// the parser, which would round it to a decimal, keeps every digit. Most maps have no
 /// run of 19 digits and are passed on as they are.
-fn long_numbers_as_text(json: &str) -> Cow<'_, str> {
+pub(crate) fn long_numbers_as_text(json: &str) -> Cow<'_, str> {
     let bytes = json.as_bytes();
     if !bytes
         .split(|b| !b.is_ascii_digit())
@@ -668,6 +668,24 @@ fn read_chunk(cells: &[Option<&str>], only: Option<&str>) -> Chunk {
         keys,
         overflow,
     }
+}
+
+/// A column of `values`, one per row, typed by the rule of the module's notes (whole
+/// numbers, then decimals, then text; numbers written as text count; `null` and an
+/// empty text are empty cells; a nested map or list is its JSON text). The rows view
+/// (`L`) types a map's keys and values, and a list's items, with it.
+pub fn typed(name: &str, values: Vec<Option<Value>>) -> Series {
+    let len = values.len();
+    let items: Vec<(u32, Item)> = values
+        .into_iter()
+        .enumerate()
+        .filter_map(|(row, v)| Some((row as u32, Item::of(v?)?)))
+        .collect();
+    let kinds = items
+        .iter()
+        .fold(Kinds::default(), |kinds, (_, item)| kinds.and(item.kinds()));
+    let series = chunk_series(name, items, kinds, len);
+    fit(&series, &kinds.dtype())
 }
 
 /// A chunk's column in the type of the key over every chunk, `to`. No value changes:

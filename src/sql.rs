@@ -5,6 +5,7 @@
 //! rows on screen.
 
 use crate::app::{parse_operator, parse_value_list};
+use crate::maps::list;
 use std::collections::HashMap;
 
 /// A column name as SQL reads it: bare when it is a plain name, in double quotes
@@ -146,11 +147,28 @@ pub fn column_expr(name: &str, key_columns: &HashMap<String, (String, String)>) 
 /// The filters as a `WHERE`, one condition per line. `kind_of` says what a column is,
 /// and `None` for a column of the grouped table, which has no place in a `WHERE`.
 /// Returns the text and how many filters were left out.
+#[cfg(test)]
 pub fn where_clause(
     filters: &[(String, String)],
     kind_of: impl Fn(&str) -> Option<Kind>,
     key_columns: &HashMap<String, (String, String)>,
 ) -> (String, usize) {
+    where_lists(filters, kind_of, key_columns, |_, _| {
+        Err("its elements are not known".to_string())
+    })
+    .unwrap_or_default()
+}
+
+/// [`where_clause`], with the filters `holds` on a list column too: `elements_of`
+/// says what the elements of a list column are in SQL ([`list::sql_elements`]). `Err`
+/// names a `holds` filter that no SQL condition reads the same, and why: then nothing
+/// is written, rather than a `WHERE` that keeps other rows.
+pub fn where_lists(
+    filters: &[(String, String)],
+    kind_of: impl Fn(&str) -> Option<Kind>,
+    key_columns: &HashMap<String, (String, String)>,
+    elements_of: impl Fn(&str, &list::ListForm) -> Result<list::SqlElements, String>,
+) -> Result<(String, usize), String> {
     let mut conditions = Vec::new();
     let mut left_out = 0;
     for (name, query) in filters {
@@ -159,6 +177,21 @@ pub fn where_clause(
             Some(_) if key_columns.contains_key(name) => Some(Kind::Text),
             kind => kind,
         };
+        if let Some(holds) = list::parse_holds(query) {
+            if kind.is_none() {
+                left_out += 1;
+                continue;
+            }
+            let elements = elements_of(name, &holds.form).map_err(|why| {
+                format!("No SQL keeps the rows of {name} {}: {why}", holds.label())
+            })?;
+            let written = list::holds_sql(&column_expr(name, key_columns), &holds, &elements)
+                .map_err(|why| {
+                    format!("No SQL keeps the rows of {name} {}: {why}", holds.label())
+                })?;
+            conditions.push(written);
+            continue;
+        }
         match kind.and_then(|kind| condition(&column_expr(name, key_columns), query, kind)) {
             Some(c) => conditions.push(c),
             None => left_out += 1,
@@ -170,7 +203,7 @@ pub fn where_clause(
         .map(|(i, c)| format!("{}{c}", if i == 0 { "WHERE " } else { "  AND " }))
         .collect::<Vec<_>>()
         .join("\n");
-    (text, left_out)
+    Ok((text, left_out))
 }
 
 #[cfg(test)]

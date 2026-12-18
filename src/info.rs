@@ -375,6 +375,10 @@ pub fn facts(series: &Series, kind: Kind) -> Facts {
         Kind::Category | Kind::Flag => category_facts(series),
         Kind::Date => date_facts(series),
         Kind::Map | Kind::Other => plain_facts(series, kind == Kind::Map),
+        Kind::List => {
+            let form = crate::maps::list::ListForm::Brackets;
+            list_facts(series, &crate::maps::list::count(series, &form), &form)
+        }
     }
 }
 
@@ -1037,8 +1041,11 @@ pub fn map_facts(series: &Series, summary: &crate::maps::Summary, per_map: &[usi
             compare: Compare::Share,
             action: Action::KeepKey(key.key.clone()),
             // Beside all rows the columns hold shares: the type goes with the name.
-            compare_label: format!("{} · {}", key.key, key.kind.word()),
-            ..Fact::new(&key.key, key.kind.word().to_string())
+            compare_label: format!("{} · {}", crate::maps::key_shown(&key.key), key.kind.word()),
+            ..Fact::new(
+                &crate::maps::key_shown(&key.key),
+                key.kind.word().to_string(),
+            )
         };
         fact.copy = key.key.clone();
         lines.push(fact);
@@ -1052,6 +1059,82 @@ pub fn map_facts(series: &Series, summary: &crate::maps::Summary, per_map: &[usi
         fact.action = Action::OpenValues;
         lines.push(fact);
     }
+    Facts {
+        lines,
+        distinct,
+        shares,
+        spare: Vec::new(),
+    }
+}
+
+/// The facts of a list column, from its elements counted over its rows: the rows with
+/// no item, the different elements, the items per list (median and most), then the
+/// elements with the share of the rows that hold each, the most rows first, [`MAP_KEYS`]
+/// lines at most. `Enter` on an element keeps the rows that hold it.
+pub fn list_facts(
+    series: &Series,
+    elements: &crate::maps::list::Elements,
+    form: &crate::maps::list::ListForm,
+) -> Facts {
+    use crate::maps::list::holds_query;
+    let rows = series.len();
+    let nulls = series.null_count();
+    let mut empty = Fact::count("Empty", elements.empty, rows);
+    if elements.empty > 0 {
+        empty.action = Action::Filter(holds_query(&[None], form));
+    }
+    // An empty list reads `[]`; a cell that is not a list has no items either.
+    if elements.empty > nulls + elements.empty_lists {
+        empty.label = "Empty or no items".to_string();
+    } else if elements.empty > nulls {
+        empty.label = "Empty or []".to_string();
+    }
+    let distinct = elements.counts.len();
+    let mut different =
+        Fact::new("Different elements", count(distinct)).note("u lists them".to_string());
+    different.action = Action::OpenValues;
+    let mut lines = vec![empty, different];
+    if let Some((median, most)) = elements.median_most() {
+        lines.push(Fact::new(
+            "Items per list",
+            format!("median {} · most {}", count(median), count(most)),
+        ));
+    }
+    let fits = elements.counts.len() <= MAP_KEYS;
+    let shown = if fits {
+        elements.counts.len()
+    } else {
+        MAP_KEYS - 1
+    };
+    if !elements.counts.is_empty() {
+        lines.push(Fact::gap());
+    }
+    for (element, n) in elements.counts.iter().take(shown) {
+        let label = if element.is_empty() {
+            "(empty element)"
+        } else {
+            element.as_str()
+        };
+        let mut fact = Fact::count(label, *n, rows);
+        fact.key = value_key(Some(element));
+        fact.action = Action::Filter(holds_query(&[Some(element)], form));
+        fact.copy = element.clone();
+        lines.push(fact);
+    }
+    if !fits {
+        let more = elements.counts.len() - shown;
+        let word = if more == 1 { "element" } else { "elements" };
+        let mut fact = Fact::new(&format!("{} more {word}", count(more)), String::new());
+        fact.key = "more".to_string();
+        fact.note = "u lists them".to_string();
+        fact.action = Action::OpenValues;
+        lines.push(fact);
+    }
+    let shares = elements
+        .counts
+        .iter()
+        .map(|(e, n)| (value_key(Some(e)), pct(*n, rows)))
+        .collect();
     Facts {
         lines,
         distinct,
@@ -1150,8 +1233,27 @@ pub struct InfoState {
     guessed: HashMap<usize, (u64, Kind)>,
     /// Column name → the kind chosen with `t`.
     pub chosen: HashMap<String, Kind>,
+    /// Column name → the separator its list was split at, for a column `t` made a list
+    /// of (a list in brackets needs none).
+    pub separators: HashMap<String, String>,
+    /// The separator being typed, after `t` chose `list` for a column whose cells are
+    /// not lists by themselves.
+    pub asking: Option<SeparatorPrompt>,
+    /// The column whose separator prompt was left with `Esc`: the next `t` on it goes
+    /// past `list`, so the kinds still go round.
+    skip_list: Option<String>,
     /// (column name, kind) → its facts over every row of the table.
     all_rows: HashMap<(String, Kind), Facts>,
+}
+
+/// The one-line prompt for the separator of a list chosen with `t`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeparatorPrompt {
+    /// The column, by name, and its kind before `t`.
+    pub name: String,
+    pub before: Kind,
+    /// The separator as typed, proposed at first.
+    pub text: String,
 }
 
 /// The box on screen.
@@ -1167,8 +1269,9 @@ pub struct InfoBox {
     pub rows: usize,
     /// Rows of the whole table, when the box compares.
     pub all_rows: Option<usize>,
-    /// The sender cut the result: the whole table is its first rows only.
-    pub partial: bool,
+    /// The sender cut the result at this many rows: the whole table is its first rows
+    /// only (or, in a rows tab, made from them).
+    pub partial: Option<usize>,
     pub distinct: usize,
     pub lines: Vec<BoxLine>,
     pub cursor: usize,
@@ -1193,7 +1296,7 @@ impl InfoBox {
     /// result that was cut.
     fn all_heading(&self) -> String {
         match (self.partial, self.all_rows) {
-            (true, Some(n)) => format!("first {} rows", count(n)),
+            (Some(n), Some(_)) => format!("first {} rows", count(n)),
             _ => ALL.to_string(),
         }
     }
@@ -1702,7 +1805,7 @@ impl App {
         let filtered: Vec<String> = self.filter.filters.iter().map(|(c, _)| c.clone()).collect();
         // A cut result's rows are its first rows, as the info box heads them.
         let name = match self.partial {
-            true => format!("first {} rows", count(self.df.height())),
+            true => format!("first {} rows", count(self.cut_rows())),
             false => ALL.to_string(),
         };
         if let Some(chart) = self.plot.chart.as_mut() {
@@ -1719,7 +1822,10 @@ impl App {
         };
         let series = column.as_materialized_series();
         if let Some(kind) = self.info.chosen.get(&name) {
-            if self.kinds_allowed(series).contains(kind) {
+            if self
+                .kinds_allowed(self.nested_of_view(col), series)
+                .contains(kind)
+            {
                 return *kind;
             }
         }
@@ -1728,15 +1834,23 @@ impl App {
                 return *kind;
             }
         }
-        let map = !self.groupby.active && crate::maps::is_map_column(column);
-        let kind = kind::guess(series, &name, map);
+        let kind = kind::guess(series, &name, self.nested_of_view(col));
         self.info.guessed.insert(col, (self.view_version, kind));
         kind
     }
 
-    fn kinds_allowed(&self, series: &Series) -> Vec<Kind> {
+    /// Whether the column `col` is a map or a list as the kind guess reads it: decided
+    /// over the loaded table, and neither on a grouped table.
+    fn nested_of_view(&self, col: usize) -> crate::maps::Nested {
+        match self.groupby.active {
+            true => crate::maps::Nested::Plain,
+            false => self.nested(col),
+        }
+    }
+
+    fn kinds_allowed(&self, nested: crate::maps::Nested, series: &Series) -> Vec<Kind> {
         let shape = kind::Shape {
-            map: !self.groupby.active && crate::maps::is_map_column(&series.clone().into()),
+            map: nested == crate::maps::Nested::Map,
             two: distinct(series) <= 2,
             dated: kind::text_dates(series),
         };
@@ -1778,9 +1892,16 @@ impl App {
         // A map's box names its keys, from what its reader keeps.
         let map = kind == Kind::Map && !self.groupby.active;
         let ids = if map { self.view_row_ids() } else { None };
-        let these = match ids.as_deref() {
-            Some(ids) => self.map_facts_of(col, Some(ids)),
-            None => None,
+        // A list's box names its elements, split as the column's list is.
+        let list = (kind == Kind::List).then(|| self.form_of(&name));
+        let these = match (ids.as_deref(), &list) {
+            (_, Some(form)) => Some(list_facts(
+                &series,
+                &crate::maps::list::count(&series, form),
+                form,
+            )),
+            (Some(ids), None) => self.map_facts_of(col, Some(ids)),
+            (None, None) => None,
         }
         .unwrap_or_else(|| facts(&series, kind));
         let rows = self.view.height();
@@ -1792,11 +1913,17 @@ impl App {
             Ok(column) if compare => {
                 let key = (name.clone(), kind);
                 if !self.info.all_rows.contains_key(&key) {
-                    let all = match map {
-                        true => self.map_facts_of(col, None),
-                        false => None,
+                    let series = column.as_materialized_series();
+                    let all = match (map, &list) {
+                        (_, Some(form)) => Some(list_facts(
+                            series,
+                            &crate::maps::list::count(series, form),
+                            form,
+                        )),
+                        (true, None) => self.map_facts_of(col, None),
+                        (false, None) => None,
                     }
-                    .unwrap_or_else(|| facts(column.as_materialized_series(), kind));
+                    .unwrap_or_else(|| facts(series, kind));
                     self.info.all_rows.insert(key.clone(), all);
                 }
                 self.info.all_rows.get(&key)
@@ -1811,7 +1938,7 @@ impl App {
             kind,
             rows,
             all_rows: all.map(|_| all_rows),
-            partial: self.partial,
+            partial: self.partial.then(|| self.cut_rows()),
             distinct: these.distinct,
             lines,
             cursor: 0,
@@ -1837,7 +1964,7 @@ impl App {
         let kind = match self.info.chosen.get(&name) {
             Some(kind) => *kind,
             None => {
-                let nested = crate::maps::is_map_column(&series.clone().into());
+                let nested = crate::maps::nested_of(&series.clone().into());
                 kind::guess(&series, &name, nested)
             }
         };
@@ -1866,7 +1993,7 @@ impl App {
             kind,
             rows,
             all_rows: all.map(|_| all_rows),
-            partial: self.partial,
+            partial: self.partial.then(|| self.cut_rows()),
             distinct: these.distinct,
             lines,
             cursor: 0,
@@ -1971,7 +2098,9 @@ impl App {
         self.state.select_column(Some(col));
     }
 
-    /// `t`: the next kind the column's type allows, kept for this column.
+    /// `t`: the next kind the column's type allows, kept for this column. `list` on a
+    /// column whose cells are not lists by themselves asks first which separator to
+    /// split them at ([`SeparatorPrompt`]).
     fn cycle_kind(&mut self) {
         let Some(info) = &self.info.open else {
             return;
@@ -1985,17 +2114,87 @@ impl App {
             },
             (None, Err(_)) => return,
         };
-        let allowed = self.kinds_allowed(&series);
-        let next = kind::next(kind, &allowed);
+        // A key's box reads the key's own values; a column's, what the table holds.
+        let nested = match &info.key {
+            Some(_) => crate::maps::nested_of(&series.clone().into()),
+            None => self.nested_of_view(col),
+        };
+        let allowed = self.kinds_allowed(nested, &series);
+        let mut next = kind::next(kind, &allowed);
+        if next == Kind::List && self.info.skip_list.as_deref() == Some(name.as_str()) {
+            next = kind::next(next, &allowed);
+        }
+        self.info.skip_list = None;
         if next == kind {
             self.status = Some(format!(" {name} can only be read as a {} ", kind.label()));
             return;
         }
-        self.info.chosen.insert(name, next);
+        if next == Kind::List && nested != crate::maps::Nested::List {
+            self.info.asking = Some(SeparatorPrompt {
+                name,
+                before: kind,
+                text: crate::maps::list::propose_separator(&series),
+            });
+            return;
+        }
+        if next == Kind::List {
+            self.info.separators.remove(&name);
+        }
+        self.choose_kind(col, name, next);
+    }
+
+    /// Keeps `kind` for the column `name` and builds the box again on it.
+    fn choose_kind(&mut self, col: usize, name: String, kind: Kind) {
+        // A list split another way counts other elements over all rows too.
+        self.info.all_rows.retain(|(n, _), _| *n != name);
+        self.info.chosen.insert(name, kind);
         self.rebuild_info(col);
         if let Some(info) = self.info.open.as_mut() {
             info.cursor = 0;
             info.scroll = 0;
+        }
+    }
+
+    /// A key while the separator prompt is open: it takes every key. `Enter` makes the
+    /// column a list split at what was typed; `Esc` leaves the kind as it was, and the
+    /// next `t` goes past `list`.
+    fn separator_key(&mut self, key: &KeyEvent) {
+        let Some(ask) = self.info.asking.as_mut() else {
+            return;
+        };
+        let control = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
+                let (name, before) = (ask.name.clone(), ask.before);
+                self.info.asking = None;
+                self.status = Some(format!(
+                    " {name} stays a {}: t goes on past list ",
+                    before.label()
+                ));
+                self.info.skip_list = Some(name);
+            }
+            KeyCode::Enter if ask.text.is_empty() => {
+                self.status = Some(" ✗ Type the separator the elements are split at ".into());
+            }
+            KeyCode::Enter => {
+                let ask = self.info.asking.take().expect("open");
+                let Some(col) = self.info.open.as_ref().map(|i| i.col) else {
+                    return;
+                };
+                self.info
+                    .separators
+                    .insert(ask.name.clone(), ask.text.clone());
+                self.status = Some(format!(" ✓ {} is a list split at {} ", ask.name, ask.text));
+                self.choose_kind(col, ask.name, Kind::List);
+            }
+            KeyCode::Backspace => {
+                ask.text.pop();
+            }
+            KeyCode::Char('u') if control => ask.text.clear(),
+            KeyCode::Char(c) if !control => ask.text.push(c),
+            _ => {}
         }
     }
 
@@ -2138,6 +2337,9 @@ impl App {
 
 /// The keys of the open box.
 pub fn handle_key(app: &mut App, key: &KeyEvent) {
+    if app.info.asking.is_some() {
+        return app.separator_key(key);
+    }
     let Some(info) = app.info.open.as_mut() else {
         app.mode = Mode::Normal;
         return;
@@ -2168,6 +2370,11 @@ pub fn handle_key(app: &mut App, key: &KeyEvent) {
 /// The wheel moves the cursor, a click puts it on a line, a click outside closes the box.
 /// Returns whether anything changed.
 pub fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> bool {
+    // The separator prompt takes every key and the box waits for it: a click must not
+    // close the box or move it under the prompt.
+    if app.info.asking.is_some() {
+        return false;
+    }
     let Some(info) = app.info.open.as_mut() else {
         return false;
     };

@@ -961,7 +961,10 @@ fn a_time_written_as_text_is_read_as_a_date() {
             Some("2026-03-04 21:05:00"),
         ],
     );
-    assert_eq!(kind::guess(&times, "created_at", false), Kind::Date);
+    assert_eq!(
+        kind::guess(&times, "created_at", crate::maps::Nested::Plain),
+        Kind::Date
+    );
     let f = facts(&times, Kind::Date);
     // Mar 1 to Mar 4: four days, rows on three of them (2, 1, 2 rows).
     assert_eq!(value(&f, "Span"), "4 days");

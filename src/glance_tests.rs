@@ -623,14 +623,18 @@ fn a_map_keyed_by_data_says_so_in_its_line() {
     let mut app = app_of(df! { "qty" => maps }.unwrap());
     press(&mut app, KeyCode::Char('i'));
     let s = screen(&mut app, 120, 12);
-    assert!(s.contains("100 keys, keyed by data"), "{s}");
-    // ( says why it does not open in the list either.
+    let line = s.lines().find(|l| l.contains("│ qty ")).unwrap();
+    assert!(
+        line.contains(" map ") && line.contains("keyed by data  100 keys"),
+        "{s}"
+    );
+    // ( says why it does not open in the list either, and what does.
     press(&mut app, KeyCode::Char('('));
     assert!(app
         .status
         .as_deref()
         .unwrap()
-        .contains("keyed by data: not opened"));
+        .contains("keyed by data: L opens it as rows"));
     assert_eq!(app.columns_view.lines.len(), 1);
 }
 

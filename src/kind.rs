@@ -1,4 +1,5 @@
-//! What a column is: an id, a measure, a category, a flag, a date, a map, or other.
+//! What a column is: an id, a measure, a category, a flag, a date, a map, a list, or
+//! other.
 //!
 //! The type of a column says little on its own: whole numbers can be ids, counts, years
 //! or codes, and text can be ids, categories or free notes. [`guess`] looks at the
@@ -14,6 +15,7 @@
 //! | true/false; or only 0 and 1; or text `true`/`false` | flag |
 //! | a date, or a date with a time, also written as text (`2026-03-02 21:15:00`) | date |
 //! | text holding JSON objects | map |
+//! | text holding lists in brackets (`[1, 2]`, `["a"]`, `[a, b]`; [`crate::maps::list`]) | list |
 //! | no value filled in | other |
 //! | fewer than [`FEW_ROWS`] filled rows | id when the name ends in `id`; else category for text, measure for numbers |
 //! | numbers with decimals | measure |
@@ -39,17 +41,19 @@ pub enum Kind {
     Flag,
     Date,
     Map,
+    List,
     Other,
 }
 
 /// Every kind, in the order the box cycles through them.
-const ORDER: [Kind; 7] = [
+const ORDER: [Kind; 8] = [
     Kind::Id,
     Kind::Measure,
     Kind::Category,
     Kind::Flag,
     Kind::Date,
     Kind::Map,
+    Kind::List,
     Kind::Other,
 ];
 
@@ -63,6 +67,7 @@ impl Kind {
             Kind::Flag => "flag",
             Kind::Date => "date",
             Kind::Map => "map",
+            Kind::List => "list",
             Kind::Other => "other",
         }
     }
@@ -134,6 +139,9 @@ pub fn allowed(ty: Type, shape: Shape) -> Vec<Kind> {
                 matches!(k, Kind::Id | Kind::Measure | Kind::Category)
             }
             (Type::Text, Kind::Map) => shape.map,
+            // Any text but a map can be read as a list, split at a separator `t`
+            // proposes: a map's commands follow its keys, never a list's elements.
+            (Type::Text, Kind::List) => !shape.map,
             (Type::Text, Kind::Date) => shape.dated,
             (Type::Text, k) => matches!(k, Kind::Id | Kind::Category | Kind::Other),
         })
@@ -214,9 +222,10 @@ pub fn next(kind: Kind, allowed: &[Kind]) -> Kind {
     }
 }
 
-/// What the values of `series` say the column is. `map` is whether the app treats it as
-/// a map column ([`crate::maps::is_map_column`]).
-pub fn guess(series: &Series, name: &str, map: bool) -> Kind {
+/// What the values of `series` say the column is. `nested` is whether the app treats
+/// it as a map or a list column, decided over the loaded table
+/// ([`crate::app::App::nested`]), so it holds on any rows of the view, none included.
+pub fn guess(series: &Series, name: &str, nested: crate::maps::Nested) -> Kind {
     let ty = type_of(series.dtype());
     match ty {
         Type::Bool => return Kind::Flag,
@@ -224,12 +233,14 @@ pub fn guess(series: &Series, name: &str, map: bool) -> Kind {
         Type::Other => return Kind::Other,
         _ => {}
     }
+    match (ty, nested) {
+        (Type::Text, crate::maps::Nested::Map) => return Kind::Map,
+        (Type::Text, crate::maps::Nested::List) => return Kind::List,
+        _ => {}
+    }
     let filled = series.len() - series.null_count();
     if filled == 0 {
         return Kind::Other;
-    }
-    if ty == Type::Text && map {
-        return Kind::Map;
     }
     let hint = named_id(name);
     let distinct = series.n_unique().unwrap_or(0) - usize::from(series.null_count() > 0);
@@ -342,6 +353,7 @@ fn guess_text(series: &Series, filled: usize, distinct: usize, own: f64, hint: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::maps::Nested;
 
     fn ints(name: &str, values: &[Option<i64>]) -> Series {
         Series::new(name.into(), values)
@@ -357,7 +369,8 @@ mod tests {
     }
 
     fn kind(series: &Series) -> Kind {
-        guess(series, series.name(), false)
+        let nested = crate::maps::nested_of(&series.clone().into());
+        guess(series, series.name(), nested)
     }
 
     #[test]
@@ -514,7 +527,22 @@ mod tests {
     #[test]
     fn a_map_column_is_a_map() {
         let maps = texts("attrs", vec![r#"{"a":1}"#.to_string(); 10]);
-        assert_eq!(guess(&maps, "attrs", true), Kind::Map);
+        assert_eq!(guess(&maps, "attrs", Nested::Map), Kind::Map);
+    }
+
+    #[test]
+    fn a_column_of_lists_is_a_list_and_labels_with_bars_are_not() {
+        let json = texts("tags", vec![r#"["gift","rush"]"#.to_string(); 10]);
+        assert_eq!(kind(&json), Kind::List);
+        let bracketed = texts("tags", (0..10).map(|i| format!("[a{i}, b]")).collect());
+        assert_eq!(kind(&bracketed), Kind::List);
+        let labels = texts(
+            "segment",
+            (0..30)
+                .map(|i| ["north|retail", "south|web"][i % 2].to_string())
+                .collect(),
+        );
+        assert_eq!(kind(&labels), Kind::Category);
     }
 
     #[test]
@@ -531,7 +559,8 @@ mod tests {
         let text = allowed(Type::Text, shape);
         assert_eq!(
             text,
-            [Kind::Id, Kind::Category, Kind::Flag, Kind::Map, Kind::Other]
+            [Kind::Id, Kind::Category, Kind::Flag, Kind::Map, Kind::Other],
+            "a map is never offered as a list: its commands follow its keys"
         );
         let dated = Shape {
             dated: true,
@@ -539,7 +568,13 @@ mod tests {
         };
         assert_eq!(
             allowed(Type::Text, dated),
-            [Kind::Id, Kind::Category, Kind::Date, Kind::Other]
+            [
+                Kind::Id,
+                Kind::Category,
+                Kind::Date,
+                Kind::List,
+                Kind::Other
+            ]
         );
         assert_eq!(allowed(Type::Date, Shape::default()), [Kind::Date]);
         assert_eq!(next(Kind::Date, &[Kind::Date]), Kind::Date);

@@ -83,7 +83,13 @@ fn header_line(
 /// A number sits at the right edge of its column, so digits line up; the text is never
 /// reformatted, so an id stays the plain full number. A value wider than its column is
 /// cut at the right with `…`, numbers included: the leading digits are the ones to keep.
-fn format_cell<'a>(value: Option<&str>, theme: &Theme, numeric: bool, width: usize) -> Cell<'a> {
+fn format_cell<'a>(
+    value: Option<&str>,
+    theme: &Theme,
+    numeric: bool,
+    width: usize,
+    split: Option<&crate::maps::list::ListForm>,
+) -> Cell<'a> {
     match value {
         None => {
             let glyph = Line::from(NULL_GLYPH);
@@ -104,11 +110,18 @@ fn format_cell<'a>(value: Option<&str>, theme: &Theme, numeric: bool, width: usi
                 None => Cell::from(fit_text(s, width)),
             }
         }
-        // A JSON list too long for its column is said by how many items it has.
+        // A list too long for its column is said by how many items it has: in
+        // brackets, or split at the separator chosen with `t`.
         Some(s) if !numeric && s.starts_with('[') => match crate::maps::list_line(s, width) {
             Some(items) => Cell::from(items).style(Style::default().fg(theme.fg_dim)),
             None => Cell::from(fit_text(s, width)),
         },
+        Some(s) if split.is_some() => {
+            match split.and_then(|form| crate::maps::list::list_line(s, width, form)) {
+                Some(items) => Cell::from(items).style(Style::default().fg(theme.fg_dim)),
+                None => Cell::from(fit_text(s, width)),
+            }
+        }
         Some(s) => Cell::from(fit_text(s, width)),
     }
 }
@@ -195,9 +208,12 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         if at < app.viewport.col {
             app.viewport.col = at;
         } else {
-            let vis = count_visible_from(&scroll_widths, app.viewport.col, scroll_w);
-            if at >= app.viewport.col + vis {
-                app.viewport.col = at.saturating_sub(vis.saturating_sub(1));
+            // The first column from which the cursor's column fits whole: counted from
+            // where the window will start, as the columns there may be wider.
+            while at
+                >= app.viewport.col + count_visible_from(&scroll_widths, app.viewport.col, scroll_w)
+            {
+                app.viewport.col += 1;
             }
         }
     }
@@ -269,6 +285,18 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
+    // The columns `t` made lists split at a separator.
+    let splits: Vec<Option<crate::maps::list::ListForm>> = vis_cols
+        .iter()
+        .map(|&i| {
+            let name = app.headers.get(i)?;
+            app.info.separators.get(name)?;
+            match app.info.chosen.get(name) {
+                Some(crate::kind::Kind::List) => Some(app.form_of(name)),
+                _ => None,
+            }
+        })
+        .collect();
     let selection = app.selection();
     let selection_bg = selection_color(theme);
     let rows: Vec<Row> = (0..slice_len)
@@ -283,12 +311,13 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
                 str_columns
                     .iter()
                     .zip(vis_widths.iter().zip(&numeric))
-                    .map(|(s, (&width, &numeric))| {
+                    .zip(&splits)
+                    .map(|((s, (&width, &numeric)), split)| {
                         let opt = s
                             .as_ref()
                             .and_then(|series| series.str().ok())
                             .and_then(|ca| ca.get(i));
-                        format_cell(opt, theme, numeric, width as usize)
+                        format_cell(opt, theme, numeric, width as usize, split.as_ref())
                     })
                     .collect::<Vec<Cell>>(),
             )
@@ -337,6 +366,11 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         );
 
     let bar = match app.mode {
+        // The separator prompt of `t` is typed in this line.
+        Mode::Info if app.info.asking.is_some() => {
+            let (bar_text, bar_style) = get_bar(app, theme);
+            Paragraph::new(bar_text).style(bar_style)
+        }
         // The card has the keys, and the line still says where the table stands.
         Mode::Normal | Mode::RowCard | Mode::Info => {
             Paragraph::new(normal_status(app, theme, chunks[1].width))
@@ -643,6 +677,14 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
     type Shortcuts = &'static [(&'static str, &'static str)];
     let (primary, secondary): (Shortcuts, Shortcuts) = match app.mode {
         Mode::Normal => return normal_bar(theme, width),
+        Mode::Info if app.info.asking.is_some() => {
+            let keys = [
+                ("type", "Separator", 8),
+                ("Enter", "Split at it", 10),
+                ("Esc", "Cancel", 10),
+            ];
+            return ranked_bar(&keys, theme, width);
+        }
         Mode::Info => {
             return ranked_bar(&crate::info::key_bar(app.info.open.as_ref()), theme, width)
         }
@@ -689,6 +731,7 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
                 ("/", "Narrow", 3),
                 ("y", "Copy", 5),
                 ("M", "Copy list", 2),
+                ("L", "Rows", 7),
                 ("Esc", "Close", 10),
             ];
             return ranked_bar(&keys, theme, width);
@@ -768,7 +811,13 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             ),
         },
         Mode::ColumnsView => {
-            let keys = crate::glance::key_bar(app.columns_view.searching);
+            let rows = match app.list_line() {
+                Some(crate::glance::ListLine::Column(col)) => {
+                    app.is_map_column(col) || app.list_form(col).is_some()
+                }
+                _ => false,
+            };
+            let keys = crate::glance::key_bar(app.columns_view.searching, rows);
             return ranked_bar(&keys, theme, width);
         }
         Mode::UniqueValues => {
@@ -784,8 +833,9 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
                     &[][..],
                 )
             } else {
-                // Left out from the least needed when the pane is narrow.
-                let keys = [
+                // Left out from the least needed when the pane is narrow. A list's
+                // elements share their rows: no sum per element.
+                let keys: Vec<(&str, &str, u8)> = [
                     ("/", "Search", 3),
                     ("j / k", "Navigate", 1),
                     ("Space", "Tick", 8),
@@ -796,7 +846,10 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
                     ("C", "Copy as SQL", 7),
                     ("Enter", "Apply filter", 9),
                     ("Esc", "Close", 10),
-                ];
+                ]
+                .into_iter()
+                .filter(|(k, _, _)| *k != "m" || app.unique_values.list.is_none())
+                .collect();
                 return ranked_bar(&keys, theme, width);
             }
         }
@@ -946,7 +999,7 @@ fn normal_status<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
     }
     let cut = app
         .partial
-        .then(|| format!("first {} rows only", group(app.df.height())));
+        .then(|| format!("first {} rows only", group(app.cut_rows())));
 
     // Shorten from the end: first the keys, then the labels (`Sort: amount▲` reads as
     // `amount▲`), then the end of the parts themselves.
@@ -1057,7 +1110,7 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     }
     // A cut result says so last, as on the table's status line, and is never cut away.
     if app.partial {
-        let rows = crate::app::group_digits(&app.df.height().to_string());
+        let rows = crate::app::group_digits(&app.cut_rows().to_string());
         parts.push((Span::styled(" | ", base.fg(theme.border_idle)), 0));
         parts.push((
             Span::styled(format!("first {rows} rows only"), base.fg(theme.warn)),
@@ -1156,7 +1209,10 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                     .headers
                     .get(app.unique_values.col)
                     .map_or("", |s| s.as_str());
-                format!(" Values of {} ", col)
+                match app.unique_values.list {
+                    Some(_) => format!(" Elements of {} ", col),
+                    None => format!(" Values of {} ", col),
+                }
             },
             Style::default()
                 .bg(theme.info)
@@ -1281,6 +1337,20 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                 text,
                 Style::default()
                     .bg(if warn { theme.warn } else { theme.info })
+                    .fg(theme.bg)
+                    .add_modifier(Modifier::BOLD),
+            )
+        }
+        // `t` chose `list`: the separator, proposed and editable.
+        Mode::Info if app.info.asking.is_some() => {
+            let ask = app.info.asking.as_ref().expect("asking");
+            (
+                format!(
+                    " List: split {} at {}_   (the separator found most often among | , ;) ",
+                    ask.name, ask.text
+                ),
+                Style::default()
+                    .bg(theme.info)
                     .fg(theme.bg)
                     .add_modifier(Modifier::BOLD),
             )
@@ -1445,6 +1515,36 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "A map in the row card: a line per key; Enter goes to its",
         ),
         key("", "  column"),
+        key(
+            "L",
+            "A map as rows, in a new tab: a row per key, with every",
+        ),
+        key(
+            "",
+            "  column of its row, map.key and map.value in its place;",
+        ),
+        key(
+            "",
+            "  also in u and in i on the map's line; q closes the tab",
+        ),
+        key(
+            "",
+            "  keyed by data (ids, dates as keys): ( refuses, L opens",
+        ),
+        key("", "  it; p sums the values per key (30 largest, or every"),
+        key("", "  number key in key order, in ranges); Enter: its rows"),
+        Line::raw(""),
+        section("Lists ([1, 2], [\"a\"], [a, b])"),
+        key("u", "Each element, with the rows that hold it; tick and"),
+        key("", "  Enter keeps the rows holding any (holds [...]); all"),
+        key(
+            "",
+            "  ticked but a few: holding none of them (holds none of)",
+        ),
+        key("L", "A row per item in a new tab: list.n and list.item"),
+        key("p", "The elements by the rows that hold them"),
+        key("i / e", "Items per list and the most common elements"),
+        key("t", "In e: read a text as a list split at | , or ;"),
         Line::raw(""),
         section("Search"),
         key("/", "Enter search mode"),
@@ -1623,8 +1723,11 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     } else {
         ""
     };
+    // A list's values are its elements, each counted by the rows that hold it.
+    let list = app.unique_values.list.is_some();
     let title = format!(
-        " Unique: {} ({} shown{}) ",
+        " {}: {} ({} shown{}) ",
+        if list { "Elements" } else { "Unique" },
         col_name,
         app.unique_values.filtered.len(),
         truncated_note
@@ -1634,10 +1737,15 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
     // frame; as tall as its rows, up to most of the frame. Measured on every value, not
     // only the narrowed ones, so the popup keeps its size while typing a search.
     let uv = &app.unique_values;
+    // A list's lines for no element and for an empty element are said in words.
     let value_w = uv
         .values
         .iter()
-        .map(|(v, _)| v.chars().count())
+        .map(|(v, _)| match (uv.list.is_some(), v.as_str()) {
+            (true, "(null)") => "(no items)".len(),
+            (true, "") => "(empty element)".len(),
+            _ => v.chars().count(),
+        })
         .max()
         .unwrap_or(0)
         .clamp(5, 60) as u16;
@@ -1773,10 +1881,10 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
         _ => CHECKBOX_SOME,
     };
     let head = Style::default().fg(theme.info).add_modifier(Modifier::BOLD);
-    let value_head = if numeric {
-        Line::from("Value").right_aligned()
-    } else {
-        Line::from("Value")
+    let value_head = match (numeric, list) {
+        (true, _) => Line::from("Value").right_aligned(),
+        (false, true) => Line::from("Element"),
+        (false, false) => Line::from("Value"),
     };
     let header = Row::new([
         Cell::from(all_box).style(head),
@@ -1803,12 +1911,21 @@ fn render_unique_values_popup(frame: &mut Frame, app: &mut App, theme: &Theme) {
             };
             Row::new([
                 Cell::from(mark).style(Style::default().fg(mark_fg)),
-                Cell::from(if numeric {
-                    Line::from(val.clone()).right_aligned()
-                } else {
-                    Line::from(val.clone())
-                })
-                .style(Style::default().fg(theme.fg)),
+                match (numeric, list && val.is_empty()) {
+                    (true, _) => Cell::from(Line::from(val.clone()).right_aligned())
+                        .style(Style::default().fg(theme.fg)),
+                    // An element with no text (`[, x]`) still has a line to tick.
+                    (false, true) => Cell::from(Line::from("(empty element)"))
+                        .style(Style::default().fg(theme.fg_dim)),
+                    // The rows whose list has no element: an empty cell or `[]`.
+                    (false, false) if list && val == "(null)" => {
+                        Cell::from(Line::from("(no items)"))
+                            .style(Style::default().fg(theme.fg_dim))
+                    }
+                    (false, false) => {
+                        Cell::from(Line::from(val.clone())).style(Style::default().fg(theme.fg))
+                    }
+                },
                 Cell::from(
                     Line::from(crate::app::group_digits(&count.to_string())).right_aligned(),
                 )

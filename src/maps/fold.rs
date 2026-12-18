@@ -283,7 +283,7 @@ impl App {
         }
         if read.by_data {
             self.status = Some(format!(
-                " ✗ {name} has {} keys, keyed by data: not opened ",
+                " ✗ {name} has {} keys, keyed by data: L opens it as rows ",
                 crate::app::group_digits(&read.keys.len().to_string())
             ));
             return;
@@ -965,7 +965,7 @@ pub(crate) mod tests {
         press(&mut app, '(');
         assert_eq!(
             app.status.as_deref(),
-            Some(" ✗ qty_by_product has 80 keys, keyed by data: not opened ")
+            Some(" ✗ qty_by_product has 80 keys, keyed by data: L opens it as rows ")
         );
         assert!(app.history_is_empty());
         // One of its keys is still a column on demand, through the key list.

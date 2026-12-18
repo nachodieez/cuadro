@@ -6,6 +6,7 @@
 - [Moving around](moving-around.md)
 - [Wide tables](wide-tables.md)
 - [Maps](maps.md)
+- [Lists](lists.md)
 - [Finding rows](finding-rows.md)
 - [Sort and group](sort-and-group.md)
 - [Charts](plots.md)

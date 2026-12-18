@@ -1039,6 +1039,11 @@ impl ValueView {
             } else {
                 (entry.depth * 2, entry.key.as_str())
             };
+            // A map's empty key is `""`; a value that is no map has no key at all.
+            let name = match entry.trail.is_empty() {
+                true => name,
+                false => &crate::maps::key_shown(name),
+            };
             let prefix = if name.is_empty() {
                 " ".repeat(indent)
             } else {

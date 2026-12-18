@@ -64,8 +64,9 @@ map with more than 30 different keys (more than <kbd>(</kbd> opens at once) that
 either more than 200 of them, or keys of which more than half look like data, with
 more digits than letters (ids, codes or dates: `P-0015`, `2026-03-02`). A map with 30
 keys or fewer always opens, even with keys such as `p50` and `p99`. <kbd>(</kbd> says
-`qty_by_product has 300 keys, keyed by data: not opened`; the key list (<kbd>u</kbd>)
-still counts its keys, and makes one key a column.
+`qty_by_product has 300 keys, keyed by data: L opens it as rows`; the key list
+(<kbd>u</kbd>) still counts its keys, and makes one key a column. Such a map opens as
+[rows](#a-map-as-rows-l) instead.
 
 The first <kbd>(</kbd>, <kbd>u</kbd> or column list on a map reads every row of it
 once; what it found is kept while the tab lives, so opening, closing and undoing read
@@ -108,8 +109,13 @@ column (a histogram for a measure, bars for a text or a flag, the keys of a key 
 holds maps), with <kbd>Esc</kbd> back to the keys (and from a chart opened from the key
 list, back to the list);
 <kbd>f</kbd> keeps the rows that have the key, <kbd>o</kbd> goes to the first of them.
-See [Charts](plots.md#the-keys-of-a-map). A map keyed by data is not drawn as bars:
-<kbd>p</kbd> says so, and a view of its rows is for a later version.
+See [Charts](plots.md#the-keys-of-a-map). On a map keyed by data, <kbd>p</kbd> draws the
+sum of its values per key over the rows on screen (see
+[Charts](plots.md#a-map-keyed-by-data)): the 30 largest when its keys are words or
+ids, every key in key order when they are numbers, so a map of `bin → count` draws its
+histogram. A map that is not keyed by data and whose keys are all numbers opens on its
+sums in key order too, whatever the number of keys; <kbd>Tab</kbd> shows the share of
+rows with each key, in the same order.
 
 ## Seeing a map without opening it
 
@@ -126,7 +132,8 @@ See [Charts](plots.md#the-keys-of-a-map). A map keyed by data is not drawn as ba
   map, the cursor on the line that answers best (the name as typed, then a name that
   starts with it), not on the map. A key column whose key no row on screen has is still
   listed as a key line. A key line is dim until its column is on screen. A map keyed by data says
-  `300 keys, keyed by data` and does not open in the list. A map that is open in the
+  `keyed by data  300 keys` and does not open in the list; <kbd>L</kbd> on its line
+  opens it as rows. A map that is open in the
   table is listed as its key columns, as always.
 - **Info box (<kbd>e</kbd>).** On a map: how many keys, the keys per map (the median and
   the most, counting the keys with a value), and the keys with their type (number, text,
@@ -196,3 +203,34 @@ Good to know:
 
 - Key columns last until a new result replaces the table; a result run again opens with
   its maps closed.
+
+## A map as rows (<kbd>L</kbd>)
+
+<kbd>L</kbd> on a map column opens a new tab with one row per entry of the map, right
+after the tab you are in. It is named `<tab> ▸ <column>` (`orders ▸ qty_by_product`),
+and holds every column of the table as it is shown (hidden columns are left out), in
+the same order, with `qty_by_product.key` and `qty_by_product.value` in the map's
+place; the map itself is left out. The bottom line says what was made:
+`2,000 rows → 7,012 entries`, and how many rows had none.
+
+- **Which rows.** The rows on screen: the filters on at that moment, in the order of
+  the table, each row once per entry, in the order the map writes them. A row with no
+  entry (an empty cell, `{}`, a cell that is not a map) is kept once, with an empty
+  key and value; a key that is itself empty reads `""`, as it does everywhere a key is
+  drawn (the cells, the key list, the info box, the column list, the row card, charts).
+  A key written twice in a map is one entry, with the value written last.
+- **Types.** The key and the value columns are typed as a key column is: numbers,
+  then decimals, then text, numbers written as text counting (`"412"`). A nested map
+  or list stays its JSON text, which <kbd>(</kbd> or <kbd>L</kbd> opens again in the
+  new tab.
+- **An ordinary table.** Every key works there: <kbd>u</kbd> on the key counts each
+  key, <kbd>b</kbd> on it and a sum of the value gives the total per key, filters,
+  charts, copies and saves. It has its own undo.
+- **A snapshot.** What you do in the first tab afterwards does not change it. Made from
+  a cut result, it says so as its source does (`first 2,000 rows only`). A new
+  result never replaces it (it replaces the first tab, as results do); <kbd>q</kbd>
+  <kbd>q</kbd> closes it. See [Tabs](tabs.md#a-map-or-a-list-as-rows).
+- **Where.** <kbd>L</kbd> works on any map, not only one keyed by data, on a key column
+  that holds maps (`details.shipping`), in the key list (<kbd>u</kbd>) and on a map's
+  line in the column list (<kbd>i</kbd>). A grouped table, or one with no rows on
+  screen, says why not. A list opens the same way: see [Lists](lists.md).

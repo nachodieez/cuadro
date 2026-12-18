@@ -366,6 +366,11 @@ above zero. Each line has its share of the total only when no sum is below zero;
 the line at the bottom gives the sum alone. This is the view for a map of counts by
 category, where each key is a category and its value a count.
 
+When every key is a number (`0`, `5`, `10` …: a map of `bin → count`), the chart opens
+on the sums and both views keep the keys in key order, whatever their number, so the
+bars read as the histogram the map holds: `sums of 10 keys of wait in key order`.
+<kbd>Tab</kbd> shows the share of rows with each key, in the same order.
+
 | Key | Does |
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd> | Move from key to key; the line at the bottom reads the one under the cursor |
@@ -375,8 +380,42 @@ category, where each key is a category and its value a count.
 | <kbd>Tab</kbd> | The sums, or back to the shares |
 | <kbd>Y</kbd> / <kbd>M</kbd> | Copy the chart, or the keys with their rows or sums as a Markdown table |
 
-A map keyed by data (ids or dates as its keys, hundreds of them) is not drawn this way:
-<kbd>p</kbd> says it is keyed by data and draws nothing.
+### A map keyed by data
+
+A map keyed by data (ids, codes or dates as its keys, hundreds of them;
+[Maps](maps.md)) draws the **sum of its values per key** over the rows on screen,
+read from the map's text, its values typed as a key column's are:
+
+- Keys that are words or ids: the 30 keys with the largest sums, the largest first. The
+  title says how many keys there are in all: `sums per key of qty_by_product · 30
+  largest of 1,240 keys · 2,000 rows`.
+- Keys that are numbers: every key, in key order, so a map of `bin → count` draws its
+  histogram over all the rows. When there are more keys than lines, they are put in
+  ranges of one step of the ladder the histogram bins with (1, 2, 2.5, 5 times a power
+  of ten): `0 to 49`, `50 to 99`, each the sum of its keys; the title says `120 keys in
+  key order, in 12 ranges`.
+- Values that are not numbers: the bars are the rows that have each key, in the same
+  order. With numbers, <kbd>Tab</kbd> goes between the sums and these rows. A key with
+  no number under it (only `null` or empty values) is left out of the sums, and the
+  title says how many: `2 left out: not numbers`; its rows still count.
+
+Shares are of the sum over every key, also when only the largest are drawn.
+
+| Key | Does |
+|---|---|
+| <kbd>Enter</kbd> | Open the map as rows ([<kbd>L</kbd>](maps.md#a-map-as-rows-l)) in a new tab, kept to that key on its own text (`qty_by_product.key in ["P-0015"]`, `= 12345678901234563` for a number, never rounded) or to that range, from its first key to its last (`>= 0` and `<= 45`). An empty range has no rows to open, and says so. <kbd>U</kbd> there shows every entry |
+| <kbd>f</kbd> | Keep the rows here whose map has the key (a range of keys says to use <kbd>Enter</kbd>) |
+| <kbd>o</kbd> | Go to the first row that has it |
+| <kbd>Tab</kbd> | The rows with each key, or back to the sums |
+
+## The elements of a list
+
+<kbd>p</kbd> on a list column ([Lists](lists.md)) draws a bar per element: the rows on
+screen that hold it and their share, the most first, with each element's type. The
+title reads `elements of tags · rows holding each · 2,000 rows · 8 elements`.
+<kbd>Enter</kbd> (or <kbd>f</kbd>) keeps the rows holding the element
+(`holds ["gift"]`), <kbd>o</kbd> goes to the first of them, <kbd>Y</kbd> and
+<kbd>M</kbd> copy the chart or the elements with their rows.
 
 ## Grid of counts
 

@@ -53,6 +53,24 @@ pinned one, which is how you compare two runs.
 <kbd>q</kbd> does not close a pinned tab; it tells you so. Unpin it with
 <kbd>P</kbd> first, or leave everything with <kbd>Q</kbd>, which quits at once.
 
+## A map or a list as rows
+
+<kbd>L</kbd> on a map or a list column opens its rows view ([Maps](maps.md#a-map-as-rows-l),
+[Lists](lists.md#rows-l)) in a new tab **right after the tab you are in**, named
+`orders ▸ qty_by_product`, and shows it. It is a table you made from another, so:
+
+- A new result never replaces it, though it is not pinned: the result replaces the
+  newest tab that is neither pinned nor a rows tab (usually the one you made it from),
+  or opens a new tab when there is none.
+- <kbd>q</kbd> <kbd>q</kbd> closes it, and the tab on its left shows again.
+- It is a snapshot: filters or a new result in the first tab do not change it. Made from
+  a cut result, it says so as its source does.
+- In a narrow strip its label is cut in the source's name first, so the column after
+  `▸` stays readable: `shop… ▸ tags`.
+
+At nine tabs <kbd>L</kbd> is refused, as a new result is: `9 tabs are open: close one
+first (q closes a tab, P unpins it)`.
+
 ## Compare two tabs
 
 With two tables open, <kbd>D</kbd> on a column compares it with the column of the same

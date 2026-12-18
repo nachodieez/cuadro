@@ -151,6 +151,45 @@ with open(sys.argv[1], "w", newline="") as f:
                     json.dumps(picked), json.dumps(d, separators=(",", ":"))])
 PY
 
+# A shop's orders with lists (2,000 rows) for the rows view: `tags` a JSON list (none to
+# five tags; `ab` beside `abc` in one row in fifty, `abc` alone in another), `segment` a
+# label of two words joined by `|`, `sizes` the bracketed list some engines write
+# (`[S, M]`, `[, M]`), `lines` a list of maps, `qty_by_product` keyed by product codes,
+# `wait_hist` a histogram written as a map (seconds in steps of 5 → orders).
+python3 - "$QA_TMP/shop_rows.csv" <<'PY'
+import csv, json, random, sys
+random.seed(5)
+tags = ["gift", "rush", "fragile", "oversize", "returning", "gift wrap"]
+names = ["ana", "ben", "cai", "dov", "eli", "fay", "gus", "hal", "ida", "jo"]
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["order_id", "customer", "tags", "segment", "sizes", "lines", "qty_by_product", "wait_hist", "amount"])
+    for i in range(2000):
+        picked = random.sample(tags, i % 6)
+        if i % 50 == 7:
+            picked = ["ab", "abc"]
+        if i % 50 == 8:
+            picked = ["abc"]
+        seg = random.choice(["north", "south", "east"]) + "|" + random.choice(["retail", "web"])
+        sizes = "[" + ", ".join(random.sample(["S", "M", "L", "XL"], i % 3)) + "]"
+        if i % 100 == 3:
+            sizes = "[, M]"
+        lines = [{"sku": f"SKU-{random.randint(1,40):03d}", "qty": random.randint(1, 3)} for _ in range(1 + i % 3)]
+        codes = random.sample(range(1, 301), random.randint(1, 3))
+        qty = {f"P-{c:04d}": random.randint(1, 4) for c in sorted(codes)}
+        hist = {}
+        for _ in range(random.randint(3, 6)):
+            b = str(5 * random.randint(0, 119))
+            hist[b] = hist.get(b, 0) + random.randint(1, 9)
+        if i % 200 == 11:
+            qty = {}
+        w.writerow([5000 + i, names[i % 10], json.dumps(picked), seg, sizes,
+                    json.dumps(lines, separators=(",", ":")),
+                    json.dumps(qty, separators=(",", ":")),
+                    json.dumps(hist, separators=(",", ":")),
+                    round(random.uniform(5, 300), 2)])
+PY
+
 # Helpers
 # send: type text exactly as given.
 send()   { rx send -s "$QA_SESSION" -- "$1"; sleep "${2:-0.10}"; }
@@ -2913,11 +2952,11 @@ assert_contains     "FOLD/narrow-key"     "…total"
 assert_not_contains "FOLD/narrow-no-head" "details.tot…"
 send "_" 0.30
 
-# FOLD7: a map keyed by product codes is not opened; it says why.
+# FOLD7: a map keyed by product codes is not opened; it says why, and what does.
 send '$' 0.20
 send "hhhh" 0.20     # qty_by_product
 send "(" 0.40
-assert_contains "FOLD/by-data"        "qty_by_product has .* keys, keyed by data: not opened"
+assert_contains "FOLD/by-data"        "qty_by_product has .* keys, keyed by data: L opens it as rows"
 
 # FOLD8: half {} and half maps is a map; JSON inside a text opens one level deeper.
 send "l" 0.20        # extra_b
@@ -3086,7 +3125,7 @@ send "f" 0.40
 assert_contains "CLOSED/keep-key"       "details.gift_note has: 20 rows"
 send "F" 0.30
 
-# CLOSED4: a map keyed by data is not drawn as bars; it says why. The sums of device
+# CLOSED4: a map keyed by data draws its sums per key (Suite ROWS has more). The sums of device
 # leave out its tracking id (no 36,893,… made of digits a float does not hold).
 send '$' 0.20        # device
 send "p" 0.50
@@ -3096,7 +3135,8 @@ assert_not_contains "CLOSED/sums-no-id" "36,893"
 esc
 send "hhhh" 0.20     # qty_by_product
 send "p" 0.40
-assert_contains "CLOSED/by-data"        "qty_by_product is keyed by data (300 keys)"
+assert_contains "CLOSED/by-data"        "sums per key of qty_by_product · 30 largest of 300 keys"
+esc
 
 # CLOSED5: the key list has a Type column; p charts the key under the cursor and closing
 # comes back to the list; f filters on it.
@@ -3136,7 +3176,7 @@ sleep 0.3
 send "i" 0.60
 assert_contains "CLOSED/list-map-line"  "7 keys  channel 100% · items 100% · total 100%"
 assert_contains "CLOSED/list-empty-map" "extra_b .*map .*50%"
-assert_contains "CLOSED/list-by-data"   "300 keys, keyed by data"
+assert_contains "CLOSED/list-by-data"   "qty_by_product .*map .*keyed by data  300 keys"
 send "jjjj" 0.20     # details
 send "(" 0.50
 assert_contains "CLOSED/list-keys"      "· coupon .*category .*96%"
@@ -3225,6 +3265,215 @@ assert_contains "CLOSED/list-items"     "\[5 items\]"
 assert_contains "CLOSED/list-short"     '\["gift"\]'
 assert_contains "CLOSED/list-in-map"    "lines: \[2 items\]"
 quit
+
+# ── Suite ROWS: a map or a list as rows, maps keyed by data, lists ───────────
+echo ""
+echo "=== Suite ROWS: rows view, maps keyed by data, lists ==="
+
+start_app "$QA_TMP/shop_rows.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+
+# ROWS1: L on a list opens a tab right after this one, named for the column, with
+# tags.n and tags.item in the list's place; q q closes it and the strip goes.
+send "ll" 0.20       # tags
+send "L" 0.60
+assert_contains "ROWS/tab-name"       "shop_rows.csv ▸ tags"
+assert_contains "ROWS/tab-said"       "2,000 rows → 4,918 items · 321 rows with none, kept once"
+assert_contains "ROWS/tab-columns"    "customer tags.n tags.item segment"
+assert_contains "ROWS/tab-rows"       "Row 1/5,239 | Col 3/10"
+send "u" 0.50
+assert_contains "ROWS/tab-unique"     "Unique: tags.n"
+esc
+send "q" 0.20
+send "q" 0.40
+assert_not_contains "ROWS/tab-closed" "▸ tags"
+assert_contains "ROWS/tab-back"       "Row 1/2,000 | Col 3/9"
+
+# ROWS2: ( on a map keyed by data says to press L; L opens it, a row per product.
+send '$' 0.20
+send "hh" 0.20       # qty_by_product
+send "(" 0.40
+assert_contains "ROWS/paren-says-L"   "qty_by_product has 300 keys, keyed by data: L opens it as rows"
+send "L" 0.60
+assert_contains "ROWS/map-said"       "2,000 rows → 3,934 entries · 10 rows with none, kept once"
+assert_contains "ROWS/map-columns"    "lines  *qty_by_product.key"
+send "q" 0.20
+send "q" 0.40
+
+# ROWS3: p on a map keyed by data: the 30 largest sums per key; Tab the rows with each.
+send "p" 0.60
+assert_contains "ROWS/data-title"     "sums per key of qty_by_product · 30 largest of 300 keys · 2,000 rows"
+assert_contains "ROWS/data-bar"       "Enter  Its rows in a tab"
+key Tab 0.30
+assert_contains "ROWS/data-rows"      "rows with each key of qty_by_product · 30 most common of 300 keys"
+esc
+
+# ROWS4: number keys go in key order, in ranges of the histogram's steps (as many as
+# the pane has lines for: 24 of 25 seconds here); Enter opens the rows view kept to the
+# range (from its first key to its last, as written), and U there shows every entry.
+send "l" 0.20        # wait_hist
+send "p" 0.60
+assert_contains "ROWS/hist-title"     "sums per key of wait_hist · 120 keys in key order, in 24 ranges"
+assert_contains "ROWS/hist-first"     "│ 0 to 24 .*5 keys .*2,054 *4.5%"
+assert_contains "ROWS/hist-last"      "│ 575 to 599 "
+enter 0.70
+assert_contains "ROWS/hist-tab"       "shop_rows.csv ▸ wait_hist"
+assert_contains "ROWS/hist-kept"      "wait_hist.key 0 to 24: 383 of 8,908 rows"
+assert_contains "ROWS/hist-filter"    "Filter wait_hist.key: >= 0 · wait_hist.key: <= 20"
+send "U" 0.40
+assert_contains "ROWS/hist-undo"      "undid: filter wait_hist.key >= 0 · wait_hist.key <= 20"
+send "q" 0.20
+send "q" 0.40
+
+# ROWS5: lists in the column list and the info box.
+send "0" 0.20
+send "i" 0.70
+assert_contains "ROWS/list-line"      "tags .*list .*16% .*8  2 per list · most 5  gift wrap 42%"
+assert_contains "ROWS/list-bracket"   "sizes .*list .*1 per list · most 2"
+assert_contains "ROWS/list-label"     "segment .*category"
+assert_contains "ROWS/data-line"      "wait_hist .*map .*keyed by data  120 keys"
+esc
+send "ll" 0.20       # tags
+send "e" 0.50
+assert_contains "ROWS/info-empty"     "Empty or \[\] .*321 .*16.1% of rows"
+assert_contains "ROWS/info-items"     "Items per list .*median 2 · most 5"
+assert_contains "ROWS/info-element"   "gift wrap .*839 .*42.0% of rows"
+esc
+
+# ROWS6: u counts each element; ticking ab keeps the rows holding ab, not abc alone;
+# the bar names the filter, W writes it as SQL, U takes it back.
+send "u" 0.50
+assert_contains "ROWS/u-title"        "Elements: tags"
+assert_contains "ROWS/u-none"         "(no items) .*321"
+assert_contains "ROWS/u-abc"          "abc .*80 .*4.0%"
+assert_not_contains "ROWS/u-no-sum"   "Sum a column"
+send "/" 0.20
+send "ab" 0.30
+key Tab 0.20
+enter 0.50
+assert_contains "ROWS/holds-bar"      'Filter tags: holds \["ab"\]'
+assert_contains "ROWS/holds-rows"     "Row 1/40 of 2,000 rows"
+drop_buffers
+send "W" 0.40
+assert_contains        "ROWS/w-said"  "Copied the filter as a SQL WHERE"
+assert_buffer_contains "ROWS/w-text"  "WHERE arrays_overlap(tags, ARRAY['ab'])"
+send "U" 0.40
+assert_contains "ROWS/holds-undo"     "Row [0-9]*/2,000 | Col 3/9"
+
+# ROWS7: p on a list: its elements by the rows holding them; Enter keeps the rows.
+send "p" 0.50
+assert_contains "ROWS/p-title"        "elements of tags · rows holding each · 2,000 rows · 8 elements"
+assert_contains "ROWS/p-bar"          "Enter  Keep its rows"
+enter 0.50
+assert_contains "ROWS/p-kept"         'tags holds \["gift wrap"\]: 839 rows'
+send "F" 0.30
+
+# ROWS7b: every element ticked, then one unticked: the rows holding none of it, named
+# so in the bar, written as SQL that keeps a list with a null as the table does.
+send "u" 0.50
+send "a" 0.20
+send "/" 0.20
+send "rush" 0.30
+key Tab 0.20
+enter 0.50
+assert_contains "ROWS/none-bar"       'Filter tags: holds none of \["rush"\]'
+drop_buffers
+send "W" 0.40
+assert_buffer_contains "ROWS/none-sql" "WHERE NOT coalesce(arrays_overlap(tags, ARRAY['rush']), false)"
+send "u" 0.50
+assert_contains "ROWS/none-reopen"    "\[x\] gift wrap"
+assert_contains "ROWS/none-unticked"  "\[ \] rush"
+esc
+send "U" 0.40
+assert_contains "ROWS/none-undo"      "Row [0-9]*/2,000 | Col 3/9"
+
+# ROWS8: a list of maps has no SQL array: W says so and copies nothing.
+send "lll" 0.20      # lines
+send "u" 0.50
+enter 0.50
+send "W" 0.40
+assert_contains "ROWS/w-refused"      "No SQL keeps the rows of lines holds .*: its elements are maps or lists · nothing copied"
+send "F" 0.30
+
+# ROWS9: t reads a label as a list split at the separator it proposes; u then counts
+# its parts.
+send "hh" 0.20       # segment
+send "e" 0.50
+send "t" 0.40
+assert_contains "ROWS/t-prompt"       "List: split segment at |_"
+assert_contains "ROWS/t-keys"         "Enter  Split at it"
+enter 0.50
+assert_contains "ROWS/t-said"         "segment is a list split at |"
+assert_contains "ROWS/t-box"          "segment · list"
+esc
+send "u" 0.50
+assert_contains "ROWS/t-elements"     "web .*1,039 .*52.0%"
+esc
+send "-----" 0.30
+assert_contains "ROWS/t-cell"         "\[2 it…"
+
+# ROWS10: the tab cap: nine tabs, and L says why not (on segment, a list now). Each
+# rows tab opens right after this one, so [ comes back here.
+for _ in 1 2 3 4 5 6 7 8; do
+  send "L" 0.50
+  send "[" 0.20
+done
+assert_contains "ROWS/cap-eight"      "Row [0-9]*/2,000 | Col 4/9"
+send "L" 0.50
+assert_contains "ROWS/cap"            "9 tabs are open: close one first"
+send "Q" 0.30
+
+# ROWS11: the key ones at 100×25 and 80×24.
+for wh in "100 25" "80 24"; do
+  set -- $wh
+  start_app "$QA_TMP/shop_rows.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  label="${1}x${2}"
+  send "ll" 0.20
+  send "L" 0.60
+  assert_contains "ROWS/$label-tab"     "▸ tags"
+  assert_contains "ROWS/$label-said"    "2,000 rows → 4,918 items"
+  send "q" 0.20
+  send "q" 0.40
+  send "u" 0.50
+  assert_contains "ROWS/$label-u"       "Elements: tags"
+  esc
+  send '$' 0.20
+  send "h" 0.20      # wait_hist
+  send "p" 0.60
+  assert_contains "ROWS/$label-hist"    "sums per key of wait_hist"
+  assert_contains "ROWS/$label-range"   "│ 0 to "
+  esc
+  send "h" 0.20      # qty_by_product
+  send "(" 0.40
+  assert_contains "ROWS/$label-paren"   "keyed by data: L opens"
+  # L is named in the key list's bar and on a map's line of the column list.
+  send "u" 0.50
+  assert_contains "ROWS/$label-u-L"     "L  Rows"
+  esc
+  send "i" 0.60
+  send "jj" 0.20     # tags, a list
+  assert_contains "ROWS/$label-i-L"     "L  Rows"
+  esc
+  # The rows tab of the column far to the right opens with its key on screen.
+  send "l" 0.20      # wait_hist
+  send "L" 0.60
+  assert_contains "ROWS/$label-key-shown" "wait_hist.key"
+  # Three rows tabs: the strip cuts the source's name first, so each column reads.
+  send "[" 0.20
+  send "0ll" 0.20    # tags
+  send "L" 0.60
+  send "[" 0.20
+  send "ll" 0.20     # sizes
+  send "L" 0.60
+  assert_contains "ROWS/$label-strip-tags"  "▸ tags"
+  assert_contains "ROWS/$label-strip-sizes" "▸ sizes"
+  assert_contains "ROWS/$label-strip-hist"  "wait_hist "
+  # Four tabs: Q quits with every one (quit's few q would leave a socket behind).
+  send "Q" 0.30
+done
 
 # ── Suite VIM: a plain value moves with Vim's keys ───────────────────────────
 echo ""

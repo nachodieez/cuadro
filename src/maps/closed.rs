@@ -6,13 +6,15 @@
 //! cursor goes to it, and the command runs there as on any column, so the filter, the
 //! sort or the group has a name on screen. `p` draws one bar per key
 //! ([`crate::plot::keys`]): the share of the rows of the view that have it, or with
-//! `Tab` the sum of each key's numbers. A map keyed by data is not drawn as bars: its
-//! keys are data, thousands of them, and its rows view is a later piece of work.
+//! `Tab` the sum of each key's numbers. A map keyed by data draws the sum of its values
+//! per key, read from its text over the rows of the view ([`data_bars`]), and a list
+//! column its elements by the rows that hold them.
 
-use super::read::MapRead;
+use super::list::{self, ListForm};
+use super::read::{self, MapRead};
 use super::{KeyType, Pick, Then};
 use crate::app::{App, Mode};
-use crate::plot::data::{KeyBar, KeyBars};
+use crate::plot::data::{KeyBar, KeyBars, KeysOf};
 use polars::prelude::*;
 use rayon::prelude::*;
 
@@ -26,7 +28,8 @@ impl App {
         let Some(col) = self.state.selected_column() else {
             return false;
         };
-        if self.groupby.active || !self.is_map_column(col) {
+        // No row in view: no key to pick from, so the command is the usual one.
+        if self.groupby.active || self.view.height() == 0 || !self.is_map_column(col) {
             return false;
         }
         let undoing = match pick {
@@ -71,14 +74,8 @@ impl App {
             self.status = Some(" ✗ No rows to chart ".to_string());
             return;
         }
-        let Some(read) = self.map_read(col, Then::Chart) else {
-            return;
-        };
-        if read.by_data {
-            self.status = Some(format!(
-                " ✗ {name} is keyed by data ({} keys): no bar per key; a view of its rows comes later ",
-                crate::app::group_digits(&read.keys.len().to_string())
-            ));
+        // A map keyed by data draws the sums per key, read from the text of the view.
+        if self.map_read(col, Then::Chart).is_none() {
             return;
         }
         self.plot.open(crate::plot::Kind::Keys { map: name });
@@ -91,6 +88,9 @@ impl App {
     /// A key no row of the view has is left out.
     pub fn key_bars(&self, col: usize) -> Result<KeyBars, String> {
         let name = self.headers.get(col).cloned().unwrap_or_default();
+        if let Some(form) = self.list_form(col) {
+            return self.element_bars(col, &form);
+        }
         let read = self
             .maps
             .reads
@@ -99,6 +99,21 @@ impl App {
         let ids = self
             .view_row_ids()
             .ok_or_else(|| "A grouped table has no maps to count: B ungroups".to_string())?;
+        if read.by_data {
+            let column = self.view.column(&name).map_err(|e| e.to_string())?;
+            let text = column
+                .as_materialized_series()
+                .cast(&DataType::String)
+                .map_err(|e| e.to_string())?;
+            let text = text.str().map_err(|e| e.to_string())?;
+            let (keys, of) = data_bars(text);
+            return Ok(KeyBars {
+                map: name,
+                rows: ids.len(),
+                keys,
+                of,
+            });
+        }
         let mut keys = bars_of(read, &ids);
         // A kind picked with `t` on a key's column counts over the guess.
         for bar in &mut keys {
@@ -110,7 +125,106 @@ impl App {
             map: name,
             rows: ids.len(),
             keys,
+            of: crate::plot::data::KeysOf::Map,
         })
+    }
+
+    /// `p` on a list column: a bar per element, the rows of the view that hold it.
+    pub fn chart_list(&mut self, col: usize) {
+        let Some(name) = self.headers.get(col).cloned() else {
+            return;
+        };
+        self.plot.open(crate::plot::Kind::Keys { map: name });
+        self.mode = Mode::Plot;
+        self.chart_map_keys();
+    }
+
+    /// The elements of the list column `col` over the rows of the view, by the rows that
+    /// hold them, the most first.
+    fn element_bars(&self, col: usize, form: &ListForm) -> Result<KeyBars, String> {
+        let name = self.headers.get(col).cloned().unwrap_or_default();
+        let column = self.view.column(&name).map_err(|e| e.to_string())?;
+        let elements = list::count(column.as_materialized_series(), form);
+        let keys = elements
+            .counts
+            .iter()
+            .map(|(element, rows)| KeyBar {
+                key: element.clone(),
+                kind: KeyType::of_value(&serde_json::Value::String(element.clone()))
+                    .unwrap_or_default(),
+                rows: *rows,
+                sum: None,
+                exact: None,
+                id: false,
+                first: elements.first.get(element).copied(),
+                at: None,
+                rows_of: Vec::new(),
+                span: None,
+                keys: 1,
+                ends: None,
+            })
+            .collect();
+        Ok(KeyBars {
+            map: name,
+            rows: elements.rows,
+            keys,
+            of: KeysOf::List,
+        })
+    }
+
+    /// Keeps the rows whose list (the column `col`) holds one of `elements` (`None`: the
+    /// rows with none), and says how many.
+    pub fn keep_rows_holding(&mut self, col: usize, elements: &[Option<&str>]) {
+        let Some(form) = self.list_form(col) else {
+            return;
+        };
+        let name = self.headers[col].clone();
+        let query = list::holds_query(elements, &form);
+        self.status = Some(match self.add_filter(&name, &query) {
+            Ok(()) => {
+                let rows = self.view.height();
+                format!(
+                    " ✓ {name} {}: {} {} ",
+                    crate::app::filter_label(&query),
+                    crate::app::group_digits(&rows.to_string()),
+                    if rows == 1 { "row" } else { "rows" }
+                )
+            }
+            Err(e) => format!(" ✗ {e} "),
+        });
+    }
+
+    /// `Enter` on a key (or a range of keys) of a map keyed by data, in its chart: the
+    /// map's rows view, filtered to the key on its key column, in a new tab.
+    pub fn open_rows_of_key(&mut self, map_col: usize, filters: &[String], what: &str) {
+        let mut tab = match self.rows_tab(map_col) {
+            Ok(tab) => tab,
+            Err(why) => {
+                self.status = Some(format!(" ✗ {why} "));
+                return;
+            }
+        };
+        let entries = tab.app.view.height();
+        let key = tab
+            .app
+            .state
+            .selected_column()
+            .and_then(|c| tab.app.headers.get(c).cloned())
+            .unwrap_or_default();
+        for query in filters {
+            if let Err(e) = tab.app.add_filter(&key, query) {
+                self.status = Some(format!(" ✗ {e} "));
+                return;
+            }
+        }
+        // The filter is the new tab's first step: `U` there shows every entry.
+        let kept = tab.app.view.height();
+        tab.app.status = Some(format!(
+            " ✓ {key} {what}: {} of {} rows ",
+            crate::app::group_digits(&kept.to_string()),
+            crate::app::group_digits(&entries.to_string())
+        ));
+        self.new_tab = Some(Box::new(tab));
     }
 
     /// Before a key or a frame of a chart of a map's keys: counts them again when the
@@ -186,6 +300,121 @@ fn exact_sum(series: &Series) -> Option<i128> {
     }
 }
 
+/// The keys of a map keyed by data over the cells `text` (the rows of the view), read
+/// from the text: for each key, the rows that have it (its value null or not), and the
+/// sum of its values when they are numbers (typed over every value, as the reader types
+/// a key; a key with no number under it has no sum, and the sums leave it out).
+/// Says whether every key is a number (each bar then knows its key as one, and its
+/// rows, so a range of keys counts each row once) and whether the values are summed.
+pub(crate) fn data_bars(text: &StringChunked) -> (Vec<KeyBar>, KeysOf) {
+    let cells: Vec<Option<&str>> = text.into_iter().collect();
+    let per_row: Vec<Vec<(String, serde_json::Value)>> = cells
+        .par_iter()
+        .map(|cell| {
+            cell.and_then(super::ordered_pairs)
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        })
+        .collect();
+    let mut keys: Vec<String> = Vec::new();
+    let mut rows: Vec<u32> = Vec::new();
+    let mut values: Vec<Option<serde_json::Value>> = Vec::new();
+    for (row, pairs) in per_row.into_iter().enumerate() {
+        for (key, value) in pairs {
+            keys.push(key);
+            rows.push(row as u32);
+            values.push(Some(value));
+        }
+    }
+    let typed = read::typed("value", values);
+    let kind = KeyType::of(&typed.clone().into());
+    let summed = kind == KeyType::Number;
+    let floats: Vec<Option<f64>> = typed
+        .cast(&DataType::Float64)
+        .ok()
+        .and_then(|s| s.f64().ok().map(|ca| ca.into_iter().collect()))
+        .unwrap_or_default();
+    let wholes: Option<Vec<Option<i128>>> = if typed.dtype().is_unsigned_integer() {
+        typed
+            .u64()
+            .ok()
+            .map(|ca| ca.into_iter().map(|v| v.map(i128::from)).collect())
+    } else if typed.dtype().is_signed_integer() {
+        typed.cast(&DataType::Int64).ok().and_then(|s| {
+            s.i64()
+                .ok()
+                .map(|ca| ca.into_iter().map(|v| v.map(i128::from)).collect())
+        })
+    } else {
+        None
+    };
+    let numbers = !keys.is_empty() && keys.iter().all(|k| read::is_number_text(k));
+    struct Acc {
+        rows: usize,
+        numbers: usize,
+        sum: f64,
+        exact: Option<i128>,
+        first: usize,
+        rows_of: Vec<u32>,
+    }
+    let mut found: std::collections::HashMap<&str, Acc> = std::collections::HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let acc = found.entry(key.as_str()).or_insert(Acc {
+            rows: 0,
+            numbers: 0,
+            sum: 0.0,
+            exact: wholes.as_ref().map(|_| 0),
+            first: rows[i] as usize,
+            rows_of: Vec::new(),
+        });
+        acc.rows += 1;
+        if summed && floats.get(i).copied().flatten().is_some() {
+            acc.numbers += 1;
+            acc.sum += floats.get(i).copied().flatten().unwrap_or(0.0);
+            if let (Some(total), Some(w)) = (acc.exact.as_mut(), wholes.as_ref()) {
+                *total += w.get(i).copied().flatten().unwrap_or(0);
+            }
+        }
+        if numbers {
+            acc.rows_of.push(rows[i]);
+        }
+    }
+    let mut bars: Vec<KeyBar> = found
+        .into_iter()
+        .map(|(key, acc)| KeyBar {
+            key: key.to_string(),
+            kind,
+            rows: acc.rows,
+            sum: (summed && acc.numbers > 0).then_some(acc.sum),
+            exact: if summed && acc.numbers > 0 {
+                acc.exact
+            } else {
+                None
+            },
+            id: false,
+            first: Some(acc.first),
+            at: if numbers {
+                key.parse::<f64>().ok()
+            } else {
+                None
+            },
+            rows_of: acc.rows_of,
+            span: None,
+            keys: 1,
+            ends: None,
+        })
+        .collect();
+    bars.sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| a.key.cmp(&b.key)));
+    (
+        bars,
+        KeysOf::Data {
+            numbers,
+            sums: summed,
+        },
+    )
+}
+
 /// The bars of every key over the rows `ids` of the table, in that order: the most
 /// rows first, then by name. A key of numbers has its sum, and says whether the kind
 /// guess calls it an id, as it would its column.
@@ -213,7 +442,9 @@ fn bars_of(read: &MapRead, ids: &[IdxSize]) -> Vec<KeyBar> {
                     .and_then(|s| s.f64().ok().and_then(|ca| ca.sum())),
                 _ => None,
             };
-            let id = number && crate::kind::guess(series, key, false) == crate::kind::Kind::Id;
+            let id = number
+                && crate::kind::guess(series, key, crate::maps::Nested::Plain)
+                    == crate::kind::Kind::Id;
             let first = series
                 .is_not_null()
                 .into_iter()
@@ -226,6 +457,11 @@ fn bars_of(read: &MapRead, ids: &[IdxSize]) -> Vec<KeyBar> {
                 exact,
                 id,
                 first,
+                at: None,
+                rows_of: Vec::new(),
+                span: None,
+                keys: 1,
+                ends: None,
             })
         })
         .collect();
@@ -234,7 +470,7 @@ fn bars_of(read: &MapRead, ids: &[IdxSize]) -> Vec<KeyBar> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::fold::tests::{at, go_to, press, shop, shown};
     use super::*;
     use crate::plot::Kind as Chart;
@@ -253,7 +489,7 @@ mod tests {
     }
 
     /// The whole screen, drawn as the app draws it.
-    fn draw(app: &mut App, w: u16, h: u16) -> String {
+    pub(crate) fn draw(app: &mut App, w: u16, h: u16) -> String {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
         terminal
@@ -619,21 +855,429 @@ mod tests {
             .contains("Enter charts the key"));
     }
 
-    #[test]
-    fn a_map_keyed_by_data_is_not_drawn_as_bars() {
+    /// 50 orders whose quantities are keyed by 100 product codes: keyed by data.
+    fn by_product() -> App {
         let maps: Vec<String> = (0..50)
-            .map(|i| format!(r#"{{"P-{:04}":1,"P-{:04}":2}}"#, i, i + 50))
+            .map(|i| format!(r#"{{"P-{:04}":1,"P-{:04}":"{}"}}"#, i, i + 50, i % 7))
+            .collect();
+        let df = df! {
+            "customer" => (0..50).map(|i| ["ana", "ben"][i % 2]).collect::<Vec<_>>(),
+            "qty" => maps,
+        }
+        .unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(1));
+        app
+    }
+
+    fn lines(app: &mut App, w: u16, h: u16) -> Vec<String> {
+        draw(app, w, h).lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn p_on_a_map_keyed_by_data_draws_the_sums_per_key_the_thirty_largest() {
+        let mut app = by_product();
+        press(&mut app, 'p');
+        assert_eq!(app.mode, Mode::Plot);
+        let bars = app.key_bars(1).unwrap();
+        assert_eq!(
+            bars.of,
+            crate::plot::data::KeysOf::Data {
+                numbers: false,
+                sums: true
+            }
+        );
+        assert_eq!(bars.keys.len(), 100);
+        let screen = draw(&mut app, 120, 40);
+        assert!(
+            screen.contains("sums per key of qty · 30 largest of 100 keys · 50 rows"),
+            "{screen}"
+        );
+        // The largest sums first: P-0056 and P-0063 hold 6, written as text.
+        let first = screen.lines().nth(1).unwrap();
+        assert!(first.contains("P-0056") && first.contains(" 6 "), "{first}");
+        // Shares are of the sum over every key, not over the thirty drawn.
+        let total: f64 = bars.keys.iter().filter_map(|k| k.sum).sum();
+        assert_eq!(total, 50.0 + (0..50).map(|i| (i % 7) as f64).sum::<f64>());
+        assert!(first.contains(&format!("{:.1}%", 600.0 / total)), "{first}");
+        // Tab: the rows with each key, the most first.
+        key(&mut app, KeyCode::Tab);
+        let screen = draw(&mut app, 120, 40);
+        assert!(
+            screen.contains("rows with each key of qty · 30 most common of 100 keys"),
+            "{screen}"
+        );
+        // A filter on: the sums are over the rows in view.
+        key(&mut app, KeyCode::Esc);
+        app.add_filter("customer", "ana").unwrap();
+        press(&mut app, 'p');
+        assert_eq!(app.key_bars(1).unwrap().rows, 25);
+    }
+
+    #[test]
+    fn number_keys_go_in_key_order_and_in_ranges_when_they_do_not_fit() {
+        // A histogram written as a map: wait in seconds (a step of 5) → orders.
+        let maps: Vec<String> = (0..40)
+            .map(|i| {
+                let pairs: Vec<String> = (0..4)
+                    .map(|j| format!(r#""{}":{}"#, 5 * ((i * 3 + j * 11) % 120), 1 + j))
+                    .collect();
+                format!("{{{}}}", pairs.join(","))
+            })
+            .collect();
+        let df = df! { "wait_hist" => maps }.unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, 'p');
+        let bars = app.key_bars(0).unwrap();
+        assert_eq!(
+            bars.of,
+            crate::plot::data::KeysOf::Data {
+                numbers: true,
+                sums: true
+            }
+        );
+        let n = bars.keys.len();
+        // Tall enough for every key: each one in key order.
+        let tall = lines(&mut app, 120, n as u16 + 8);
+        assert!(
+            tall[0].contains(&format!("all {n} keys in key order")),
+            "{}",
+            tall[0]
+        );
+        let order: Vec<f64> = tall[1..=n]
+            .iter()
+            .map(|l| {
+                l.trim_start_matches('│')
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // At 30 rows: ranges of one step, each the sum of its keys.
+        let short = lines(&mut app, 120, 30);
+        assert!(short[0].contains("in key order, in "), "{}", short[0]);
+        assert!(short[1].contains("0 to "), "{}", short[1]);
+        let whole: f64 = bars.keys.iter().filter_map(|k| k.sum).sum();
+        assert_eq!(whole, 40.0 * 10.0);
+        // Enter on a range opens the rows view with the range kept on its key.
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Normal);
+        let tab = app.new_tab.take().unwrap();
+        assert_eq!(tab.column, "wait_hist");
+        assert_eq!(tab.app.filter.filters[0].0, "wait_hist.key");
+        assert_eq!(tab.app.filter.filters[0].1, ">= 0");
+        assert!(tab
+            .app
+            .status
+            .as_deref()
+            .unwrap()
+            .starts_with(" ✓ wait_hist.key 0 to "));
+        // f on a range says what Enter does.
+        press(&mut app, 'p');
+        key(&mut app, KeyCode::Char('f'));
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("Enter opens their rows in a tab"));
+    }
+
+    #[test]
+    fn values_that_are_not_numbers_draw_the_rows_with_each_key_and_f_keeps_them() {
+        let maps: Vec<String> = (0..40)
+            .map(|i| {
+                format!(
+                    r#"{{"2026-03-{:02}":"open","2026-04-{:02}":"shut"}}"#,
+                    1 + i % 28,
+                    1 + i % 20
+                )
+            })
+            .collect();
+        let df = df! { "status_by_day" => maps }.unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, 'p');
+        let bars = app.key_bars(0).unwrap();
+        assert_eq!(
+            bars.of,
+            crate::plot::data::KeysOf::Data {
+                numbers: false,
+                sums: false
+            }
+        );
+        let screen = draw(&mut app, 120, 40);
+        assert!(
+            screen.contains("rows with each key of status_by_day · 30 most common of 48 keys"),
+            "{screen}"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert!(app.status.as_deref().unwrap().contains("one view"));
+        // f keeps the rows whose map has the key, here, as on any map.
+        key(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.filter.filters.len(), 1);
+        assert_eq!(app.filter.filters[0].1, "!= (null)");
+        assert_eq!(app.view.height(), 2);
+        // Enter on a single key: its rows view, the key kept as a value.
+        press(&mut app, 'F');
+        press(&mut app, 'p');
+        key(&mut app, KeyCode::Enter);
+        let tab = app.new_tab.take().unwrap();
+        assert!(
+            tab.app.filter.filters[0].1.starts_with("in [\"2026-0"),
+            "{:?}",
+            tab.app.filter.filters
+        );
+        assert_eq!(tab.app.view.height(), 2);
+    }
+
+    /// The first word of each bar line of a keys chart, top to bottom.
+    fn bar_keys(screen: &str, n: usize) -> Vec<String> {
+        screen
+            .lines()
+            .skip(1)
+            .take(n)
+            .map(|l| {
+                l.trim_start_matches('│')
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_key_is_drawn_and_listed_as_two_quotes_everywhere() {
+        let df = df! {
+            "o" => [1i64, 2, 3],
+            "m" => [r#"{"":5,"a":null}"#, "{}", r#"{"":1,"b":2}"#],
+        }
+        .unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(1));
+        let row =
+            |screen: &str, at: &str| screen.lines().find(|l| l.contains(at)).map(str::to_string);
+        let screen = draw(&mut app, 100, 20);
+        assert!(screen.contains(r#""": 5 · a: null"#), "the cell: {screen}");
+        press(&mut app, 'u');
+        let screen = draw(&mut app, 100, 20);
+        let first = row(&screen, "number").unwrap();
+        assert!(first.contains(r#"[ ] """#), "the key list: {first}");
+        key(&mut app, KeyCode::Esc);
+        press(&mut app, 'e');
+        let screen = draw(&mut app, 100, 30);
+        assert!(
+            row(&screen, "66.7% of rows").unwrap().contains(r#"│ """#),
+            "the box: {screen}"
+        );
+        key(&mut app, KeyCode::Esc);
+        press(&mut app, 'i');
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Char('('));
+        let screen = draw(&mut app, 100, 20);
+        assert!(
+            row(&screen, "3 keys").unwrap().contains(r#""" 67%"#),
+            "the shape: {screen}"
+        );
+        assert!(
+            screen.contains(r#"·  """#) || screen.contains(r#"· """#),
+            "the key line: {screen}"
+        );
+        key(&mut app, KeyCode::Esc);
+        press(&mut app, 'K');
+        let screen = draw(&mut app, 140, 20);
+        assert!(
+            screen.contains(r#"│  ""  5"#) || screen.contains(r#"""  5"#),
+            "the card: {screen}"
+        );
+        press(&mut app, 'K');
+        press(&mut app, 'p');
+        let screen = draw(&mut app, 100, 20);
+        assert!(
+            screen.lines().nth(1).unwrap().contains(r#"│ ""  "#),
+            "the chart: {screen}"
+        );
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Enter);
+        let screen = draw(&mut app, 100, 20);
+        assert!(screen.contains(r#""": 5"#), "the viewer: {screen}");
+        key(&mut app, KeyCode::Esc);
+        // The rows view: the empty key is "", the row with none is empty.
+        press(&mut app, 'L');
+        let rows = app.new_tab.take().unwrap().app;
+        let keys = rows.view.column("m.key").unwrap().str().unwrap().clone();
+        let keys: Vec<Option<&str>> = keys.into_iter().collect();
+        assert_eq!(
+            keys,
+            [Some(r#""""#), Some("a"), None, Some(r#""""#), Some("b")]
+        );
+    }
+
+    #[test]
+    fn a_key_whose_values_are_all_null_has_its_rows_and_no_sum() {
+        let maps: Vec<String> = (0..50)
+            .map(|i| {
+                format!(
+                    r#"{{"Q-{:04}":{},"N-0000":null,"N-0001":""}}"#,
+                    i,
+                    1 + i % 3
+                )
+            })
             .collect();
         let df = df! { "qty" => maps }.unwrap();
         let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
         app.state.select(Some(0));
         app.state.select_column(Some(0));
         press(&mut app, 'p');
-        assert_eq!(app.mode, Mode::Normal);
-        assert_eq!(
-            app.status.as_deref(),
-            Some(" ✗ qty is keyed by data (100 keys): no bar per key; a view of its rows comes later ")
+        let bars = app.key_bars(0).unwrap();
+        let null = bars.keys.iter().find(|b| b.key == "N-0000").unwrap();
+        assert_eq!((null.rows, null.sum), (50, None), "every row has it");
+        let screen = draw(&mut app, 150, 40);
+        assert!(
+            screen.contains(
+                "sums per key of qty · 30 largest of 50 keys · 2 left out: not numbers · 50 rows"
+            ),
+            "{screen}"
         );
+        assert!(!screen.contains("N-0000"), "{screen}");
+        // The rows with each key: every key, the null ones first (50 rows each).
+        key(&mut app, KeyCode::Tab);
+        let screen = draw(&mut app, 150, 40);
+        assert!(screen.contains("30 most common of 52 keys"), "{screen}");
+        let first = screen.lines().nth(1).unwrap();
+        assert!(first.contains("N-0000"), "{first}");
+    }
+
+    #[test]
+    fn a_small_map_of_number_keys_draws_its_sums_in_key_order_and_tab_its_shares() {
+        // Wait in seconds → orders, six bins: few keys, not keyed by data.
+        let maps: Vec<String> = (0..20)
+            .map(|i| {
+                format!(
+                    r#"{{"0":{},"5":2,"10":{},"20":1,"30":3,"40":{}}}"#,
+                    i % 4,
+                    1 + i % 3,
+                    i % 2
+                )
+            })
+            .collect();
+        let df = df! { "wait" => maps }.unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, 'p');
+        let screen = draw(&mut app, 120, 30);
+        assert!(
+            screen.contains("sums of 6 keys of wait in key order"),
+            "{screen}"
+        );
+        assert_eq!(
+            bar_keys(&screen, 6),
+            ["0", "5", "10", "20", "30", "40"],
+            "{screen}"
+        );
+        // Tab: the share of rows with each key, phase B's view, in key order too.
+        key(&mut app, KeyCode::Tab);
+        let screen = draw(&mut app, 120, 30);
+        assert!(screen.contains("share of rows with each"), "{screen}");
+        assert_eq!(
+            bar_keys(&screen, 6),
+            ["0", "5", "10", "20", "30", "40"],
+            "{screen}"
+        );
+        // Ten bins of a histogram: every one, in key order.
+        let maps: Vec<String> = (0..20)
+            .map(|i| {
+                let pairs: Vec<String> = (0..10)
+                    .map(|b| format!(r#""{}":{}"#, 10 * b, (i + b) % 5))
+                    .collect();
+                format!("{{{}}}", pairs.join(","))
+            })
+            .collect();
+        let df = df! { "bins" => maps }.unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, 'p');
+        let screen = draw(&mut app, 120, 30);
+        let want: Vec<String> = (0..10).map(|b| (10 * b).to_string()).collect();
+        assert_eq!(bar_keys(&screen, 10), want, "{screen}");
+    }
+
+    #[test]
+    fn enter_on_a_long_number_key_keeps_that_key_alone() {
+        // Ids of 17 digits (past what a decimal holds exactly) and of 20 (past i64).
+        for base in ["12345678901234", "18446744073709551"] {
+            let maps: Vec<String> = (561..601)
+                .map(|i| format!(r#"{{"{base}{i}":{i}}}"#))
+                .collect();
+            let df = df! { "qty" => maps }.unwrap();
+            let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+            app.state.select(Some(0));
+            app.state.select_column(Some(0));
+            press(&mut app, 'p');
+            draw(&mut app, 120, 60);
+            key(&mut app, KeyCode::Char('j'));
+            key(&mut app, KeyCode::Char('j'));
+            key(&mut app, KeyCode::Enter);
+            let tab = app.new_tab.take().unwrap();
+            assert_eq!(
+                tab.app.filter.filters,
+                [("qty.key".to_string(), format!("= {base}563"))]
+            );
+            assert_eq!(tab.app.view.height(), 1, "{base}");
+            let kept = tab
+                .app
+                .view
+                .column("qty.key")
+                .unwrap()
+                .cast(&DataType::String)
+                .unwrap();
+            assert_eq!(
+                kept.str().unwrap().get(0),
+                Some(format!("{base}563").as_str())
+            );
+            // A range keeps its own first and last key.
+            press(&mut app, 'p');
+            draw(&mut app, 120, 20);
+            key(&mut app, KeyCode::Enter);
+            let tab = app.new_tab.take().unwrap();
+            let (first, last) = (&tab.app.filter.filters[0].1, &tab.app.filter.filters[1].1);
+            assert_eq!(first, &format!(">= {base}561"), "{base}");
+            assert!(last.starts_with(&format!("<= {base}5")), "{last}");
+            let n: usize = last[last.len() - 3..].parse::<usize>().unwrap() - 560;
+            assert_eq!(tab.app.view.height(), n, "{base}: {first} {last}");
+        }
+    }
+
+    #[test]
+    fn enter_on_a_number_key_keeps_it_as_a_number_in_the_rows_view() {
+        let maps: Vec<String> = (0..40)
+            .map(|i| format!(r#"{{"{}":{},"{}":1}}"#, 1000 + i, i, 2000 + i))
+            .collect();
+        let df = df! { "by_store" => maps }.unwrap();
+        let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, 'p');
+        // 80 keys fit in 90 lines: every key, the first is 1000.
+        draw(&mut app, 120, 90);
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Enter);
+        let tab = app.new_tab.take().unwrap();
+        assert_eq!(
+            tab.app.filter.filters,
+            [("by_store.key".to_string(), "= 1001".to_string())]
+        );
+        assert_eq!(tab.app.view.height(), 1);
     }
 
     #[test]

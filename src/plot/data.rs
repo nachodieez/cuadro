@@ -379,6 +379,33 @@ pub struct KeyBar {
     pub id: bool,
     /// The first row of the view that has it.
     pub first: Option<usize>,
+    /// A key that is a number, as one: the keys of a map keyed by data go in key order
+    /// when they all are.
+    pub at: Option<f64>,
+    /// The rows of the view that have it, for a map keyed by data whose keys are
+    /// numbers: a range of keys counts each row once.
+    pub rows_of: Vec<u32>,
+    /// A line that stands for a range of keys: its ends, and whether the end is in it.
+    pub span: Option<(f64, f64, bool)>,
+    /// How many keys the line stands for: one, or the keys of a range.
+    pub keys: usize,
+    /// A range's first and last key as written, so the filter it makes holds exactly
+    /// its keys, never an edge read through a decimal.
+    pub ends: Option<(String, String)>,
+}
+
+/// What the bars of the keys chart are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KeysOf {
+    /// The keys of a closed map.
+    #[default]
+    Map,
+    /// The keys of a map keyed by data: `numbers` when every key is a number (they go in
+    /// key order, in ranges when they do not fit), `sums` when its values are numbers
+    /// (the bars are their sum per key).
+    Data { numbers: bool, sums: bool },
+    /// The elements of a list column, by the rows that hold them.
+    List,
 }
 
 /// The keys of a closed map over the rows of the view, the most rows first. Made by
@@ -389,6 +416,7 @@ pub struct KeyBars {
     /// Rows in the view.
     pub rows: usize,
     pub keys: Vec<KeyBar>,
+    pub of: KeysOf,
 }
 
 /// The first row of the view whose `name` holds one of `keys` (keyed as the value list

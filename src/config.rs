@@ -48,6 +48,10 @@ pub const MAP_OPEN_MAX: usize = 30;
 /// is one with more than [`MAP_OPEN_MAX`] keys mostly written like data: its keys are
 /// counted, never made columns all at once.
 pub const MAP_DATA_KEYS: usize = 200;
+/// `p` on a map keyed by data whose keys are words or ids draws the keys with the
+/// largest sums (or the most rows), at most this many; keys that are numbers are all
+/// drawn, in key order.
+pub const DATA_KEY_BARS: usize = 30;
 /// A map column whose text is longer than this (in bytes) is read off the screen's
 /// thread, with a `reading …` line; a shorter one is read at once.
 pub const MAP_READ_BACKGROUND_BYTES: usize = 8 << 20;

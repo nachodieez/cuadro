@@ -8,6 +8,10 @@
 //!   and a new table replaces it. A pinned tab is never replaced and never closed by `q`.
 //! - When every tab is pinned, or the user is typing in the live tab, the new table
 //!   opens as a new tab on the right.
+//! - A rows tab (`L` on a map or a list, [`crate::maps::rows`]) opens right after the
+//!   tab it was made from and takes the screen. It is a table made by hand from another,
+//!   so a new result never replaces it, though it is not pinned: `q` closes it. At
+//!   [`MAX_TABS`] it is refused, as a new result is.
 //!
 //! Each [`Tab`] owns a whole [`App`], so nothing in `app.rs` knows about tabs. The strip
 //! is one row above the table, drawn only when there is something to tell apart: two or
@@ -39,6 +43,8 @@ pub struct Tab {
     /// is pinned, to tell two runs of the same query apart.
     pub at: Option<String>,
     pub pinned: bool,
+    /// Made with `L` from another tab: never the live tab a new result replaces.
+    pub rows: bool,
 }
 
 impl Tab {
@@ -47,6 +53,16 @@ impl Tab {
             (Some(at), true) => format!("● {} · {}", self.title, at),
             (None, true) => format!("● {}", self.title),
             _ => self.title.clone(),
+        }
+    }
+
+    /// The characters at the end of a rows tab's label that say its column (` ▸ tags`):
+    /// a narrow strip cuts the source's name before them. Nothing for another tab.
+    fn tail(&self) -> usize {
+        let label = self.label();
+        match (self.rows, label.rfind(" ▸ ")) {
+            (true, Some(at)) => label[at..].chars().count(),
+            _ => 0,
         }
     }
 }
@@ -90,6 +106,7 @@ impl Tabs {
                 title,
                 at,
                 pinned: false,
+                rows: false,
             }],
             active: 0,
             strip: Vec::new(),
@@ -193,12 +210,13 @@ impl Tabs {
         app.theme = self.theme();
         app.appearance = self.tabs[self.active].app.appearance;
         let typing = self.is_typing();
-        let live = self.tabs.iter().rposition(|t| !t.pinned);
+        let live = self.tabs.iter().rposition(|t| !t.pinned && !t.rows);
         let tab = Tab {
             app,
             title,
             at,
             pinned: false,
+            rows: false,
         };
         let index = match live {
             Some(i) if !(typing && i == self.active) => {
@@ -222,6 +240,36 @@ impl Tabs {
             self.active = index;
         }
         Ok(index)
+    }
+
+    /// A rows tab made with `L` in the active tab: put right after it, named
+    /// `<tab> ▸ <column>`, and shown. Refused at [`MAX_TABS`], with the reason in the
+    /// active tab's status line.
+    pub fn open_rows(&mut self, new: crate::maps::rows::NewTab) {
+        if self.tabs.len() >= MAX_TABS {
+            self.app().status = Some(format!(
+                " ✗ {MAX_TABS} tabs are open: close one first (q closes a tab, P unpins it) "
+            ));
+            return;
+        }
+        let crate::maps::rows::NewTab { mut app, column } = new;
+        let source = &self.tabs[self.active];
+        let title = format!("{} ▸ {column}", source.title);
+        app.theme = source.app.theme;
+        app.appearance = source.app.appearance;
+        app.title = Some(title.clone());
+        let at = self.active + 1;
+        self.tabs.insert(
+            at,
+            Tab {
+                app,
+                title,
+                at: None,
+                pinned: false,
+                rows: true,
+            },
+        );
+        self.active = at;
     }
 
     pub fn select(&mut self, index: usize) -> bool {
@@ -473,6 +521,9 @@ impl Tabs {
         for tab in &mut self.tabs {
             tab.app.theme = theme;
         }
+        if let Some(new) = self.tabs[self.active].app.new_tab.take() {
+            self.open_rows(*new);
+        }
         if let Some(follow) = self.follow.as_mut() {
             follow.keep(theme);
         }
@@ -601,8 +652,8 @@ impl Tabs {
             );
             return;
         }
-        let labels = fit_labels(
-            self.tabs.iter().map(Tab::label).collect(),
+        let labels = fit_labels_keeping(
+            self.tabs.iter().map(|t| (t.label(), t.tail())).collect(),
             area.width as usize,
         );
         let mut spans = Vec::new();
@@ -634,25 +685,78 @@ impl Tabs {
 
 /// Cut labels so that all of them fit in `width` columns (each takes two spaces of
 /// padding and one of gap). The longest ones give way first, and a cut label ends in `…`.
-fn fit_labels(mut labels: Vec<String>, width: usize) -> Vec<String> {
+#[cfg(test)]
+fn fit_labels(labels: Vec<String>, width: usize) -> Vec<String> {
+    fit_labels_keeping(labels.into_iter().map(|l| (l, 0)).collect(), width)
+}
+
+/// [`fit_labels`] for labels that keep their last characters (a rows tab's ` ▸ tags`):
+/// such a label is cut in its first part (`shop_ro… ▸ tags`), and when even its last
+/// part does not fit, it keeps the end of it (`…ty_by_store`). Two labels that would
+/// read the same though they differ are given the room to tell them apart.
+fn fit_labels_keeping(labels: Vec<(String, usize)>, width: usize) -> Vec<String> {
     let room = width.saturating_sub(labels.len() * 3);
-    let mut limit = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-    let total = |limit: usize, labels: &[String]| -> usize {
-        labels.iter().map(|l| l.chars().count().min(limit)).sum()
+    let length = |l: &(String, usize)| l.0.chars().count();
+    // A label's room under the limit for all and the one for the parts kept: a part
+    // kept gives way only once every other part is as short as it goes.
+    let fitted = |l: &(String, usize), all: usize, kept: usize| -> usize {
+        match l.1 {
+            0 => length(l).min(all),
+            keep => length(l).min(all.max((keep + 2).min(kept))),
+        }
     };
-    while limit > MIN_LABEL && total(limit, &labels) > room {
-        limit -= 1;
+    let total =
+        |all: usize, kept: usize| -> usize { labels.iter().map(|l| fitted(l, all, kept)).sum() };
+    let longest = labels.iter().map(length).max().unwrap_or(0);
+    let (mut all, mut kept) = (longest, longest);
+    while all > MIN_LABEL && total(all, kept) > room {
+        all -= 1;
     }
-    for label in &mut labels {
-        if label.chars().count() > limit {
-            *label = label
-                .chars()
-                .take(limit.saturating_sub(1))
-                .collect::<String>()
-                + "…";
+    while kept > MIN_LABEL && total(all, kept) > room {
+        kept -= 1;
+    }
+    let mut limits: Vec<usize> = labels.iter().map(|l| fitted(l, all, kept)).collect();
+    loop {
+        let cut: Vec<String> = labels
+            .iter()
+            .zip(&limits)
+            .map(|((label, keep), &limit)| cut_label(label, *keep, limit))
+            .collect();
+        // Labels that read the same though they differ: each gets one more character.
+        let mut grown = false;
+        for i in 0..labels.len() {
+            let twin =
+                (0..labels.len()).any(|j| j != i && cut[j] == cut[i] && labels[j].0 != labels[i].0);
+            if twin && limits[i] < length(&labels[i]) {
+                limits[i] += 1;
+                grown = true;
+            }
+        }
+        if !grown {
+            return cut;
         }
     }
-    labels
+}
+
+/// `label` in `limit` characters, keeping its last `keep` whole while the first part
+/// has a character to show, else the end of them.
+fn cut_label(label: &str, keep: usize, limit: usize) -> String {
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= limit {
+        return label.to_string();
+    }
+    let tail = |n: usize| -> String { chars[chars.len() - n..].iter().collect() };
+    if keep > 0 && limit > keep + 1 {
+        let head: String = chars[..limit - keep - 1].iter().collect();
+        return format!("{head}…{}", tail(keep));
+    }
+    if keep > 0 {
+        // The column's own end: ` ▸ ` is the first to go.
+        let column = keep.saturating_sub(3).max(1);
+        return format!("…{}", tail(column.min(limit.saturating_sub(1)).max(1)));
+    }
+    let head: String = chars[..limit.saturating_sub(1)].iter().collect();
+    head + "…"
 }
 
 #[cfg(test)]
