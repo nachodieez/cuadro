@@ -1,17 +1,67 @@
 # Charts
 
 cuadro draws charts in the pane, with text. A chart is of the rows the table shows
-now: filter or sort first, and the chart follows. <kbd>p</kbd> picks the chart from the
-column under the cursor, or from the columns of a selected block:
+now: filter or sort first, and the chart follows. <kbd>p</kbd> draws the column under
+the cursor, whatever it holds:
 
-| Columns | Chart |
+| Column | Chart |
 |---|---|
 | A number | Histogram |
+| A text, or true and false | Bars: the rows of each value |
 | A date | Rows per day (or week, month, hour) |
-| Two numbers | Scatter |
-| A date and a number | The number over time |
-| A date, a number and a text | The number over time, a line per value |
-| A date and a text | Rows per day, a line per value |
+
+From inside any chart, <kbd>v</kbd> brings in a second column, and the chart becomes
+the cross of the two. The first column is the one the chart was opened on:
+
+| First column | With a number | With a text | With a date |
+|---|---|---|---|
+| Number | Scatter | A box per value | The number over time |
+| Text | Bars of the number's sum | A grid of counts | Rows of each value over time |
+| Date | The number over time | Rows of each value over time | No chart |
+
+A selected block of two columns draws the same chart, the left column first. A block
+of a date, a number and a text draws the number over time, a line per value.
+
+<kbd>b</kbd> (by) brings in a text column another way: it colours the dots of a
+scatter by its values, or splits a time series into a line per value.
+
+## Keys that mean the same in every chart
+
+| Key | Does |
+|---|---|
+| <kbd>v</kbd> | Versus: pick a second column from a list |
+| <kbd>b</kbd> | By: colour a scatter, or split a time series, by a text column |
+| <kbd>m</kbd> | Measure: what a bar or a cell counts. Rows, then the sum, mean or median of a number column |
+| <kbd>Enter</kbd> | Keep what the cursor is on: a bin, a bar, a value, a cell, a period. Adds ordinary filters and closes |
+| <kbd>o</kbd> | Go to a row of what the cursor is on, without filtering |
+| <kbd>Tab</kbd> | Another view of the same columns, where a chart has one |
+| <kbd>x</kbd> / <kbd>y</kbd> | Log scale along the bottom / up the side |
+| <kbd>Y</kbd> | Copy the chart as text |
+| <kbd>M</kbd> | Copy the numbers behind the chart as a Markdown table |
+| <kbd>Esc</kbd> | Back to the chart before <kbd>v</kbd>, then close |
+| <kbd>p</kbd> | Close |
+
+The filters <kbd>Enter</kbd> adds are the ones the status line shows and
+<kbd>F</kbd> clears. Press <kbd>p</kbd> again to see the chart of the rows that are
+left: a way to look closer at one part.
+
+A chart opens again as you left it: the same bin, bar or value, the same scales, the
+same measure, step and view, the same colours or lines of <kbd>b</kbd>.
+<kbd>Tab</kbd>, <kbd>m</kbd>, <kbd>b</kbd>, <kbd>x</kbd>, <kbd>y</kbd>, <kbd>+</kbd> and
+<kbd>-</kbd> never move the cursor to another value, cell, bin, point or time.
+
+## The list of columns
+
+<kbd>v</kbd> lists every other column, with its kind beside it (number, text, date).
+Columns named like an id (`id`, `order_id`) come last. <kbd>/</kbd> narrows the list
+as you type; <kbd>Enter</kbd> draws the column under the cursor. <kbd>Esc</kbd> first
+clears what you typed, then closes the list.
+
+When the two columns have no chart, the bottom line says so and the list stays open.
+
+<kbd>b</kbd> opens the same kind of list with the text columns only, each with how many
+different values it has, the fewest first. On a chart that is already coloured or
+split, the first line is "no colour" or "no split".
 
 ## Histogram
 
@@ -25,27 +75,60 @@ values are spread: one bar per range of values (a bin), as tall as the rows in i
 - The bottom line of the chart reads the bin under the cursor: its range, its rows
   and their share, and the rows at or above it.
 
-Keys:
-
 | Key | Does |
 |---|---|
 | <kbd>h</kbd> / <kbd>l</kbd> | Previous / next bin |
 | <kbd>g</kbd> / <kbd>G</kbd> | First / last bin |
 | <kbd>Enter</kbd> | Keep the rows of this bin |
+| <kbd>o</kbd> | Go to the first row of this bin |
 | <kbd>&gt;</kbd> | Keep the rows of this bin and every bin above it |
 | <kbd>&lt;</kbd> | Keep the rows of this bin and every bin below it |
 | <kbd>x</kbd> | Log scale along the bottom |
 | <kbd>y</kbd> | Log scale up the side |
 | <kbd>+</kbd> / <kbd>-</kbd> | More / fewer bins |
-| <kbd>v</kbd> | Draw this column against another one (a scatter) |
-| <kbd>Esc</kbd> or <kbd>p</kbd> | Close |
+| <kbd>Tab</kbd> | The running total, then the share curve, then back |
 
-<kbd>Enter</kbd>, <kbd>&gt;</kbd> and <kbd>&lt;</kbd> close the chart and add
-ordinary filters, which the status line shows and <kbd>F</kbd> clears. A bin is two
-filters, such as `>= 100` and `< 200`. Press <kbd>p</kbd> again to see the histogram
-of the rows that are left: a way to look closer at one part.
+A bin is two filters, such as `>= 100` and `< 200`.
 
-A chart opens again as you left it: the same bin, the same scales.
+### Running total
+
+<kbd>Tab</kbd> in a histogram draws the same bins as a running total: each bar is the
+share of rows at or below it, from 0% to 100%. The bottom line reads the bin under
+the cursor:
+
+```text
+92.0% of rows (11,408) are at or below 50
+```
+
+A column of whole numbers reads "at or below 49"; a bin of fractions, which stops
+just before its end, reads "below 50". <kbd>Enter</kbd> keeps those rows (`< 50`).
+The other keys are the histogram's.
+
+### Share curve
+
+<kbd>Tab</kbd> again draws the share curve: the rows sorted from the largest value
+down, along the bottom the share of rows, up the side the share of the sum. It shows
+how much of the total the top rows hold. The bottom line is a sentence you can copy:
+
+```text
+the top 1.0% of rows (124) hold 5.7% of the sum · they are ≥ 340
+```
+
+The cursor is a value, the cut. The sentence counts every row at or above it: when
+several rows hold the cut value, they are all in, so the share of rows can be larger
+than the one you asked for.
+
+| Key | Does |
+|---|---|
+| <kbd>h</kbd> / <kbd>l</kbd> | Move along the curve, a column at a time |
+| <kbd>1</kbd> to <kbd>9</kbd> | The top 0.1%, 0.5%, 1%, 2%, 5%, 10%, 20%, 25%, 50% of rows |
+| <kbd>g</kbd> / <kbd>G</kbd> | The top row / every row |
+| <kbd>Enter</kbd> | Keep the rows at or above the cut (`>= 340`) |
+| <kbd>o</kbd> | Go to the first row at or above the cut |
+
+The curve needs a sum above zero and no value below zero; otherwise it says so. Empty
+cells are left out, and the title says how many there are. <kbd>Tab</kbd> goes back to
+the histogram, on the bin that holds the cut.
 
 ### How the bins are chosen
 
@@ -59,24 +142,210 @@ of whole numbers every bin starts and ends on a whole number, and `7 to 9` means
 On a log scale (<kbd>x</kbd>) the bins are the same width on screen, so each covers
 a wider range than the one before. The log scale takes zero and negative values too.
 
+## Bars
+
+Put the cursor on a text or true/false column and press <kbd>p</kbd>. Each value is a
+line: its name, a bar, then its rows and their share of all rows. An empty cell is a
+value of its own, `(empty)`. The values with the most rows come first.
+
+A column with more values than fit shows the first ones and one last line, `other (312
+values)`, with their rows together. That line has no bar: it is many values, not one
+to compare. The title says how many values there are.
+
+<kbd>m</kbd> changes what the bars measure. The first press asks for a number column;
+then the bars are its sum for each value, and the share is of the whole sum. Further
+presses give the mean, the median, and the rows again. The title names the measure:
+`sum of amount by status`. The bars keep their order when the measure changes, and
+the cursor stays on its value; <kbd>s</kbd> sorts them by the measure, largest first.
+The status line says what they are sorted by.
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd> (or <kbd>h</kbd> / <kbd>l</kbd>) | Next / previous bar |
+| <kbd>g</kbd> / <kbd>G</kbd> | First / last bar |
+| <kbd>Enter</kbd> | Keep the rows of this value (`= closed`); on `other`, the rows of every value not drawn |
+| <kbd>o</kbd> | Go to the first row of this value |
+| <kbd>m</kbd> | Measure: rows, then the sum, mean and median of a number column |
+| <kbd>s</kbd> | Sort the bars by the measure |
+| <kbd>Tab</kbd> | Values by rows, and back |
+
+The bottom line reads the bar under the cursor: its rows, their share, and the
+measure with its share of the sum. A median is a value of the column. A measure below zero
+draws its bar in another colour.
+
+<kbd>u</kbd> lists the same values with ticks, to keep several at once.
+
+### Values by rows
+
+A column where almost every value appears once (ids, emails) draws a wall of bars of
+one row each. <kbd>Tab</kbd> in the bars counts the values instead: how many values
+have 1 row, 2 rows, 3 rows and so on.
+
+```text
+1 row   ██████████████████████████████████  1,389 values  96.2%
+2 rows  █▋                                     54 values   3.7%
+3 rows  ▏                                       1 value  <0.1%
+```
+
+When there are more counts than fit (or more than 12), they are put in ranges: 1, 2,
+3, 4, 5 to 9, 10 to 19, 20 to 49, 50 to 99, 100 to 199 and so on, and the last line
+reads `100 or more rows` when even those do not fit. The bottom line reads the line
+under the cursor:
+
+```text
+1 row: 1,389 values · 96.2% of values · 1,389 rows · 92.6% of rows
+```
+
+<kbd>Enter</kbd> keeps the rows of the values on the line, as an `in [...]` filter. When
+that list would be longer than 1,000 values, the filter lists the other values instead
+(`not in [...]`) if they are fewer; when both lists are longer, the bottom line says
+so and nothing is kept. <kbd>o</kbd> goes to the first row of those values.
+
+When <kbd>p</kbd> opens bars on a column where 90% or more of the values appear once,
+they open on this view, and the title says "most values appear once".
+<kbd>Tab</kbd> goes to the plain bars, and the chart opens there the next time.
+
+## Grid of counts
+
+Draw a text column against another (<kbd>v</kbd> in the bars, or a block of the two):
+a line per value of the first, a column per value of the second, and each cell the
+rows that have both. A `total` line and a `total` column sit at the edges.
+
+```text
+          closed   active   pending   paused   refunded   total
+free         394      155        83      108         36     776
+pro          195      131        47       35         17     425
+team          58      110        41       13         12     234
+total        685      410       176      161         68   1,500
+```
+
+- Up to 12 values each way are drawn, the ones with the most rows; the rest are one
+  `other` line or column. The title says when values were folded:
+  `city: top 12 of 173 values`.
+- Each cell is shaded by its value, darker for more, in quarters of the fullest cell; a
+  key under the grid says what each shade stands for. The totals and `other` are not
+  shaded: they are not one value to compare.
+- Columns are as wide as their values and names. When the grid is wider than the pane,
+  it scrolls sideways as the cursor moves, and the first column stays in place. `◂`
+  and `▸` mark columns out of sight, and the status line says which columns are shown.
+
+The bottom line reads the cell under the cursor:
+
+```text
+free and closed: 394 rows · 50.8% of free · 57.5% of closed · 26.3% of all
+```
+
+<kbd>Tab</kbd> reads the grid as shares: of the row (each line adds up to 100%), of
+the column, of all, and back to the values. The title names it, such as
+`plan × status · rows · share of the row`, and the shades follow what is shown.
+
+<kbd>m</kbd> measures the cells as in the bars: rows, then the sum, mean or median of a
+number column. A share of a sum is of the line's, the column's or the whole sum; a
+share of a mean or a median means nothing, and the grid says so.
+
+| Key | Does |
+|---|---|
+| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Move over the cells and the totals |
+| <kbd>g</kbd> / <kbd>G</kbd> | The first cell / the grand total |
+| <kbd>Enter</kbd> | Keep the rows of the cell: two filters (`plan = free`, `status = closed`); on a total, one |
+| <kbd>o</kbd> | Go to the first row of the cell |
+| <kbd>m</kbd> | Measure: rows, then the sum, mean and median of a number column |
+| <kbd>Tab</kbd> | Share of the row, of the column, of all, then back |
+
+On `other`, <kbd>Enter</kbd> keeps every value that is not drawn (`not in [...]`), as
+the bars do.
+
+## A box per value
+
+Draw a number against a text column (<kbd>v</kbd> in a histogram, or a block of the
+number and the text): one line per value of the text, all on one scale, with the
+rows at the end and round numbers under the lines.
+
+```text
+closed    ·· ··├─────────[▒▒▒▒▒▒│▒▒▒▒▒]──────────┤·····    ·   334
+active    ·   ···├──────[▒▒▒▒▒▒│▒▒▒▒▒▒▒]────────┤ ···          132
+```
+
+The box runs from p25 to p75, `│` marks the median, the whiskers end at p5 and p95,
+and each row beyond them is a dot (one per cell). The bottom line reads the line under
+the cursor: rows, median, p25, p75, p95 and max. The percentiles are values of the
+column, as the numbers box (<kbd>e</kbd>) gives them.
+
+The values with the most rows come first, up to 20 (fewer when the pane is short); the
+title says how many of how many are drawn. Rows without a number are left out and
+counted in the title.
+
+<kbd>Tab</kbd> draws a small histogram per value instead of the box: the same scale,
+the same bins, each line as tall as its own fullest bin. It shows the shape: two
+bumps, a spike at one value. <kbd>Tab</kbd> again goes back to the boxes.
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd> | Next / previous value |
+| <kbd>g</kbd> / <kbd>G</kbd> | First / last value |
+| <kbd>Enter</kbd> | Keep the rows of this value |
+| <kbd>o</kbd> | Go to the first row of this value |
+| <kbd>Tab</kbd> | Boxes / a small histogram per value |
+| <kbd>x</kbd> | Log scale: for a number with a long tail |
+
 ## Scatter
 
-Select a block of two number columns (<kbd>v</kbd>, then move one column across) and
-press <kbd>p</kbd>. The left column goes along the bottom, the right one up the side.
-Every row with both values is a dot. The rows are all the rows of the table, not only
-the ones in the block. From a histogram, <kbd>v</kbd> lists the other number columns
-to draw against.
+Draw a number against another (<kbd>v</kbd> in a histogram, or a block of two number
+columns). The first column goes along the bottom, the second up the side. Every row
+with both values is a dot.
 
 Where dots crowd into one place, the colour gets warmer. A crosshair sits on one
-point; the bottom line gives its two values and its row.
+point; the bottom line gives its two values and its row. The title gives the rank
+correlation of the two columns (Spearman's: how far one grows as the other does, from
+-1 to 1, tied values sharing their rank): `rank correlation 0.72`.
 
 | Key | Does |
 |---|---|
 | <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Move to the nearest point that way |
-| <kbd>Enter</kbd> | Close the chart and put the cursor on the point's row |
+| <kbd>Enter</kbd> or <kbd>o</kbd> | Close the chart and put the cursor on the point's row (a point is one row) |
+| <kbd>V</kbd> | Draw a box to keep (below) |
+| <kbd>b</kbd> | Colour the dots by a text column |
 | <kbd>x</kbd> / <kbd>y</kbd> | Log scale along the bottom / up the side |
-| <kbd>Esc</kbd> | Close, or back to the histogram it came from |
-| <kbd>p</kbd> | Close |
+| <kbd>Tab</kbd> | The median in ranges, and back |
+
+### Colours by a text column
+
+<kbd>b</kbd> picks a text column and colours the dots by its values: the six values
+with the most points each get a colour, with a key at the top; the others are `other`,
+in a dim colour. A text cell holds several dots, and it takes the colour of most of
+them. The bottom line names the value of the point under the crosshair. <kbd>b</kbd>
+again offers "no colour".
+
+### The median in ranges
+
+<kbd>Tab</kbd> draws, on the same axes, the median of the second number (`━`) in ranges
+of the first, with a band from p25 to p75 (`░`). On skewed data this shows whether one
+grows with the other better than the dots do.
+
+The ranges are the histogram's bins of the first number (round edges, the same log
+scale), joined left to right until each holds at least 10 rows, or one row in fifty
+when there are more than 500; a short last range joins the one before it. The status
+line says how many rows each holds at least. The bottom line reads the range under the
+cursor:
+
+```text
+amount [120, 160)   63 rows · median discount 11.66 · p25 7.13 · p75 20.23
+```
+
+<kbd>h</kbd> / <kbd>l</kbd> move a range, <kbd>Enter</kbd> keeps the rows of the range
+(`>= 120` and `< 160` on the first number), <kbd>o</kbd> goes to its first row.
+
+### A box to keep
+
+<kbd>V</kbd> starts a box on the crosshair. <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd>
+<kbd>l</kbd> grow it a cell at a time, and the bottom line counts the rows inside:
+
+```text
+8 rows in the box · amount 356.76 to 480.13 · discount 48.66 to 92.24
+```
+
+<kbd>Enter</kbd> keeps those rows as four filters, `>=` and `<=` on each number, from
+the smallest to the largest value inside the box. <kbd>Esc</kbd> drops the box.
 
 ## Time series
 
@@ -84,12 +353,12 @@ Put the cursor on a date column and press <kbd>p</kbd>: the rows of each day, as
 line. A long span is counted per week or per month instead, and a column of dates and
 times per hour (or minute) when the span is short; the status line says which.
 
-For a number over time, select a block of a date column and a number column and press
-<kbd>p</kbd>. Add a column of text to the block (three columns) for one line per value
-of it, each in its own colour, with a key at the top. That works for up to six values;
-filter the others out first. A block of a date and a text column counts the rows of
-each value. The columns of a block sit side by side: pin (<kbd>!</kbd>) or hide
-(<kbd>H</kbd>) columns to bring them together.
+Draw a number against a date for the number over time, and a text against a date for
+the rows of each value, a line each, in its own colour, with a key at the top. That
+works for up to six values; filter the others out first. A block of a date, a number
+and a text draws the number, a line per value. From inside the chart, <kbd>b</kbd>
+splits the rows (or the number) by a text column the same way, and <kbd>b</kbd> again
+offers "no split". The cursor stays on its time.
 
 Nothing is smoothed. When more rows than fit fall in one place, the line covers all
 of them from the smallest to the largest, so a spike stays visible.
@@ -98,15 +367,72 @@ of them from the smallest to the largest, so a spike stays visible.
 |---|---|
 | <kbd>h</kbd> / <kbd>l</kbd> | Previous / next time (a day, or a column of the chart) |
 | <kbd>g</kbd> / <kbd>G</kbd> | First / last time |
-| <kbd>Enter</kbd> | Close the chart and go to a row of that time: the first, or the one with the largest value |
+| <kbd>Enter</kbd> | Keep the rows of that time: two filters, such as `>= 2025-03-02` and `< 2025-03-03` |
+| <kbd>o</kbd> | Close the chart and go to a row of that time: the first, or the one with the largest value |
 | <kbd>y</kbd> | Log scale up the side |
-| <kbd>Esc</kbd> or <kbd>p</kbd> | Close |
+| <kbd>+</kbd> / <kbd>-</kbd> | Rows counted: a shorter / longer step (minute, hour, day, week, month) |
+| <kbd>Tab</kbd> | A line per value: each value's share of the period · times: weekday by hour |
+| <kbd>b</kbd> | Split by a text column: a line per value |
 
 The bottom line of the chart reads the time under the cursor and what each line has
 there. Dates and times read as they are stored; a time zone is not applied.
 
+<kbd>+</kbd> and <kbd>-</kbd> change the step rows are counted in, as far as the span
+and the pane allow: a step needs at least two of it over the span, and no more than
+the chart has room for. The status line names the step, and the cursor stays on its
+time. <kbd>+</kbd> goes back through the step cuadro picked by itself. A number over
+time has no step: each row is drawn at its own time.
+
+With a line per value, <kbd>Tab</kbd> draws each value's share of the period's rows
+instead of its rows, from 0% to 100%, so a change of mix shows even when the total
+moves. The bottom line gives each share and its rows: `paid 56.0% (14)`. A period
+without rows has no share, and the lines break there.
+
+### Weekday by hour
+
+For a column of times, <kbd>Tab</kbd> on the rows over time draws a grid: a line per
+day of the week, Monday first, and a column per hour. Each cell is shaded by its
+rows (`░ ▒ ▓ █`, quarters of the fullest cell; `·` none), with a key under the grid.
+The bottom line reads the cell under the cursor:
+
+```text
+Tuesday 14:00 to 15:00   1,234 rows · 3.2% of rows
+```
+
+| Key | Does |
+|---|---|
+| <kbd>h</kbd> / <kbd>l</kbd> | Previous / next hour |
+| <kbd>j</kbd> / <kbd>k</kbd> | Next / previous day |
+| <kbd>o</kbd> | Go to the first row of that weekday and hour |
+
+A weekday and an hour cannot be written as one filter, so <kbd>Enter</kbd> says so
+here and keeps nothing.
+
+## Copy a chart
+
+<kbd>Y</kbd> copies the chart as text, as it is drawn: the title, the drawing, the
+axes and the bottom line, without the keys. Blocks and Braille dots paste well into a
+code block in a note or a message.
+
+<kbd>M</kbd> copies the numbers behind the chart as a Markdown table:
+
+| Chart | The table |
+|---|---|
+| Histogram | Each bin with its rows and share of rows; the running total adds the rows and share so far |
+| Share curve | The shares of rows of the digit keys, each with its rows, its share, the cut and its share of the sum |
+| Bars | Each bar with its rows, share and measure (and share of the sum) |
+| Values by rows | Each line with its values, their share, their rows and the share of rows |
+| Grid of counts | The grid as it is shown, with the total line and column |
+| A box per value | Each value with its rows, p5, p25, median, p75, p95 and max |
+| Time series | Each period with the rows (or the share) of each line; a number over time, each row with its time and value |
+| Weekday by hour | Seven days by 24 hours of rows |
+| Median in ranges | Each range with its rows, p25, median and p75 |
+| Scatter | Nothing: each dot is a row, and the bottom line says so |
+
+The bottom line confirms what was copied.
+
 ## When there is no chart
 
-<kbd>p</kbd> on a column of text says so in the bottom line, with what works instead:
-<kbd>u</kbd> counts the rows of each value. A block that is none of the shapes above
-says what it would need. A pane too small for a chart says so in the chart.
+A column of lists or other values has no chart: <kbd>p</kbd> says so in the bottom
+line. So does <kbd>v</kbd> with two dates. A pane too small for a chart says so in the
+chart.

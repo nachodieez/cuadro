@@ -564,12 +564,11 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             _ => {}
         },
         // As over the other views, q quits (with tabs: closes this one).
-        Mode::Plot if key.code == event::KeyCode::Char('q') => app.should_quit = true,
+        Mode::Plot if key.code == event::KeyCode::Char('q') && !app.is_typing() => {
+            app.should_quit = true
+        }
         Mode::Plot => {
-            let outcome = match app.plot.chart.as_mut() {
-                Some(chart) => chart.handle_key(key, &app.view, app.view_version),
-                None => crate::plot::Outcome::Close,
-            };
+            let outcome = app.plot.handle_key(key, &app.view, app.view_version);
             plot_outcome(app, outcome);
         }
         Mode::UniqueValues => {
@@ -764,9 +763,10 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
 }
 
 /// `p`: what the cursor's column, or the selected block, can be drawn as. A number
-/// column gives a histogram, a date column its rows over time; a block of two number
-/// columns a scatter, a date and a number a time series, and a third column of text
-/// one line per value. Anything else is said in the status line, with what works.
+/// column gives a histogram, a text column its bars, a date column its rows over time;
+/// a block of two columns the chart `v` would draw for them (`plot::cross`), and a
+/// third column of text one line per value. Anything else is said in the status line,
+/// with what works.
 fn open_chart(app: &mut App) {
     use crate::plot::data::{self, Kind as Col};
     use crate::plot::Kind;
@@ -795,6 +795,9 @@ fn open_chart(app: &mut App) {
             value: None,
             by: None,
         },
+        [k] if is_label(k) => Kind::Bars {
+            col: names[0].clone(),
+        },
         [_] => match data::refusal(&app.view, &names[0]) {
             Some(why) => return refuse(app, why),
             None => Kind::Histogram {
@@ -815,15 +818,14 @@ fn open_chart(app: &mut App) {
             value: None,
             by: find(&is_label),
         },
-        [_, _] => {
-            let odd = kinds.iter().position(|k| !is_number(k)).unwrap_or(0);
-            let why = data::refusal(&app.view, &names[odd]).unwrap_or_default();
-            let why = why.split(':').next().unwrap_or_default().to_string();
-            return refuse(
-                app,
-                format!("{why}: two columns chart as two numbers, or a date and a number"),
-            );
-        }
+        [_, _] => match crate::plot::cross(&app.view, &names[0], &names[1]) {
+            Ok((kind, measure)) => {
+                app.plot.open_with(kind, measure);
+                app.mode = Mode::Plot;
+                return;
+            }
+            Err(why) => return refuse(app, why),
+        },
         [_, _, _]
             if kinds.iter().filter(|k| is_time(k)).count() == 1
                 && kinds.iter().filter(|k| is_number(k)).count() == 1
@@ -868,6 +870,7 @@ fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
     match outcome {
         Outcome::Stay => {}
         Outcome::Say(message) => app.status = Some(message),
+        Outcome::Copy { text, what } => app.copy_text(&text, &what),
         Outcome::Close => {
             app.plot.close();
             app.mode = Mode::Normal;
@@ -880,11 +883,15 @@ fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
             app.status = Some(format!(" ✓ Row {} ", crate::plot::scale::count(row + 1)));
         }
         Outcome::Filter { col, queries, what } => {
+            let filters = queries.into_iter().map(|q| (col.clone(), q)).collect();
+            plot_outcome(app, Outcome::Filters { filters, what });
+        }
+        Outcome::Filters { filters, what } => {
             app.plot.close();
             app.mode = Mode::Normal;
             app.clear_selection();
-            for query in &queries {
-                if let Err(e) = app.add_filter(&col, query) {
+            for (col, query) in &filters {
+                if let Err(e) = app.add_filter(col, query) {
                     app.status = Some(format!(" ✗ {e} "));
                     return;
                 }

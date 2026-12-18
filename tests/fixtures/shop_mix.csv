@@ -1,0 +1,1501 @@
+order_id,created,plan,status,city,email,amount,items,discount
+70001,2025-03-01 00:22:06.000,free,closed,Utrecht,sam.1000@example.com,54.72,1,1.63
+70002,2025-03-01 01:26:34.000,free,paused,Brno,ben.1001@example.com,7.39,6,0.00
+70003,2025-03-01 02:05:02.000,pro,closed,Cork,gus.1002@example.com,18.74,1,3.91
+70004,2025-03-01 03:21:59.000,shop,closed,Kosice,finn.1003@example.com,85.32,7,11.38
+70005,2025-03-01 04:10:03.000,pro,refunded,Pecs,pia.1004@example.com,4.72,5,2.58
+70006,2025-03-01 05:11:13.000,team,active,Kosice,ivo.1005@example.com,16.76,4,3.69
+70007,2025-03-01 06:16:01.000,free,paused,Town 088,finn.1006@example.com,7.36,5,0.00
+70008,2025-03-01 07:17:05.000,free,closed,Split,rosa.1007@example.com,14.97,10,1.98
+70009,2025-03-01 07:52:49.000,free,closed,Tartu,jade.1008@example.com,51.01,10,7.08
+70010,2025-03-01 09:13:35.000,pro,active,Town 116,rosa.1009@example.com,20.48,1,1.22
+70011,2025-03-01 09:50:15.000,pro,closed,Porto,rosa.1010@example.com,96.61,3,3.72
+70012,2025-03-01 10:50:49.000,free,active,Turku,otto.1011@example.com,7.63,5,0.89
+70013,2025-03-01 12:18:26.000,free,active,Aarhus,ana.1012@example.com,18.79,6,0.69
+70014,2025-03-01 12:40:12.000,free,paused,Aarhus,gus.1013@example.com,34.05,3,0.00
+70015,2025-03-01 13:28:22.000,free,paused,Gent,otto.1014@example.com,32.04,1,0.00
+70016,2025-03-01 14:56:05.000,free,closed,Siena,lena.1015@example.com,20.48,5,2.47
+70017,2025-03-01 15:54:14.000,free,closed,Graz,milo.1016@example.com,3.61,15,0.59
+70018,2025-03-01 16:59:31.000,pro,paused,Siena,lena.1017@example.com,90.86,4,3.44
+70019,2025-03-01 17:26:18.000,pro,refunded,Gent,quin.1018@example.com,48.70,1,10.85
+70020,2025-03-01 18:38:33.000,pro,active,Town 132,quin.1019@example.com,66.52,5,8.73
+70021,2025-03-01 19:22:13.000,free,closed,Turku,quin.1020@example.com,5.84,1,0.00
+70022,2025-03-01 20:12:28.000,shop,closed,Lyon,otto.1021@example.com,31.51,1,6.79
+70023,2025-03-01 21:39:50.000,pro,pending,Split,gus.1022@example.com,60.20,1,2.21
+70024,2025-03-01 22:09:47.000,free,active,Town 039,lena.1023@example.com,65.38,10,7.64
+70025,2025-03-01 23:35:39.000,free,refunded,Town 041,milo.1024@example.com,12.68,1,2.24
+70026,2025-03-02 00:30:04.000,team,closed,Siena,dan.1025@example.com,416.23,1,3.05
+70027,2025-03-02 01:09:59.000,free,paused,Town 066,quin.1026@example.com,4.43,4,0.00
+70028,2025-03-02 02:00:08.000,free,pending,Split,cleo.1027@example.com,17.19,2,3.91
+70029,2025-03-02 03:35:14.000,free,closed,Town 028,finn.1028@example.com,23.30,2,3.57
+70030,2025-03-02 04:02:32.000,free,closed,Split,milo.1016@example.com,9.73,1,1.29
+70031,2025-03-02 05:17:30.000,team,active,Town 100,gus.1030@example.com,178.97,4,14.33
+70032,2025-03-02 06:09:19.000,free,paused,Split,milo.1031@example.com,50.11,2,2.98
+70033,2025-03-02 06:53:57.000,free,closed,Bilbao,hana.1032@example.com,135.79,2,2.94
+70034,2025-03-02 07:59:50.000,pro,active,Lyon,eva.1033@example.com,35.56,1,4.42
+70035,2025-03-02 09:14:31.000,shop,closed,Town 152,pia.1034@example.com,278.62,6,51.65
+70036,2025-03-02 10:18:49.000,pro,active,Town 035,sam.1035@example.com,112.85,7,13.08
+70037,2025-03-02 11:20:55.000,team,closed,Bari,milo.1036@example.com,138.84,4,11.94
+70038,2025-03-02 11:31:25.000,pro,paused,Town 128,quin.1037@example.com,200.71,1,30.27
+70039,2025-03-02 12:42:48.000,free,paused,Town 126,jade.1038@example.com,20.86,1,0.00
+70040,2025-03-02 14:13:42.000,free,active,Tartu,dan.1039@example.com,10.56,2,0.00
+70041,2025-03-02 14:32:05.000,pro,closed,,quin.1040@example.com,131.28,9,5.21
+70042,2025-03-02 16:01:17.000,free,closed,Basel,quin.1041@example.com,16.45,7,2.02
+70043,2025-03-02 16:30:03.000,free,pending,Riga,lena.1042@example.com,12.54,2,1.53
+70044,2025-03-02 17:30:09.000,team,closed,Town 064,sam.1043@example.com,543.30,1,7.19
+70045,2025-03-02 18:59:35.000,free,active,Split,lena.1044@example.com,22.69,2,2.43
+70046,2025-03-02 19:49:49.000,pro,closed,Pecs,jade.1045@example.com,5.01,2,0.58
+70047,2025-03-02 20:27:03.000,team,active,Riga,rosa.1046@example.com,56.27,3,8.48
+70048,2025-03-02 21:44:46.000,free,closed,Kosice,hana.1047@example.com,38.88,1,5.17
+70049,2025-03-02 22:06:10.000,shop,pending,Aarhus,ben.1048@example.com,29.23,3,4.64
+70050,2025-03-02 23:17:08.000,free,closed,Riga,jade.1049@example.com,58.59,4,8.02
+70051,2025-03-03 00:32:18.000,pro,active,Aarhus,hana.1050@example.com,52.13,1,7.56
+70052,2025-03-03 01:45:27.000,team,pending,Town 021,jade.1008@example.com,92.04,1,7.99
+70053,2025-03-03 02:38:38.000,pro,active,Graz,gus.1052@example.com,,2,3.10
+70054,2025-03-03 03:14:23.000,team,pending,Aarhus,nora.1053@example.com,56.59,4,3.52
+70055,2025-03-03 04:07:57.000,free,active,Town 058,nora.1054@example.com,9.38,6,1.27
+70056,2025-03-03 05:21:50.000,free,closed,Town 059,jade.1055@example.com,53.14,2,11.00
+70057,2025-03-03 05:49:27.000,pro,closed,Gent,nora.1056@example.com,62.82,7,9.37
+70058,2025-03-03 06:48:37.000,free,closed,Aarhus,sam.1043@example.com,13.41,1,0.00
+70059,2025-03-03 07:46:18.000,free,closed,Town 143,lena.1058@example.com,19.91,4,0.00
+70060,2025-03-03 09:15:22.000,pro,closed,Tartu,milo.1059@example.com,58.23,1,8.80
+70061,2025-03-03 10:17:20.000,free,closed,Siena,kai.1060@example.com,37.98,5,6.61
+70062,2025-03-03 10:38:03.000,free,paused,Kosice,ivo.1061@example.com,86.70,1,14.72
+70063,2025-03-03 11:51:54.000,team,paused,Bilbao,tara.1062@example.com,128.98,1,1.35
+70064,2025-03-03 13:06:31.000,pro,closed,Town 026,cleo.1063@example.com,58.98,1,3.08
+70065,2025-03-03 13:57:51.000,pro,pending,Utrecht,dan.1064@example.com,52.55,1,1.51
+70066,2025-03-03 14:53:59.000,free,closed,Malmo,kai.1065@example.com,36.22,4,1.18
+70067,2025-03-03 15:53:16.000,free,closed,Brno,ben.1066@example.com,30.31,6,0.41
+70068,2025-03-03 16:24:19.000,free,active,Siena,ana.1067@example.com,51.95,2,2.71
+70069,2025-03-03 17:30:43.000,free,closed,Town 052,nora.1068@example.com,13.62,5,0.63
+70070,2025-03-03 18:18:43.000,pro,closed,Utrecht,finn.1069@example.com,23.80,2,0.96
+70071,2025-03-03 19:50:40.000,free,closed,Basel,milo.1070@example.com,18.57,6,1.66
+70072,2025-03-03 20:34:29.000,pro,paused,Porto,milo.1071@example.com,146.83,1,9.43
+70073,2025-03-03 21:42:46.000,free,pending,Tartu,gus.1072@example.com,9.81,2,3.90
+70074,2025-03-03 22:48:14.000,free,closed,Town 041,tara.1073@example.com,3.64,1,1.93
+70075,2025-03-03 23:37:45.000,free,closed,Brno,gus.1074@example.com,62.38,6,1.96
+70076,2025-03-04 00:40:55.000,pro,active,Malmo,hana.1075@example.com,12.14,1,2.49
+70077,2025-03-04 01:31:00.000,pro,closed,Town 117,milo.1076@example.com,67.81,2,7.41
+70078,2025-03-04 01:57:58.000,free,active,Bilbao,ben.1077@example.com,18.50,1,0.00
+70079,2025-03-04 03:34:43.000,team,active,Bari,finn.1078@example.com,38.57,3,0.00
+70080,2025-03-04 04:12:30.000,pro,closed,Town 036,pia.1079@example.com,55.08,1,3.14
+70081,2025-03-04 04:59:00.000,team,pending,Riga,dan.1080@example.com,74.65,2,7.32
+70082,2025-03-04 06:32:37.000,free,closed,Riga,milo.1081@example.com,66.72,2,2.24
+70083,2025-03-04 06:46:29.000,free,paused,Leiden,ana.1082@example.com,17.77,2,0.23
+70084,2025-03-04 07:44:03.000,free,closed,Porto,rosa.1046@example.com,12.03,2,2.04
+70085,2025-03-04 09:03:24.000,pro,paused,Lyon,eva.1084@example.com,31.85,1,5.34
+70086,2025-03-04 09:36:47.000,free,active,Basel,tara.1085@example.com,80.77,1,7.65
+70087,2025-03-04 11:01:18.000,free,closed,,gus.1086@example.com,27.34,4,5.23
+70088,2025-03-04 11:43:07.000,pro,closed,Porto,pia.1087@example.com,43.92,2,6.35
+70089,2025-03-04 12:59:41.000,free,closed,Brno,ivo.1088@example.com,14.92,5,0.42
+70090,2025-03-04 13:44:30.000,free,active,Town 055,finn.1089@example.com,17.16,5,2.22
+70091,2025-03-04 14:50:32.000,free,active,Utrecht,ana.1090@example.com,35.20,2,0.24
+70092,2025-03-04 16:04:06.000,pro,closed,Town 037,tara.1091@example.com,,1,13.69
+70093,2025-03-04 17:02:28.000,free,active,Town 016,gus.1092@example.com,38.57,7,4.52
+70094,2025-03-04 17:43:00.000,free,closed,Porto,cleo.1093@example.com,34.21,1,3.29
+70095,2025-03-04 18:28:23.000,free,closed,Lyon,ben.1094@example.com,14.67,3,1.09
+70096,2025-03-04 19:54:12.000,shop,closed,Pecs,pia.1095@example.com,76.17,1,10.70
+70097,2025-03-04 20:21:13.000,pro,closed,,pia.1096@example.com,23.95,10,0.00
+70098,2025-03-04 21:46:39.000,free,closed,Brno,cleo.1097@example.com,0.84,2,0.30
+70099,2025-03-04 22:31:44.000,shop,closed,Town 006,nora.1098@example.com,281.91,1,24.96
+70100,2025-03-04 23:38:41.000,pro,paused,Town 008,eva.1099@example.com,94.20,2,11.77
+70101,2025-03-05 00:17:33.000,pro,closed,Brno,tara.1100@example.com,62.50,3,2.73
+70102,2025-03-05 01:19:59.000,free,closed,Town 026,gus.1101@example.com,2.11,2,2.95
+70103,2025-03-05 02:38:45.000,free,closed,Town 118,nora.1102@example.com,11.95,1,0.00
+70104,2025-03-05 03:20:25.000,free,paused,Town 110,nora.1103@example.com,41.79,4,3.04
+70105,2025-03-05 04:06:00.000,team,closed,Pecs,dan.1104@example.com,129.63,1,21.34
+70106,2025-03-05 05:20:57.000,pro,closed,Town 132,finn.1105@example.com,90.88,8,1.11
+70107,2025-03-05 06:02:45.000,pro,closed,Town 051,sam.1106@example.com,,5,2.01
+70108,2025-03-05 07:06:36.000,pro,active,Cork,dan.1107@example.com,37.56,2,0.00
+70109,2025-03-05 07:45:55.000,pro,pending,Basel,jade.1108@example.com,39.63,5,0.00
+70110,2025-03-05 08:52:52.000,free,closed,Town 049,hana.1109@example.com,22.48,5,1.08
+70111,2025-03-05 09:56:05.000,shop,closed,Tartu,ivo.1110@example.com,70.06,2,9.09
+70112,2025-03-05 10:52:47.000,free,closed,Tartu,cleo.1111@example.com,10.79,1,0.59
+70113,2025-03-05 11:53:21.000,free,active,,rosa.1009@example.com,11.80,1,0.89
+70114,2025-03-05 12:52:27.000,free,closed,Utrecht,tara.1113@example.com,27.69,4,1.55
+70115,2025-03-05 14:00:09.000,team,closed,Kosice,dan.1114@example.com,67.37,1,7.38
+70116,2025-03-05 14:33:51.000,team,active,Utrecht,finn.1115@example.com,132.05,6,8.48
+70117,2025-03-05 15:50:11.000,team,closed,Lyon,kai.1116@example.com,84.48,1,2.98
+70118,2025-03-05 16:47:34.000,team,closed,Basel,rosa.1117@example.com,78.68,3,11.99
+70119,2025-03-05 17:36:47.000,free,paused,Aarhus,lena.1118@example.com,75.98,2,4.20
+70120,2025-03-05 18:54:26.000,team,closed,Town 102,rosa.1119@example.com,29.24,6,2.10
+70121,2025-03-05 19:56:55.000,free,paused,Town 156,tara.1120@example.com,24.22,3,0.40
+70122,2025-03-05 20:54:54.000,free,pending,Turku,lena.1121@example.com,26.29,6,0.38
+70123,2025-03-05 21:09:32.000,free,closed,Leiden,sam.1122@example.com,2.84,4,0.00
+70124,2025-03-05 22:09:23.000,free,active,Bari,dan.1123@example.com,47.98,2,0.93
+70125,2025-03-05 23:48:05.000,free,refunded,Town 055,ana.1124@example.com,14.64,8,2.99
+70126,2025-03-06 00:48:42.000,team,pending,Town 021,pia.1125@example.com,7.59,4,0.87
+70127,2025-03-06 00:58:36.000,team,active,Riga,finn.1126@example.com,449.47,9,64.67
+70128,2025-03-06 02:27:16.000,team,closed,Town 029,nora.1127@example.com,12.93,5,1.24
+70129,2025-03-06 03:11:54.000,free,active,Siena,ana.1128@example.com,34.92,7,0.86
+70130,2025-03-06 04:37:09.000,free,active,Town 115,pia.1034@example.com,16.85,5,1.84
+70131,2025-03-06 04:57:36.000,pro,closed,Town 140,lena.1130@example.com,13.33,5,1.52
+70132,2025-03-06 06:01:34.000,free,active,Kosice,sam.1131@example.com,18.23,5,0.16
+70133,2025-03-06 06:59:05.000,pro,active,Town 133,gus.1132@example.com,57.43,2,7.39
+70134,2025-03-06 08:08:16.000,shop,closed,Porto,dan.1133@example.com,49.89,1,4.01
+70135,2025-03-06 09:19:50.000,free,closed,Leiden,ivo.1134@example.com,37.09,3,3.97
+70136,2025-03-06 09:44:56.000,free,paused,Cork,jade.1008@example.com,2.71,8,0.00
+70137,2025-03-06 11:14:25.000,team,active,Graz,cleo.1136@example.com,301.78,1,57.69
+70138,2025-03-06 12:20:24.000,free,closed,Town 090,ana.1137@example.com,21.16,4,3.77
+70139,2025-03-06 12:32:36.000,free,closed,Town 050,sam.1138@example.com,4.64,2,1.13
+70140,2025-03-06 13:52:19.000,free,closed,Town 003,ben.1139@example.com,51.12,2,10.02
+70141,2025-03-06 14:54:31.000,free,pending,Lyon,kai.1140@example.com,13.05,2,2.90
+70142,2025-03-06 15:33:54.000,team,active,Town 112,nora.1141@example.com,72.33,5,4.11
+70143,2025-03-06 16:26:39.000,free,closed,Bari,gus.1142@example.com,3.08,11,0.00
+70144,2025-03-06 17:34:39.000,free,pending,Malmo,jade.1143@example.com,43.42,3,5.54
+70145,2025-03-06 18:50:20.000,free,closed,Pecs,eva.1144@example.com,35.26,3,4.33
+70146,2025-03-06 19:53:32.000,team,active,Gent,gus.1145@example.com,40.19,2,5.30
+70147,2025-03-06 20:13:22.000,pro,paused,Tartu,pia.1146@example.com,121.18,13,2.54
+70148,2025-03-06 21:55:08.000,free,active,Town 091,quin.1147@example.com,41.97,8,7.15
+70149,2025-03-06 22:30:50.000,pro,paused,Turku,quin.1148@example.com,267.74,1,33.59
+70150,2025-03-06 23:13:51.000,free,closed,,gus.1149@example.com,15.70,1,4.25
+70151,2025-03-07 00:23:56.000,free,paused,Turku,ivo.1150@example.com,26.64,1,1.70
+70152,2025-03-07 01:43:15.000,pro,active,Lyon,nora.1151@example.com,14.77,1,0.00
+70153,2025-03-07 02:22:33.000,free,paused,Town 144,milo.1152@example.com,21.79,9,0.68
+70154,2025-03-07 03:21:37.000,team,active,Aarhus,gus.1153@example.com,58.65,5,10.98
+70155,2025-03-07 04:33:37.000,free,paused,Town 010,ivo.1154@example.com,60.72,1,0.19
+70156,2025-03-07 04:56:18.000,pro,closed,Porto,finn.1155@example.com,119.54,1,12.53
+70157,2025-03-07 06:22:02.000,free,closed,Malmo,ivo.1156@example.com,18.32,3,2.73
+70158,2025-03-07 07:27:35.000,free,closed,Town 117,pia.1157@example.com,7.72,3,0.84
+70159,2025-03-07 08:20:46.000,pro,closed,Brno,ivo.1158@example.com,23.67,1,4.65
+70160,2025-03-07 09:02:09.000,pro,active,Kosice,quin.1159@example.com,66.68,2,8.45
+70161,2025-03-07 10:22:06.000,free,active,Town 132,pia.1160@example.com,15.26,2,2.42
+70162,2025-03-07 11:01:37.000,shop,closed,Riga,nora.1161@example.com,173.76,6,23.09
+70163,2025-03-07 11:50:51.000,team,active,Aarhus,kai.1162@example.com,376.23,2,40.50
+70164,2025-03-07 12:38:41.000,pro,active,Graz,tara.1163@example.com,169.85,8,0.00
+70165,2025-03-07 13:29:38.000,free,active,Utrecht,nora.1164@example.com,5.42,2,0.45
+70166,2025-03-07 14:47:58.000,pro,pending,Aarhus,quin.1165@example.com,15.86,11,2.67
+70167,2025-03-07 15:51:38.000,shop,active,Town 087,cleo.1166@example.com,164.05,3,4.78
+70168,2025-03-07 16:39:19.000,team,active,Town 130,finn.1167@example.com,11.67,2,0.00
+70169,2025-03-07 17:55:22.000,pro,closed,Porto,sam.1000@example.com,26.36,6,5.24
+70170,2025-03-07 19:00:00.000,free,closed,Utrecht,rosa.1169@example.com,10.34,1,1.00
+70171,2025-03-07 19:46:46.000,free,closed,Aarhus,nora.1170@example.com,20.39,2,2.41
+70172,2025-03-07 20:33:45.000,free,closed,Turku,cleo.1171@example.com,9.53,7,2.44
+70173,2025-03-07 21:10:11.000,pro,closed,Brno,finn.1172@example.com,19.28,3,6.65
+70174,2025-03-07 22:38:37.000,free,closed,Leiden,pia.1173@example.com,132.11,2,0.63
+70175,2025-03-07 23:22:14.000,pro,active,Utrecht,cleo.1174@example.com,124.37,2,11.24
+70176,2025-03-08 00:23:30.000,free,closed,Lyon,eva.1175@example.com,34.90,2,6.49
+70177,2025-03-08 01:13:59.000,free,closed,Riga,gus.1176@example.com,12.91,4,4.06
+70178,2025-03-08 02:13:00.000,pro,pending,Basel,quin.1177@example.com,72.23,3,6.87
+70179,2025-03-08 03:19:04.000,free,active,,finn.1178@example.com,20.27,1,2.63
+70180,2025-03-08 04:24:33.000,shop,closed,Malmo,milo.1179@example.com,87.96,7,16.64
+70181,2025-03-08 04:57:01.000,free,closed,Basel,dan.1123@example.com,18.35,1,3.33
+70182,2025-03-08 06:27:10.000,team,closed,Riga,gus.1181@example.com,73.86,3,13.04
+70183,2025-03-08 07:21:44.000,free,active,Town 065,sam.1182@example.com,17.54,2,0.20
+70184,2025-03-08 08:20:44.000,pro,active,Town 028,lena.1183@example.com,44.94,5,6.81
+70185,2025-03-08 08:57:35.000,pro,closed,Town 108,quin.1184@example.com,39.33,1,2.68
+70186,2025-03-08 10:05:14.000,team,active,Town 032,rosa.1185@example.com,65.91,3,5.17
+70187,2025-03-08 10:37:39.000,free,closed,Gent,pia.1186@example.com,12.64,2,1.40
+70188,2025-03-08 11:55:11.000,team,closed,Town 036,dan.1187@example.com,14.34,3,0.57
+70189,2025-03-08 12:56:31.000,free,closed,Basel,ivo.1188@example.com,15.33,1,2.05
+70190,2025-03-08 14:05:15.000,free,closed,,pia.1189@example.com,71.06,1,8.15
+70191,2025-03-08 14:53:38.000,pro,closed,Lyon,jade.1190@example.com,8.86,1,0.00
+70192,2025-03-08 15:23:29.000,free,paused,Town 075,quin.1191@example.com,65.63,6,6.92
+70193,2025-03-08 16:41:30.000,free,closed,Town 081,lena.1192@example.com,26.88,5,3.97
+70194,2025-03-08 18:04:58.000,pro,pending,Town 126,jade.1193@example.com,14.66,1,0.60
+70195,2025-03-08 18:41:48.000,free,refunded,Town 122,ana.1194@example.com,69.15,1,1.41
+70196,2025-03-08 19:15:46.000,pro,active,Town 016,finn.1195@example.com,73.73,3,4.62
+70197,2025-03-08 20:22:56.000,pro,closed,Kosice,eva.1196@example.com,560.67,1,75.24
+70198,2025-03-08 21:48:47.000,team,closed,Basel,jade.1197@example.com,162.60,1,22.67
+70199,2025-03-08 22:51:59.000,free,closed,Utrecht,quin.1198@example.com,19.23,11,2.40
+70200,2025-03-08 23:10:03.000,free,pending,Turku,pia.1199@example.com,21.11,4,5.48
+70201,2025-03-09 00:38:41.000,free,pending,Kosice,quin.1200@example.com,12.42,4,0.00
+70202,2025-03-09 01:44:25.000,pro,active,Town 049,eva.1201@example.com,17.03,1,3.88
+70203,2025-03-09 02:09:44.000,pro,closed,Town 109,gus.1202@example.com,5.73,5,0.00
+70204,2025-03-09 03:39:15.000,free,paused,Basel,lena.1203@example.com,17.08,3,2.30
+70205,2025-03-09 03:58:06.000,free,pending,Split,ana.1204@example.com,,1,4.09
+70206,2025-03-09 05:00:38.000,free,active,Riga,ivo.1205@example.com,4.08,1,0.00
+70207,2025-03-09 05:55:54.000,pro,active,Town 009,tara.1206@example.com,18.53,2,4.30
+70208,2025-03-09 07:24:54.000,pro,closed,Gent,tara.1207@example.com,80.95,3,6.53
+70209,2025-03-09 08:04:56.000,free,closed,Bilbao,tara.1208@example.com,30.85,1,3.32
+70210,2025-03-09 08:56:17.000,free,active,Bari,ivo.1150@example.com,25.96,3,0.13
+70211,2025-03-09 09:55:13.000,free,pending,Town 018,lena.1210@example.com,4.36,2,0.00
+70212,2025-03-09 10:56:37.000,team,active,Town 123,hana.1211@example.com,127.53,4,10.31
+70213,2025-03-09 11:58:14.000,pro,paused,Town 150,jade.1212@example.com,44.23,1,3.64
+70214,2025-03-09 12:34:15.000,pro,closed,Kosice,nora.1213@example.com,29.97,1,2.05
+70215,2025-03-09 14:03:42.000,free,paused,Brno,milo.1214@example.com,2.43,1,1.14
+70216,2025-03-09 14:27:52.000,free,active,Leiden,gus.1215@example.com,14.95,1,3.09
+70217,2025-03-09 15:23:26.000,team,active,Bilbao,ben.1216@example.com,233.36,2,44.96
+70218,2025-03-09 16:20:07.000,free,pending,Bilbao,kai.1217@example.com,20.04,6,1.68
+70219,2025-03-09 17:41:29.000,pro,closed,Utrecht,sam.1218@example.com,20.23,5,5.29
+70220,2025-03-09 18:35:30.000,team,paused,Town 116,quin.1219@example.com,118.19,4,18.01
+70221,2025-03-09 19:36:44.000,free,refunded,Graz,dan.1220@example.com,53.92,9,4.60
+70222,2025-03-09 20:19:47.000,free,pending,Town 041,hana.1221@example.com,2.83,7,1.29
+70223,2025-03-09 21:21:40.000,free,paused,Lyon,milo.1222@example.com,11.76,8,0.00
+70224,2025-03-09 22:49:39.000,team,pending,Lyon,hana.1223@example.com,41.90,7,5.23
+70225,2025-03-09 23:41:16.000,free,closed,Town 068,jade.1224@example.com,15.00,1,3.37
+70226,2025-03-10 00:40:47.000,pro,closed,Gent,ben.1225@example.com,65.25,16,0.94
+70227,2025-03-10 00:59:16.000,free,closed,Town 034,lena.1226@example.com,29.60,2,5.96
+70228,2025-03-10 02:44:06.000,pro,pending,Town 008,ana.1227@example.com,142.42,1,0.99
+70229,2025-03-10 03:14:24.000,free,pending,Tartu,ana.1228@example.com,34.70,3,2.84
+70230,2025-03-10 04:14:32.000,pro,refunded,Gent,hana.1229@example.com,41.00,1,0.00
+70231,2025-03-10 05:22:43.000,free,closed,Basel,ben.1230@example.com,8.79,13,0.00
+70232,2025-03-10 06:34:35.000,free,closed,Pecs,milo.1231@example.com,67.96,1,4.98
+70233,2025-03-10 07:00:35.000,team,active,Brno,cleo.1232@example.com,189.22,4,10.09
+70234,2025-03-10 08:24:54.000,pro,active,,pia.1233@example.com,11.82,3,1.63
+70235,2025-03-10 09:04:15.000,free,paused,Aarhus,kai.1234@example.com,89.78,5,5.88
+70236,2025-03-10 10:08:18.000,team,active,Leiden,quin.1235@example.com,46.15,4,2.17
+70237,2025-03-10 11:18:46.000,pro,closed,Town 011,nora.1236@example.com,68.06,2,11.54
+70238,2025-03-10 12:06:47.000,free,closed,Riga,dan.1237@example.com,6.09,1,1.36
+70239,2025-03-10 12:53:50.000,pro,active,Basel,ivo.1238@example.com,87.54,1,12.69
+70240,2025-03-10 13:45:08.000,free,closed,Kosice,cleo.1239@example.com,24.63,2,1.72
+70241,2025-03-10 14:54:12.000,free,closed,Town 075,tara.1240@example.com,25.48,8,0.00
+70242,2025-03-10 16:10:11.000,pro,closed,Bilbao,otto.1241@example.com,18.53,5,1.35
+70243,2025-03-10 16:59:40.000,pro,active,Pecs,cleo.1242@example.com,15.27,4,2.90
+70244,2025-03-10 17:44:13.000,pro,closed,Utrecht,otto.1243@example.com,75.73,1,2.05
+70245,2025-03-10 18:29:07.000,pro,active,Town 051,ben.1244@example.com,9.29,2,0.00
+70246,2025-03-10 19:54:46.000,free,closed,Lyon,quin.1245@example.com,16.83,3,3.02
+70247,2025-03-10 20:38:17.000,team,closed,Riga,ivo.1246@example.com,60.14,9,8.64
+70248,2025-03-10 21:55:39.000,pro,closed,Town 087,rosa.1247@example.com,19.57,10,1.14
+70249,2025-03-10 22:07:12.000,free,closed,Gent,sam.1248@example.com,8.22,1,0.00
+70250,2025-03-10 23:46:02.000,free,closed,Town 018,ana.1249@example.com,55.93,4,6.65
+70251,2025-03-11 00:20:07.000,free,active,Gent,gus.1250@example.com,30.41,1,1.91
+70252,2025-03-11 01:44:25.000,pro,closed,Bari,jade.1251@example.com,49.96,4,0.04
+70253,2025-03-11 02:12:48.000,free,active,Brno,gus.1101@example.com,28.57,1,1.88
+70254,2025-03-11 03:05:21.000,pro,closed,Porto,gus.1253@example.com,480.13,2,71.97
+70255,2025-03-11 04:24:17.000,free,closed,Malmo,cleo.1254@example.com,25.28,8,4.54
+70256,2025-03-11 05:08:28.000,free,active,Lyon,jade.1255@example.com,42.37,5,1.93
+70257,2025-03-11 06:05:57.000,free,paused,Utrecht,milo.1256@example.com,13.96,4,0.46
+70258,2025-03-11 07:22:39.000,free,closed,Town 041,cleo.1257@example.com,7.01,1,2.64
+70259,2025-03-11 07:57:05.000,free,closed,Utrecht,finn.1258@example.com,13.79,2,1.35
+70260,2025-03-11 08:47:04.000,free,paused,Brno,jade.1251@example.com,95.76,5,2.55
+70261,2025-03-11 09:47:41.000,free,paused,Town 108,jade.1260@example.com,11.37,1,1.44
+70262,2025-03-11 11:08:37.000,team,pending,Town 018,ben.1261@example.com,104.93,1,18.45
+70263,2025-03-11 12:11:36.000,free,closed,Town 105,hana.1211@example.com,18.98,2,2.97
+70264,2025-03-11 12:42:19.000,free,active,Town 017,pia.1263@example.com,58.99,3,1.17
+70265,2025-03-11 14:09:04.000,free,paused,Town 023,sam.1264@example.com,70.21,1,14.95
+70266,2025-03-11 14:44:40.000,free,paused,Town 151,quin.1265@example.com,8.32,1,5.25
+70267,2025-03-11 15:38:48.000,shop,paused,Gent,pia.1266@example.com,13.59,4,0.00
+70268,2025-03-11 17:01:59.000,team,paused,Riga,kai.1267@example.com,23.43,2,0.05
+70269,2025-03-11 17:24:21.000,pro,active,Kosice,cleo.1268@example.com,13.96,1,3.06
+70270,2025-03-11 19:02:16.000,pro,active,Brno,ben.1269@example.com,9.92,1,2.58
+70271,2025-03-11 19:35:59.000,pro,pending,Town 078,quin.1270@example.com,63.60,2,0.00
+70272,2025-03-11 20:21:34.000,free,pending,Split,rosa.1271@example.com,15.31,5,0.00
+70273,2025-03-11 21:35:36.000,free,active,Split,milo.1272@example.com,96.74,3,12.34
+70274,2025-03-11 22:06:01.000,free,pending,Town 030,quin.1273@example.com,62.95,2,0.19
+70275,2025-03-11 23:20:55.000,free,closed,Town 130,sam.1274@example.com,10.79,3,0.00
+70276,2025-03-12 00:27:49.000,team,closed,Town 097,lena.1275@example.com,53.73,6,7.40
+70277,2025-03-12 01:21:18.000,free,closed,Town 015,finn.1276@example.com,7.23,5,0.00
+70278,2025-03-12 02:42:32.000,free,closed,Town 121,otto.1277@example.com,5.20,5,1.79
+70279,2025-03-12 03:00:28.000,free,pending,Aarhus,kai.1278@example.com,39.19,6,3.56
+70280,2025-03-12 03:55:37.000,free,closed,Town 101,dan.1279@example.com,16.21,3,3.72
+70281,2025-03-12 05:12:33.000,free,refunded,Town 140,nora.1280@example.com,39.97,1,3.74
+70282,2025-03-12 06:32:50.000,free,paused,Bilbao,kai.1281@example.com,12.36,3,2.43
+70283,2025-03-12 07:02:54.000,free,closed,Pecs,pia.1125@example.com,7.34,6,0.44
+70284,2025-03-12 07:49:50.000,free,closed,Town 061,ben.1283@example.com,16.59,1,0.00
+70285,2025-03-12 09:26:26.000,free,active,Graz,quin.1284@example.com,16.29,4,4.20
+70286,2025-03-12 09:41:22.000,free,closed,Turku,ana.1285@example.com,3.49,12,1.08
+70287,2025-03-12 11:14:15.000,free,closed,Town 028,kai.1286@example.com,59.76,6,2.96
+70288,2025-03-12 12:10:37.000,pro,active,Cork,nora.1287@example.com,7.81,1,3.26
+70289,2025-03-12 13:08:59.000,pro,closed,Town 014,kai.1288@example.com,29.66,2,4.79
+70290,2025-03-12 14:14:45.000,pro,active,Gent,gus.1289@example.com,298.63,5,45.86
+70291,2025-03-12 14:42:07.000,free,active,Town 075,tara.1290@example.com,,6,1.90
+70292,2025-03-12 16:04:37.000,pro,closed,Cork,lena.1291@example.com,40.59,7,6.95
+70293,2025-03-12 16:50:15.000,shop,closed,Bari,pia.1292@example.com,974.15,6,24.80
+70294,2025-03-12 17:24:13.000,pro,active,Gent,gus.1293@example.com,24.79,4,0.00
+70295,2025-03-12 18:44:12.000,free,closed,Leiden,jade.1045@example.com,13.47,1,0.97
+70296,2025-03-12 19:54:38.000,pro,pending,,lena.1295@example.com,31.81,1,3.38
+70297,2025-03-12 20:49:34.000,team,active,Town 017,pia.1296@example.com,146.17,4,15.63
+70298,2025-03-12 21:39:24.000,pro,closed,Town 153,hana.1297@example.com,163.74,5,21.27
+70299,2025-03-12 22:21:21.000,free,pending,Lyon,hana.1298@example.com,190.83,3,20.69
+70300,2025-03-12 23:30:38.000,free,closed,Tartu,dan.1299@example.com,36.25,1,8.22
+70301,2025-03-13 00:26:03.000,free,closed,Graz,tara.1300@example.com,24.85,3,0.47
+70302,2025-03-13 01:43:23.000,free,active,Cork,otto.1301@example.com,26.91,13,5.57
+70303,2025-03-13 02:01:05.000,pro,active,Graz,dan.1302@example.com,88.49,3,10.84
+70304,2025-03-13 03:15:39.000,shop,closed,Porto,tara.1303@example.com,134.84,3,7.13
+70305,2025-03-13 03:55:50.000,free,paused,Town 007,nora.1304@example.com,20.01,1,0.06
+70306,2025-03-13 05:08:30.000,free,closed,Cork,pia.1305@example.com,20.86,1,0.00
+70307,2025-03-13 06:13:45.000,pro,closed,Basel,hana.1306@example.com,177.02,6,9.40
+70308,2025-03-13 07:26:00.000,free,closed,Kosice,rosa.1307@example.com,19.32,5,5.79
+70309,2025-03-13 08:25:01.000,free,closed,Town 003,dan.1308@example.com,33.51,4,4.94
+70310,2025-03-13 09:05:05.000,free,closed,Town 023,ivo.1309@example.com,6.14,1,0.00
+70311,2025-03-13 10:02:42.000,free,closed,,eva.1310@example.com,4.02,7,0.00
+70312,2025-03-13 11:04:19.000,free,pending,Riga,otto.1311@example.com,139.38,2,5.54
+70313,2025-03-13 11:57:41.000,free,closed,Basel,ana.1312@example.com,22.42,4,0.92
+70314,2025-03-13 12:46:45.000,free,closed,Porto,sam.1313@example.com,13.21,9,2.20
+70315,2025-03-13 13:50:39.000,free,active,Basel,lena.1314@example.com,37.77,1,7.66
+70316,2025-03-13 14:26:03.000,free,active,Town 098,pia.1315@example.com,17.82,2,1.19
+70317,2025-03-13 15:53:51.000,pro,active,Utrecht,dan.1316@example.com,4.72,1,0.50
+70318,2025-03-13 16:37:21.000,free,closed,Bilbao,hana.1317@example.com,8.99,8,0.78
+70319,2025-03-13 17:20:53.000,pro,active,Cork,dan.1318@example.com,88.88,4,1.91
+70320,2025-03-13 18:45:19.000,team,active,Basel,pia.1319@example.com,38.51,3,0.30
+70321,2025-03-13 19:44:06.000,team,active,Brno,eva.1320@example.com,51.98,5,8.23
+70322,2025-03-13 20:34:42.000,team,pending,,cleo.1321@example.com,11.32,6,1.60
+70323,2025-03-13 21:28:38.000,pro,closed,Lyon,finn.1258@example.com,50.77,3,11.77
+70324,2025-03-13 22:47:12.000,free,closed,Malmo,hana.1323@example.com,94.51,2,13.01
+70325,2025-03-13 23:41:12.000,free,paused,Lyon,tara.1324@example.com,5.25,1,0.67
+70326,2025-03-14 00:28:24.000,free,pending,Town 034,ben.1325@example.com,30.22,5,2.90
+70327,2025-03-14 01:36:31.000,team,closed,Split,dan.1326@example.com,,2,35.17
+70328,2025-03-14 02:07:09.000,free,closed,Malmo,quin.1327@example.com,7.01,4,0.00
+70329,2025-03-14 03:28:25.000,pro,closed,Split,ivo.1328@example.com,23.74,6,2.12
+70330,2025-03-14 03:54:17.000,pro,active,Bilbao,cleo.1254@example.com,18.18,2,3.32
+70331,2025-03-14 05:03:53.000,pro,closed,Town 138,hana.1330@example.com,15.28,2,4.76
+70332,2025-03-14 06:29:16.000,free,pending,Aarhus,nora.1331@example.com,9.10,3,0.00
+70333,2025-03-14 07:13:02.000,free,closed,Lyon,milo.1332@example.com,3.13,4,3.20
+70334,2025-03-14 08:28:55.000,pro,refunded,Malmo,cleo.1333@example.com,9.39,1,0.00
+70335,2025-03-14 09:14:54.000,pro,active,Graz,cleo.1334@example.com,43.69,4,8.50
+70336,2025-03-14 09:37:19.000,free,closed,Town 050,quin.1335@example.com,11.10,2,3.07
+70337,2025-03-14 10:51:37.000,free,closed,Porto,kai.1336@example.com,9.55,3,1.56
+70338,2025-03-14 11:41:42.000,team,active,Lyon,pia.1337@example.com,216.83,5,35.43
+70339,2025-03-14 12:44:35.000,pro,closed,Leiden,sam.1313@example.com,67.69,3,9.87
+70340,2025-03-14 13:49:03.000,team,closed,Lyon,otto.1339@example.com,14.27,4,0.00
+70341,2025-03-14 14:34:44.000,free,closed,Town 079,jade.1340@example.com,65.25,3,2.68
+70342,2025-03-14 16:04:34.000,free,closed,Turku,lena.1341@example.com,11.51,4,0.00
+70343,2025-03-14 16:49:03.000,pro,closed,Town 131,pia.1342@example.com,117.91,5,16.50
+70344,2025-03-14 17:38:16.000,pro,closed,Town 022,ben.1343@example.com,203.04,4,0.00
+70345,2025-03-14 18:59:17.000,free,pending,Bilbao,milo.1344@example.com,10.76,8,0.00
+70346,2025-03-14 19:48:10.000,free,paused,Utrecht,hana.1345@example.com,39.47,1,4.18
+70347,2025-03-14 20:47:16.000,free,closed,Town 098,tara.1346@example.com,33.78,5,2.71
+70348,2025-03-14 21:40:43.000,free,pending,Brno,eva.1347@example.com,70.62,6,9.33
+70349,2025-03-14 22:49:49.000,pro,closed,Brno,ana.1137@example.com,8.38,6,0.00
+70350,2025-03-14 23:20:33.000,free,closed,Riga,hana.1349@example.com,80.37,3,14.83
+70351,2025-03-15 00:43:58.000,free,refunded,Town 038,kai.1350@example.com,4.44,2,2.68
+70352,2025-03-15 01:21:10.000,free,paused,Town 035,rosa.1351@example.com,15.03,2,0.64
+70353,2025-03-15 02:26:43.000,shop,pending,Bilbao,dan.1352@example.com,97.05,1,1.62
+70354,2025-03-15 02:56:23.000,free,pending,Malmo,jade.1353@example.com,4.69,2,0.00
+70355,2025-03-15 04:14:26.000,pro,pending,Aarhus,ana.1354@example.com,132.75,2,23.94
+70356,2025-03-15 05:35:30.000,free,active,Kosice,eva.1355@example.com,12.10,5,1.15
+70357,2025-03-15 06:00:46.000,shop,active,Basel,nora.1356@example.com,235.54,2,48.50
+70358,2025-03-15 07:18:23.000,team,refunded,,tara.1357@example.com,5497.06,1,998.86
+70359,2025-03-15 08:18:26.000,shop,closed,Porto,ana.1358@example.com,528.99,1,47.22
+70360,2025-03-15 08:48:56.000,pro,closed,Kosice,tara.1359@example.com,26.74,3,0.00
+70361,2025-03-15 09:36:23.000,free,pending,Brno,finn.1360@example.com,19.29,4,1.35
+70362,2025-03-15 11:05:09.000,team,active,Pecs,ana.1361@example.com,48.38,4,1.60
+70363,2025-03-15 12:02:36.000,free,active,Town 086,gus.1362@example.com,23.86,2,6.03
+70364,2025-03-15 12:59:12.000,free,closed,Turku,pia.1363@example.com,45.00,1,2.50
+70365,2025-03-15 13:58:36.000,pro,active,Brno,cleo.1364@example.com,20.88,4,2.44
+70366,2025-03-15 14:34:23.000,pro,pending,Lyon,pia.1365@example.com,19.03,2,2.81
+70367,2025-03-15 15:59:26.000,team,active,Town 037,milo.1366@example.com,101.19,9,9.18
+70368,2025-03-15 16:46:40.000,team,closed,Lyon,otto.1367@example.com,27.84,3,5.21
+70369,2025-03-15 18:00:26.000,pro,closed,Siena,ivo.1368@example.com,267.97,3,0.93
+70370,2025-03-15 18:37:05.000,free,paused,Riga,ben.1369@example.com,17.19,2,0.00
+70371,2025-03-15 20:01:09.000,free,pending,Graz,gus.1370@example.com,56.03,3,8.38
+70372,2025-03-15 20:21:51.000,pro,closed,Graz,ana.1371@example.com,21.83,1,2.90
+70373,2025-03-15 21:31:38.000,team,pending,Turku,milo.1372@example.com,,4,6.08
+70374,2025-03-15 22:16:06.000,free,pending,Town 015,ben.1373@example.com,,2,0.00
+70375,2025-03-15 23:45:38.000,free,active,Bari,rosa.1374@example.com,5.61,4,0.38
+70376,2025-03-16 00:47:54.000,pro,pending,Town 092,sam.1375@example.com,15.31,3,4.51
+70377,2025-03-16 01:08:36.000,free,pending,Gent,ana.1376@example.com,82.61,1,9.96
+70378,2025-03-16 02:06:01.000,pro,pending,Split,pia.1377@example.com,206.33,3,36.37
+70379,2025-03-16 03:32:50.000,pro,active,Town 022,milo.1378@example.com,41.46,4,2.85
+70380,2025-03-16 04:40:15.000,pro,active,Tartu,cleo.1379@example.com,28.51,9,4.69
+70381,2025-03-16 05:17:07.000,shop,closed,Town 071,milo.1380@example.com,57.63,6,7.23
+70382,2025-03-16 06:05:45.000,free,active,Town 033,hana.1381@example.com,,1,4.43
+70383,2025-03-16 06:45:32.000,free,closed,Graz,tara.1382@example.com,22.30,1,2.98
+70384,2025-03-16 08:03:45.000,free,closed,Town 121,ivo.1383@example.com,32.90,11,4.52
+70385,2025-03-16 09:21:27.000,free,active,Town 113,pia.1384@example.com,30.22,2,2.84
+70386,2025-03-16 09:49:22.000,free,closed,Utrecht,eva.1385@example.com,44.56,1,3.43
+70387,2025-03-16 11:13:50.000,free,closed,Town 094,eva.1386@example.com,7.97,1,1.24
+70388,2025-03-16 11:52:53.000,free,closed,Town 116,lena.1387@example.com,1.83,4,0.48
+70389,2025-03-16 12:41:39.000,pro,closed,Brno,nora.1388@example.com,159.74,1,26.85
+70390,2025-03-16 14:12:04.000,free,active,Town 049,ana.1389@example.com,13.58,7,5.93
+70391,2025-03-16 14:59:10.000,pro,closed,Town 136,dan.1107@example.com,393.88,1,45.88
+70392,2025-03-16 15:56:47.000,free,active,Lyon,nora.1391@example.com,64.27,2,10.10
+70393,2025-03-16 16:21:03.000,free,refunded,Riga,rosa.1392@example.com,80.67,1,4.95
+70394,2025-03-16 17:24:20.000,pro,paused,Malmo,rosa.1393@example.com,14.75,1,0.45
+70395,2025-03-16 18:14:47.000,free,pending,Graz,nora.1394@example.com,7.53,6,2.88
+70396,2025-03-16 19:46:20.000,free,pending,Cork,kai.1395@example.com,18.47,1,1.51
+70397,2025-03-16 20:40:06.000,free,active,Pecs,quin.1396@example.com,10.46,6,1.75
+70398,2025-03-16 21:17:53.000,team,paused,Porto,gus.1397@example.com,39.30,4,0.66
+70399,2025-03-16 22:36:41.000,free,paused,Turku,jade.1398@example.com,44.39,1,3.51
+70400,2025-03-16 23:49:23.000,pro,closed,Porto,dan.1399@example.com,14.73,8,3.18
+70401,2025-03-17 00:30:34.000,free,closed,Tartu,nora.1400@example.com,52.05,12,2.11
+70402,2025-03-17 01:46:25.000,free,closed,Porto,ivo.1401@example.com,7.39,1,3.33
+70403,2025-03-17 02:25:05.000,free,closed,Pecs,eva.1402@example.com,11.82,1,0.00
+70404,2025-03-17 03:03:14.000,free,pending,Malmo,rosa.1403@example.com,43.47,9,3.42
+70405,2025-03-17 04:03:49.000,free,active,Bilbao,rosa.1404@example.com,9.84,3,0.26
+70406,2025-03-17 05:33:20.000,pro,closed,Split,otto.1405@example.com,56.86,3,2.49
+70407,2025-03-17 06:05:25.000,free,closed,Town 065,gus.1406@example.com,13.90,1,0.00
+70408,2025-03-17 07:27:51.000,free,paused,Town 110,lena.1407@example.com,13.64,1,1.50
+70409,2025-03-17 08:16:37.000,team,pending,Brno,finn.1408@example.com,27.65,4,5.06
+70410,2025-03-17 09:07:04.000,pro,closed,Bari,finn.1409@example.com,36.41,1,1.69
+70411,2025-03-17 09:39:40.000,pro,active,Basel,ivo.1410@example.com,17.67,1,1.94
+70412,2025-03-17 10:59:29.000,free,paused,Bilbao,tara.1411@example.com,15.62,1,0.00
+70413,2025-03-17 12:19:32.000,free,closed,Leiden,sam.1412@example.com,9.34,1,2.32
+70414,2025-03-17 12:50:03.000,pro,pending,Brno,hana.1413@example.com,24.82,4,1.29
+70415,2025-03-17 14:03:57.000,free,closed,Town 122,ana.1358@example.com,10.65,6,1.90
+70416,2025-03-17 14:50:26.000,free,paused,Split,cleo.1415@example.com,8.48,8,3.13
+70417,2025-03-17 15:21:55.000,pro,active,Basel,finn.1416@example.com,121.14,3,6.42
+70418,2025-03-17 16:45:39.000,free,paused,Utrecht,cleo.1417@example.com,5.59,13,0.00
+70419,2025-03-17 17:26:11.000,free,active,Cork,lena.1418@example.com,18.27,3,1.44
+70420,2025-03-17 18:32:02.000,free,closed,Town 042,ben.1419@example.com,35.99,4,3.77
+70421,2025-03-17 19:44:14.000,free,active,Cork,quin.1420@example.com,44.44,2,6.45
+70422,2025-03-17 20:18:44.000,team,active,Bari,gus.1421@example.com,19.10,1,1.10
+70423,2025-03-17 21:29:01.000,pro,closed,Town 126,ben.1422@example.com,34.28,9,6.08
+70424,2025-03-17 22:54:30.000,free,closed,Town 045,ana.1423@example.com,145.81,4,15.85
+70425,2025-03-17 23:14:51.000,free,closed,Siena,cleo.1424@example.com,21.54,4,2.72
+70426,2025-03-18 00:20:31.000,team,pending,Town 112,rosa.1425@example.com,368.71,1,67.00
+70427,2025-03-18 01:35:17.000,pro,active,Town 036,milo.1426@example.com,57.66,1,6.98
+70428,2025-03-18 02:30:02.000,free,closed,Porto,lena.1427@example.com,7.33,5,1.50
+70429,2025-03-18 03:41:07.000,free,closed,Tartu,milo.1428@example.com,46.27,11,4.06
+70430,2025-03-18 04:03:54.000,team,active,Turku,dan.1429@example.com,27.38,2,0.17
+70431,2025-03-18 05:08:39.000,free,paused,Utrecht,eva.1430@example.com,14.94,11,0.43
+70432,2025-03-18 06:17:29.000,pro,paused,Town 111,nora.1431@example.com,122.29,2,9.61
+70433,2025-03-18 06:50:00.000,free,paused,Town 041,otto.1432@example.com,8.91,7,0.00
+70434,2025-03-18 08:24:54.000,pro,closed,Malmo,sam.1433@example.com,69.50,12,3.41
+70435,2025-03-18 08:59:21.000,free,closed,Town 025,ben.1434@example.com,22.43,1,1.78
+70436,2025-03-18 09:36:00.000,free,pending,Brno,dan.1435@example.com,19.01,2,0.00
+70437,2025-03-18 10:35:10.000,free,closed,Riga,milo.1436@example.com,21.35,5,4.43
+70438,2025-03-18 12:11:07.000,shop,closed,Town 070,nora.1437@example.com,116.62,7,23.68
+70439,2025-03-18 13:03:31.000,free,closed,Pecs,otto.1339@example.com,10.03,7,0.94
+70440,2025-03-18 14:09:47.000,team,pending,Riga,ana.1439@example.com,22.20,1,1.83
+70441,2025-03-18 14:29:23.000,free,closed,Utrecht,cleo.1440@example.com,,4,0.71
+70442,2025-03-18 15:33:51.000,pro,closed,Pecs,otto.1441@example.com,20.02,1,7.61
+70443,2025-03-18 16:41:09.000,pro,active,Town 100,dan.1442@example.com,12.97,1,0.00
+70444,2025-03-18 17:58:24.000,free,closed,Cork,hana.1443@example.com,20.53,4,3.43
+70445,2025-03-18 18:54:24.000,pro,active,Turku,ana.1444@example.com,64.09,1,5.13
+70446,2025-03-18 19:55:34.000,free,paused,Siena,nora.1445@example.com,5.22,3,1.74
+70447,2025-03-18 20:46:40.000,team,active,Turku,gus.1446@example.com,18.45,1,0.36
+70448,2025-03-18 21:26:25.000,pro,active,Split,dan.1447@example.com,65.14,3,4.90
+70449,2025-03-18 22:53:55.000,free,closed,Aarhus,hana.1448@example.com,196.66,3,7.80
+70450,2025-03-18 23:39:47.000,team,closed,Town 003,finn.1449@example.com,27.08,1,5.29
+70451,2025-03-19 00:20:30.000,team,pending,Aarhus,gus.1450@example.com,188.66,4,20.81
+70452,2025-03-19 01:41:59.000,free,closed,Aarhus,eva.1451@example.com,97.69,6,4.13
+70453,2025-03-19 02:00:23.000,team,active,Basel,otto.1452@example.com,30.61,6,5.37
+70454,2025-03-19 03:38:30.000,free,closed,Leiden,dan.1453@example.com,10.39,6,1.89
+70455,2025-03-19 04:10:06.000,free,closed,Lyon,otto.1454@example.com,,10,6.21
+70456,2025-03-19 05:05:16.000,free,closed,Pecs,hana.1455@example.com,9.34,1,1.91
+70457,2025-03-19 06:25:56.000,free,active,Tartu,eva.1456@example.com,43.45,1,7.52
+70458,2025-03-19 07:28:30.000,team,active,Gent,kai.1457@example.com,222.24,1,33.57
+70459,2025-03-19 08:24:52.000,free,active,Town 134,sam.1458@example.com,14.75,1,2.68
+70460,2025-03-19 09:26:36.000,free,closed,Bilbao,otto.1459@example.com,13.25,1,1.23
+70461,2025-03-19 09:40:35.000,pro,closed,Town 105,hana.1460@example.com,124.85,2,10.16
+70462,2025-03-19 11:00:34.000,free,active,Bilbao,nora.1461@example.com,23.47,1,3.28
+70463,2025-03-19 12:04:38.000,team,active,Turku,ana.1462@example.com,280.33,3,29.00
+70464,2025-03-19 12:35:52.000,pro,closed,Tartu,tara.1463@example.com,223.43,6,13.97
+70465,2025-03-19 14:07:44.000,pro,active,Lyon,hana.1464@example.com,23.06,3,1.60
+70466,2025-03-19 14:44:57.000,pro,closed,Town 102,ana.1465@example.com,6.89,1,2.33
+70467,2025-03-19 15:42:20.000,team,pending,Malmo,finn.1172@example.com,48.78,8,0.00
+70468,2025-03-19 16:37:07.000,free,paused,Town 135,tara.1467@example.com,2.15,1,0.00
+70469,2025-03-19 17:43:07.000,free,closed,Utrecht,lena.1468@example.com,39.63,1,6.80
+70470,2025-03-19 18:41:30.000,pro,active,Town 083,eva.1469@example.com,139.65,6,12.04
+70471,2025-03-19 19:21:46.000,pro,paused,Town 055,jade.1470@example.com,45.26,1,7.00
+70472,2025-03-19 20:39:30.000,team,active,Town 083,finn.1471@example.com,39.93,3,4.30
+70473,2025-03-19 21:24:22.000,pro,active,Basel,ana.1472@example.com,35.52,2,0.02
+70474,2025-03-19 22:24:02.000,shop,active,Town 138,lena.1473@example.com,64.59,1,12.29
+70475,2025-03-19 23:29:47.000,free,closed,Porto,otto.1474@example.com,38.00,2,3.65
+70476,2025-03-20 00:30:58.000,pro,closed,Town 098,jade.1475@example.com,42.93,6,4.44
+70477,2025-03-20 01:30:24.000,free,closed,Town 030,nora.1476@example.com,17.45,5,1.71
+70478,2025-03-20 02:24:43.000,free,refunded,Riga,kai.1477@example.com,12.49,8,2.19
+70479,2025-03-20 03:13:48.000,pro,active,Kosice,sam.1478@example.com,3.49,4,1.14
+70480,2025-03-20 04:18:37.000,team,refunded,Utrecht,gus.1479@example.com,60.07,4,8.33
+70481,2025-03-20 04:54:19.000,free,active,Town 079,sam.1480@example.com,8.09,2,0.00
+70482,2025-03-20 06:06:39.000,pro,closed,Town 105,finn.1481@example.com,49.21,2,5.90
+70483,2025-03-20 07:16:53.000,team,active,Town 144,finn.1482@example.com,158.51,3,9.91
+70484,2025-03-20 08:17:29.000,pro,active,Graz,cleo.1483@example.com,8.75,1,3.27
+70485,2025-03-20 09:23:04.000,pro,closed,Tartu,milo.1484@example.com,25.44,1,0.06
+70486,2025-03-20 10:06:56.000,team,pending,Town 034,milo.1485@example.com,74.11,1,2.95
+70487,2025-03-20 10:40:26.000,pro,closed,,nora.1486@example.com,62.21,4,1.38
+70488,2025-03-20 12:20:33.000,team,active,Town 146,milo.1487@example.com,408.86,3,58.12
+70489,2025-03-20 13:11:50.000,shop,active,Pecs,gus.1488@example.com,82.24,2,0.04
+70490,2025-03-20 13:44:04.000,free,active,Town 113,gus.1489@example.com,13.96,14,2.81
+70491,2025-03-20 14:25:31.000,free,closed,Town 049,jade.1490@example.com,62.13,1,8.07
+70492,2025-03-20 15:40:02.000,team,pending,Town 072,rosa.1491@example.com,31.93,1,3.29
+70493,2025-03-20 16:32:44.000,pro,closed,Malmo,ivo.1492@example.com,83.65,3,8.23
+70494,2025-03-20 17:22:43.000,pro,pending,Basel,ben.1493@example.com,13.02,2,3.65
+70495,2025-03-20 18:23:33.000,free,pending,Turku,hana.1494@example.com,82.18,6,6.25
+70496,2025-03-20 19:46:01.000,free,active,Brno,gus.1495@example.com,43.44,2,4.84
+70497,2025-03-20 20:21:30.000,team,closed,Riga,kai.1496@example.com,7.37,10,1.15
+70498,2025-03-20 21:40:44.000,pro,closed,Turku,hana.1497@example.com,31.08,5,4.09
+70499,2025-03-20 22:26:28.000,free,active,Utrecht,milo.1498@example.com,26.36,6,2.81
+70500,2025-03-20 23:15:12.000,pro,closed,Basel,cleo.1499@example.com,67.11,3,0.04
+70501,2025-03-21 00:33:19.000,pro,pending,Split,gus.1495@example.com,14.64,1,1.79
+70502,2025-03-21 01:14:11.000,free,closed,Leiden,lena.1501@example.com,19.43,19,0.37
+70503,2025-03-21 02:35:06.000,team,pending,Bari,eva.1502@example.com,85.78,9,3.27
+70504,2025-03-21 02:58:36.000,free,closed,Town 093,quin.1503@example.com,9.67,1,0.24
+70505,2025-03-21 04:05:59.000,free,closed,Graz,gus.1504@example.com,18.84,3,0.97
+70506,2025-03-21 05:20:06.000,free,closed,Gent,dan.1505@example.com,15.92,2,0.05
+70507,2025-03-21 06:20:49.000,pro,active,Town 012,pia.1506@example.com,17.86,3,0.00
+70508,2025-03-21 06:59:35.000,pro,active,Bari,tara.1507@example.com,52.59,2,6.37
+70509,2025-03-21 08:05:51.000,free,closed,Porto,otto.1508@example.com,6.53,4,0.00
+70510,2025-03-21 09:26:03.000,pro,active,Cork,lena.1509@example.com,123.59,2,4.91
+70511,2025-03-21 09:40:07.000,pro,active,Kosice,tara.1510@example.com,129.07,3,20.23
+70512,2025-03-21 10:41:54.000,pro,closed,Leiden,tara.1511@example.com,57.53,9,10.08
+70513,2025-03-21 11:53:33.000,pro,closed,Siena,ben.1512@example.com,19.53,3,1.01
+70514,2025-03-21 13:03:58.000,free,closed,Split,jade.1513@example.com,16.60,1,2.04
+70515,2025-03-21 13:40:59.000,team,active,Malmo,milo.1514@example.com,123.17,4,5.52
+70516,2025-03-21 14:59:51.000,free,active,Split,lena.1515@example.com,114.32,1,14.70
+70517,2025-03-21 16:08:07.000,shop,closed,Pecs,cleo.1516@example.com,168.42,1,12.52
+70518,2025-03-21 16:38:19.000,free,active,Porto,dan.1517@example.com,14.84,1,1.73
+70519,2025-03-21 17:46:08.000,free,closed,Town 087,jade.1518@example.com,16.72,2,5.88
+70520,2025-03-21 18:34:40.000,team,closed,Siena,jade.1519@example.com,58.52,1,6.50
+70521,2025-03-21 19:51:12.000,free,active,Split,quin.1520@example.com,9.61,1,0.40
+70522,2025-03-21 20:44:40.000,pro,active,Pecs,ben.1521@example.com,33.50,1,0.86
+70523,2025-03-21 21:19:44.000,free,closed,Town 027,nora.1522@example.com,8.56,2,0.00
+70524,2025-03-21 22:17:06.000,free,closed,Bilbao,cleo.1523@example.com,4.70,1,0.33
+70525,2025-03-21 23:40:13.000,team,active,Split,kai.1524@example.com,46.03,4,8.70
+70526,2025-03-22 00:17:44.000,free,closed,Town 070,kai.1525@example.com,4.82,1,0.00
+70527,2025-03-22 01:46:00.000,pro,closed,Porto,milo.1526@example.com,30.79,2,0.00
+70528,2025-03-22 02:00:00.000,free,active,Pecs,quin.1527@example.com,11.39,3,3.58
+70529,2025-03-22 03:09:48.000,free,active,Town 113,ana.1528@example.com,24.19,5,0.53
+70530,2025-03-22 04:26:40.000,shop,closed,Town 147,ivo.1529@example.com,723.99,3,113.54
+70531,2025-03-22 04:50:22.000,free,closed,Siena,quin.1530@example.com,8.85,4,2.88
+70532,2025-03-22 06:23:09.000,free,closed,Riga,pia.1531@example.com,29.44,2,1.75
+70533,2025-03-22 07:13:45.000,team,closed,Town 143,quin.1532@example.com,34.45,4,4.86
+70534,2025-03-22 07:45:56.000,pro,closed,Bari,gus.1533@example.com,,1,0.74
+70535,2025-03-22 09:14:27.000,pro,closed,Utrecht,sam.1534@example.com,24.94,2,0.00
+70536,2025-03-22 10:07:48.000,pro,closed,Aarhus,pia.1535@example.com,73.37,3,4.02
+70537,2025-03-22 11:13:19.000,free,pending,Turku,kai.1536@example.com,38.12,11,3.77
+70538,2025-03-22 11:35:30.000,pro,active,Town 056,lena.1537@example.com,56.04,3,2.34
+70539,2025-03-22 13:05:12.000,free,active,Graz,milo.1538@example.com,,2,5.09
+70540,2025-03-22 13:43:46.000,free,closed,Brno,otto.1539@example.com,115.50,2,5.21
+70541,2025-03-22 14:29:19.000,team,refunded,Town 117,finn.1540@example.com,217.09,12,30.88
+70542,2025-03-22 16:07:19.000,shop,paused,Utrecht,cleo.1541@example.com,124.37,1,22.67
+70543,2025-03-22 16:49:11.000,free,closed,Leiden,cleo.1542@example.com,31.64,3,2.62
+70544,2025-03-22 18:05:40.000,free,paused,Town 006,ana.1543@example.com,37.23,2,7.37
+70545,2025-03-22 18:58:03.000,team,closed,Turku,kai.1544@example.com,3.65,2,2.05
+70546,2025-03-22 19:37:58.000,pro,closed,Turku,dan.1545@example.com,87.45,1,12.32
+70547,2025-03-22 20:37:44.000,pro,refunded,Bari,finn.1546@example.com,94.78,7,2.50
+70548,2025-03-22 21:32:37.000,free,active,Town 060,milo.1547@example.com,5.60,1,0.22
+70549,2025-03-22 22:27:24.000,free,closed,Cork,otto.1548@example.com,26.44,1,2.79
+70550,2025-03-22 23:45:35.000,free,closed,Town 105,tara.1549@example.com,40.74,9,11.04
+70551,2025-03-23 00:34:10.000,free,closed,Siena,ana.1550@example.com,21.60,2,2.81
+70552,2025-03-23 00:58:43.000,team,active,Town 036,otto.1551@example.com,53.19,1,4.71
+70553,2025-03-23 02:19:01.000,free,closed,Town 113,finn.1449@example.com,53.92,1,7.46
+70554,2025-03-23 03:11:09.000,free,closed,Town 136,hana.1553@example.com,10.27,4,1.71
+70555,2025-03-23 04:37:47.000,shop,refunded,Cork,ana.1554@example.com,460.30,2,92.24
+70556,2025-03-23 04:52:07.000,free,closed,Tartu,ana.1555@example.com,19.85,4,2.17
+70557,2025-03-23 06:06:42.000,free,paused,Town 146,milo.1556@example.com,26.86,1,4.17
+70558,2025-03-23 07:33:07.000,team,active,Bari,hana.1557@example.com,33.73,4,1.21
+70559,2025-03-23 08:12:00.000,free,closed,Town 119,rosa.1558@example.com,20.29,3,4.47
+70560,2025-03-23 09:16:07.000,free,active,Town 138,dan.1559@example.com,91.58,1,2.82
+70561,2025-03-23 10:13:00.000,free,closed,,hana.1560@example.com,25.12,1,1.90
+70562,2025-03-23 10:54:40.000,team,active,Brno,gus.1561@example.com,127.45,2,23.70
+70563,2025-03-23 11:31:33.000,free,closed,Gent,milo.1562@example.com,4.27,6,0.00
+70564,2025-03-23 12:36:41.000,free,closed,Leiden,milo.1563@example.com,16.01,2,1.79
+70565,2025-03-23 13:54:27.000,free,closed,Cork,eva.1564@example.com,2.60,3,0.00
+70566,2025-03-23 14:40:30.000,free,closed,Basel,cleo.1565@example.com,,4,2.89
+70567,2025-03-23 16:02:38.000,shop,closed,Town 061,kai.1566@example.com,34.58,18,6.52
+70568,2025-03-23 16:30:16.000,shop,active,Town 011,gus.1567@example.com,180.95,2,27.92
+70569,2025-03-23 17:21:43.000,pro,paused,Split,nora.1568@example.com,57.30,9,4.01
+70570,2025-03-23 18:38:48.000,pro,closed,Utrecht,pia.1569@example.com,30.75,2,3.13
+70571,2025-03-23 19:48:11.000,free,closed,Lyon,lena.1570@example.com,15.01,3,3.76
+70572,2025-03-23 20:09:57.000,free,closed,Basel,eva.1571@example.com,51.47,4,5.78
+70573,2025-03-23 21:23:17.000,free,active,Town 036,cleo.1572@example.com,36.06,2,2.88
+70574,2025-03-23 22:18:35.000,free,active,Tartu,rosa.1573@example.com,30.09,2,5.40
+70575,2025-03-23 23:51:03.000,free,paused,Turku,pia.1574@example.com,109.18,8,4.21
+70576,2025-03-24 00:11:11.000,team,pending,Siena,otto.1575@example.com,196.91,1,33.46
+70577,2025-03-24 01:17:00.000,free,refunded,Porto,hana.1576@example.com,7.68,1,0.00
+70578,2025-03-24 02:09:30.000,team,paused,Malmo,kai.1577@example.com,104.89,1,15.55
+70579,2025-03-24 03:00:32.000,free,closed,Town 055,dan.1578@example.com,12.73,1,3.65
+70580,2025-03-24 04:17:54.000,free,paused,Graz,finn.1579@example.com,25.33,1,3.42
+70581,2025-03-24 05:14:31.000,pro,closed,Town 008,quin.1580@example.com,131.86,6,19.37
+70582,2025-03-24 05:53:48.000,pro,closed,Split,ben.1581@example.com,319.73,5,29.64
+70583,2025-03-24 06:59:48.000,pro,active,,ana.1582@example.com,66.28,1,12.00
+70584,2025-03-24 07:47:12.000,free,pending,Siena,gus.1583@example.com,4.92,1,0.00
+70585,2025-03-24 08:43:49.000,team,closed,Riga,ben.1584@example.com,37.78,2,2.74
+70586,2025-03-24 10:15:25.000,free,refunded,Cork,sam.1585@example.com,3.79,2,0.85
+70587,2025-03-24 11:05:29.000,team,closed,Bari,hana.1586@example.com,18.20,1,2.91
+70588,2025-03-24 12:17:35.000,free,closed,Siena,jade.1587@example.com,10.28,2,3.00
+70589,2025-03-24 13:15:16.000,pro,active,Gent,jade.1588@example.com,19.59,8,0.33
+70590,2025-03-24 14:01:43.000,free,closed,Tartu,gus.1589@example.com,21.33,1,0.84
+70591,2025-03-24 14:50:43.000,free,closed,Turku,ben.1590@example.com,7.32,2,2.21
+70592,2025-03-24 15:27:41.000,pro,paused,Graz,nora.1591@example.com,33.24,1,1.12
+70593,2025-03-24 16:57:14.000,shop,active,Town 026,kai.1592@example.com,675.79,6,27.54
+70594,2025-03-24 17:26:31.000,shop,closed,Town 148,pia.1593@example.com,259.83,6,37.86
+70595,2025-03-24 18:24:10.000,pro,active,Malmo,ivo.1594@example.com,95.00,2,6.28
+70596,2025-03-24 19:37:52.000,free,paused,Porto,jade.1595@example.com,25.56,2,5.52
+70597,2025-03-24 20:51:59.000,pro,active,Aarhus,pia.1596@example.com,81.50,3,12.51
+70598,2025-03-24 21:40:49.000,free,closed,Lyon,ivo.1597@example.com,159.74,6,8.95
+70599,2025-03-24 22:12:34.000,team,closed,Town 068,hana.1598@example.com,69.92,7,11.13
+70600,2025-03-24 23:35:50.000,pro,active,Town 017,eva.1599@example.com,14.32,4,0.60
+70601,2025-03-25 00:42:37.000,team,refunded,Aarhus,jade.1600@example.com,206.38,2,12.20
+70602,2025-03-25 01:01:11.000,team,pending,Town 017,gus.1601@example.com,32.14,7,6.77
+70603,2025-03-25 02:17:29.000,free,closed,Town 148,lena.1602@example.com,0.59,1,0.03
+70604,2025-03-25 03:27:52.000,team,active,Basel,lena.1603@example.com,55.43,3,5.57
+70605,2025-03-25 04:02:34.000,free,closed,Gent,ben.1604@example.com,51.68,1,10.80
+70606,2025-03-25 05:12:56.000,free,active,Kosice,rosa.1605@example.com,14.61,1,3.29
+70607,2025-03-25 06:13:19.000,pro,closed,Bari,rosa.1606@example.com,72.14,2,6.96
+70608,2025-03-25 07:10:40.000,pro,pending,Aarhus,rosa.1607@example.com,80.39,6,2.46
+70609,2025-03-25 08:01:17.000,pro,closed,Turku,nora.1608@example.com,24.96,2,2.06
+70610,2025-03-25 09:07:41.000,pro,closed,Bari,kai.1609@example.com,54.68,2,10.53
+70611,2025-03-25 10:15:29.000,shop,closed,Town 126,rosa.1610@example.com,71.77,2,9.41
+70612,2025-03-25 10:39:37.000,pro,paused,Town 095,ivo.1611@example.com,324.87,1,24.73
+70613,2025-03-25 12:02:19.000,free,paused,Bari,jade.1612@example.com,6.37,1,0.00
+70614,2025-03-25 12:47:33.000,free,closed,Town 147,sam.1613@example.com,15.20,1,1.98
+70615,2025-03-25 13:30:16.000,free,closed,Town 052,gus.1614@example.com,22.78,1,2.20
+70616,2025-03-25 14:57:55.000,free,closed,Riga,cleo.1541@example.com,7.05,1,0.86
+70617,2025-03-25 16:06:30.000,shop,closed,Utrecht,eva.1616@example.com,,1,2.47
+70618,2025-03-25 17:03:49.000,pro,closed,Pecs,kai.1524@example.com,311.92,1,4.51
+70619,2025-03-25 17:21:55.000,pro,active,Kosice,tara.1618@example.com,112.42,1,9.09
+70620,2025-03-25 18:48:33.000,pro,paused,Split,dan.1619@example.com,106.77,6,16.71
+70621,2025-03-25 19:43:01.000,pro,closed,Utrecht,ana.1620@example.com,48.72,1,7.79
+70622,2025-03-25 20:15:54.000,free,closed,Town 105,lena.1387@example.com,55.65,2,7.11
+70623,2025-03-25 21:14:48.000,shop,active,Town 023,dan.1622@example.com,42.13,3,1.88
+70624,2025-03-25 22:36:40.000,free,closed,Town 047,hana.1623@example.com,8.05,2,0.76
+70625,2025-03-25 23:35:22.000,pro,active,Tartu,lena.1624@example.com,33.42,1,3.20
+70626,2025-03-26 00:10:26.000,free,active,Split,jade.1625@example.com,70.12,1,14.25
+70627,2025-03-26 00:58:17.000,team,active,Town 114,tara.1626@example.com,148.82,1,24.49
+70628,2025-03-26 02:05:29.000,free,active,Kosice,ana.1627@example.com,19.41,2,0.85
+70629,2025-03-26 03:38:20.000,free,closed,,lena.1628@example.com,53.76,1,6.49
+70630,2025-03-26 03:54:15.000,free,closed,Turku,quin.1629@example.com,7.27,11,1.48
+70631,2025-03-26 04:59:41.000,pro,pending,Town 144,gus.1630@example.com,33.20,2,6.05
+70632,2025-03-26 06:24:43.000,free,closed,Town 129,milo.1631@example.com,2.23,6,0.00
+70633,2025-03-26 06:53:23.000,team,pending,Graz,pia.1632@example.com,14.40,8,1.09
+70634,2025-03-26 08:14:07.000,free,closed,Siena,ivo.1633@example.com,15.12,6,4.62
+70635,2025-03-26 09:12:12.000,pro,active,Utrecht,pia.1634@example.com,85.13,7,0.35
+70636,2025-03-26 09:53:26.000,free,closed,Gent,kai.1635@example.com,4.18,3,0.00
+70637,2025-03-26 10:48:19.000,free,closed,Bilbao,quin.1636@example.com,11.97,2,0.32
+70638,2025-03-26 11:55:05.000,pro,closed,Kosice,hana.1443@example.com,75.77,2,13.56
+70639,2025-03-26 13:05:58.000,free,active,Lyon,cleo.1638@example.com,25.28,1,2.58
+70640,2025-03-26 13:48:06.000,pro,pending,Town 010,kai.1639@example.com,59.33,1,4.06
+70641,2025-03-26 14:56:25.000,free,closed,Kosice,eva.1640@example.com,7.21,3,2.13
+70642,2025-03-26 15:58:11.000,free,active,Malmo,nora.1641@example.com,90.48,1,9.23
+70643,2025-03-26 17:08:32.000,pro,active,Town 027,lena.1642@example.com,38.07,3,2.54
+70644,2025-03-26 17:47:55.000,free,active,Kosice,finn.1643@example.com,7.97,4,0.00
+70645,2025-03-26 18:50:58.000,free,refunded,Graz,ana.1644@example.com,3.84,6,0.00
+70646,2025-03-26 19:18:12.000,free,closed,Siena,hana.1645@example.com,11.00,1,1.07
+70647,2025-03-26 20:24:42.000,free,pending,Town 011,eva.1646@example.com,18.06,11,0.14
+70648,2025-03-26 21:50:15.000,team,active,Porto,quin.1647@example.com,102.44,1,6.39
+70649,2025-03-26 22:19:23.000,pro,closed,Bari,sam.1648@example.com,41.10,2,0.00
+70650,2025-03-26 23:02:58.000,free,active,Split,gus.1649@example.com,7.82,2,1.16
+70651,2025-03-27 00:21:37.000,free,paused,Riga,kai.1650@example.com,12.22,2,0.26
+70652,2025-03-27 01:25:52.000,pro,pending,Town 045,ben.1651@example.com,59.45,1,9.07
+70653,2025-03-27 02:23:15.000,free,closed,Bilbao,gus.1652@example.com,18.98,4,0.00
+70654,2025-03-27 03:37:23.000,free,active,Malmo,eva.1653@example.com,6.25,5,0.00
+70655,2025-03-27 04:01:09.000,free,closed,Utrecht,finn.1654@example.com,357.43,1,48.66
+70656,2025-03-27 04:53:54.000,free,active,Lyon,kai.1655@example.com,17.96,5,3.07
+70657,2025-03-27 06:11:19.000,free,active,Town 029,ben.1656@example.com,4.63,8,0.00
+70658,2025-03-27 07:00:31.000,free,closed,,sam.1657@example.com,8.26,4,2.24
+70659,2025-03-27 08:14:14.000,free,closed,Gent,hana.1658@example.com,55.39,1,3.61
+70660,2025-03-27 08:44:15.000,pro,closed,Riga,tara.1659@example.com,28.95,1,4.91
+70661,2025-03-27 09:56:45.000,team,closed,Leiden,eva.1660@example.com,22.14,4,2.23
+70662,2025-03-27 11:19:06.000,pro,closed,Malmo,cleo.1661@example.com,40.67,8,2.78
+70663,2025-03-27 12:20:33.000,team,closed,Town 130,rosa.1662@example.com,49.44,2,7.85
+70664,2025-03-27 13:06:55.000,free,refunded,Lyon,dan.1663@example.com,61.39,3,8.46
+70665,2025-03-27 13:28:28.000,pro,closed,Riga,lena.1664@example.com,75.59,3,5.79
+70666,2025-03-27 14:25:49.000,shop,closed,Aarhus,ana.1665@example.com,58.62,2,5.91
+70667,2025-03-27 15:27:44.000,pro,closed,Aarhus,milo.1666@example.com,41.39,3,0.00
+70668,2025-03-27 16:32:20.000,free,closed,Town 030,cleo.1667@example.com,38.22,1,5.44
+70669,2025-03-27 17:18:44.000,free,closed,Bilbao,cleo.1668@example.com,49.03,13,3.53
+70670,2025-03-27 18:29:10.000,free,closed,Kosice,tara.1669@example.com,23.79,7,2.14
+70671,2025-03-27 19:45:01.000,pro,active,Town 114,kai.1336@example.com,77.55,1,14.25
+70672,2025-03-27 20:19:41.000,pro,closed,Town 037,gus.1671@example.com,237.89,2,15.37
+70673,2025-03-27 21:09:41.000,pro,closed,Porto,milo.1672@example.com,29.22,1,0.59
+70674,2025-03-27 22:20:48.000,team,active,Town 139,pia.1673@example.com,75.68,3,1.57
+70675,2025-03-27 23:25:37.000,team,pending,Town 082,dan.1674@example.com,14.28,4,3.07
+70676,2025-03-28 00:27:42.000,pro,active,Basel,ben.1675@example.com,21.58,5,3.84
+70677,2025-03-28 01:19:11.000,free,active,Brno,kai.1676@example.com,59.69,5,1.95
+70678,2025-03-28 02:28:10.000,pro,closed,Brno,sam.1677@example.com,78.77,5,8.34
+70679,2025-03-28 03:03:10.000,pro,closed,Gent,quin.1678@example.com,66.77,9,0.00
+70680,2025-03-28 04:23:35.000,free,closed,Town 110,ivo.1679@example.com,64.32,5,3.85
+70681,2025-03-28 04:55:03.000,free,pending,Porto,tara.1680@example.com,18.48,3,1.60
+70682,2025-03-28 06:17:38.000,free,closed,Kosice,tara.1681@example.com,8.26,4,0.00
+70683,2025-03-28 07:06:08.000,shop,closed,Gent,ivo.1682@example.com,125.13,2,17.70
+70684,2025-03-28 07:50:22.000,pro,pending,Split,eva.1683@example.com,19.76,4,2.53
+70685,2025-03-28 09:05:28.000,pro,closed,Lyon,finn.1684@example.com,53.42,10,11.28
+70686,2025-03-28 09:40:44.000,pro,active,Utrecht,eva.1685@example.com,17.86,2,0.26
+70687,2025-03-28 11:21:11.000,shop,active,Brno,rosa.1686@example.com,104.13,4,6.23
+70688,2025-03-28 11:51:40.000,team,active,Cork,ivo.1687@example.com,73.02,2,1.86
+70689,2025-03-28 12:35:13.000,team,closed,Town 068,cleo.1688@example.com,60.57,1,9.32
+70690,2025-03-28 14:10:44.000,free,closed,Split,kai.1689@example.com,3.44,4,0.05
+70691,2025-03-28 14:45:11.000,free,closed,Town 058,pia.1690@example.com,29.47,2,0.00
+70692,2025-03-28 16:08:51.000,free,active,Split,pia.1691@example.com,12.63,13,2.22
+70693,2025-03-28 16:34:33.000,free,closed,Malmo,cleo.1692@example.com,16.52,1,0.50
+70694,2025-03-28 17:48:24.000,team,active,Graz,eva.1693@example.com,40.95,8,1.39
+70695,2025-03-28 19:02:00.000,free,paused,Siena,jade.1694@example.com,1378.80,20,169.85
+70696,2025-03-28 19:36:59.000,pro,closed,Town 100,nora.1695@example.com,17.50,6,0.00
+70697,2025-03-28 20:16:05.000,pro,closed,Town 092,eva.1696@example.com,391.58,1,39.46
+70698,2025-03-28 21:31:27.000,shop,closed,Town 078,lena.1697@example.com,111.69,5,3.28
+70699,2025-03-28 22:43:32.000,shop,active,Town 041,pia.1698@example.com,27.56,3,0.20
+70700,2025-03-28 23:48:52.000,team,pending,Turku,nora.1699@example.com,199.19,3,35.68
+70701,2025-03-29 00:39:03.000,free,refunded,Town 011,dan.1700@example.com,27.59,3,4.32
+70702,2025-03-29 01:22:27.000,pro,paused,Tartu,finn.1701@example.com,45.97,4,3.44
+70703,2025-03-29 02:36:04.000,team,closed,Town 126,dan.1702@example.com,70.68,4,11.88
+70704,2025-03-29 03:38:07.000,free,closed,Kosice,lena.1703@example.com,24.00,1,2.04
+70705,2025-03-29 04:02:52.000,free,paused,Utrecht,milo.1704@example.com,76.38,3,6.14
+70706,2025-03-29 05:37:58.000,team,active,Town 091,ben.1705@example.com,30.58,2,4.19
+70707,2025-03-29 06:29:32.000,free,closed,Graz,rosa.1706@example.com,11.16,3,0.00
+70708,2025-03-29 06:59:22.000,pro,active,Siena,eva.1707@example.com,22.60,5,1.50
+70709,2025-03-29 08:02:26.000,pro,pending,Kosice,kai.1708@example.com,18.23,3,4.41
+70710,2025-03-29 08:47:32.000,free,closed,Split,finn.1709@example.com,4.94,7,1.40
+70711,2025-03-29 10:19:30.000,pro,active,Tartu,jade.1710@example.com,122.45,2,20.09
+70712,2025-03-29 10:47:56.000,free,closed,Town 048,dan.1711@example.com,3.94,1,0.00
+70713,2025-03-29 12:17:28.000,free,closed,Bilbao,ivo.1712@example.com,7.55,10,1.16
+70714,2025-03-29 12:55:43.000,pro,closed,Town 077,gus.1713@example.com,29.04,5,0.00
+70715,2025-03-29 13:43:31.000,free,active,Brno,cleo.1714@example.com,125.88,10,23.07
+70716,2025-03-29 14:55:08.000,pro,refunded,Siena,sam.1715@example.com,252.67,4,24.23
+70717,2025-03-29 15:25:09.000,pro,active,Town 058,finn.1716@example.com,69.52,1,10.37
+70718,2025-03-29 16:59:37.000,free,closed,Town 097,pia.1146@example.com,97.95,3,13.63
+70719,2025-03-29 17:34:06.000,free,closed,Bari,otto.1718@example.com,21.40,3,3.26
+70720,2025-03-29 18:20:08.000,free,active,Town 123,tara.1719@example.com,12.04,2,0.00
+70721,2025-03-29 19:21:03.000,free,closed,Split,finn.1720@example.com,12.83,2,1.57
+70722,2025-03-29 20:34:32.000,free,closed,Town 107,tara.1721@example.com,139.57,3,8.87
+70723,2025-03-29 21:36:29.000,free,refunded,Turku,dan.1722@example.com,14.73,5,0.00
+70724,2025-03-29 22:11:17.000,pro,closed,Turku,gus.1723@example.com,228.94,2,27.73
+70725,2025-03-29 23:26:02.000,pro,closed,Malmo,eva.1724@example.com,12.16,4,0.00
+70726,2025-03-30 00:11:30.000,team,closed,Town 158,quin.1725@example.com,52.23,2,9.64
+70727,2025-03-30 01:17:58.000,free,paused,Porto,kai.1457@example.com,52.24,6,10.23
+70728,2025-03-30 02:00:28.000,pro,active,Siena,ben.1727@example.com,38.55,2,0.00
+70729,2025-03-30 03:02:20.000,team,active,Town 073,nora.1728@example.com,62.66,2,1.50
+70730,2025-03-30 04:21:32.000,free,active,Bilbao,dan.1729@example.com,37.48,3,4.40
+70731,2025-03-30 05:00:38.000,pro,active,Town 158,milo.1730@example.com,57.18,2,0.00
+70732,2025-03-30 05:52:51.000,pro,paused,Malmo,nora.1731@example.com,231.77,2,4.93
+70733,2025-03-30 07:04:53.000,free,active,Town 129,sam.1732@example.com,25.82,2,1.97
+70734,2025-03-30 08:22:24.000,free,paused,Cork,dan.1733@example.com,26.54,2,0.55
+70735,2025-03-30 09:09:54.000,free,closed,Siena,lena.1734@example.com,12.04,1,0.00
+70736,2025-03-30 09:57:38.000,pro,paused,Town 106,sam.1735@example.com,93.95,1,18.27
+70737,2025-03-30 10:55:00.000,team,refunded,Basel,ivo.1736@example.com,102.38,3,1.51
+70738,2025-03-30 11:42:51.000,free,closed,Leiden,rosa.1737@example.com,8.00,5,0.00
+70739,2025-03-30 12:53:16.000,free,closed,Basel,cleo.1738@example.com,227.23,5,11.78
+70740,2025-03-30 13:48:48.000,pro,active,Split,sam.1739@example.com,200.49,2,4.10
+70741,2025-03-30 15:03:16.000,free,refunded,Malmo,milo.1740@example.com,90.47,13,4.06
+70742,2025-03-30 16:00:50.000,free,closed,Town 065,sam.1741@example.com,14.58,1,0.06
+70743,2025-03-30 17:07:31.000,pro,closed,Leiden,pia.1742@example.com,18.55,1,2.84
+70744,2025-03-30 17:23:17.000,pro,refunded,Gent,ben.1743@example.com,38.49,2,4.11
+70745,2025-03-30 18:52:58.000,team,active,Malmo,otto.1744@example.com,24.02,2,0.26
+70746,2025-03-30 19:45:36.000,free,closed,Riga,nora.1745@example.com,12.23,2,0.00
+70747,2025-03-30 20:11:41.000,free,closed,Malmo,rosa.1746@example.com,5.00,2,0.00
+70748,2025-03-30 21:17:41.000,free,closed,Town 132,jade.1747@example.com,6.60,1,1.15
+70749,2025-03-30 22:20:01.000,free,closed,Tartu,dan.1748@example.com,5.16,2,0.00
+70750,2025-03-30 23:09:11.000,pro,closed,Brno,milo.1749@example.com,42.66,4,1.11
+70751,2025-03-31 00:45:37.000,free,closed,Basel,lena.1750@example.com,5.06,2,3.30
+70752,2025-03-31 01:22:33.000,pro,pending,Cork,lena.1751@example.com,24.71,1,4.01
+70753,2025-03-31 02:10:24.000,free,active,Bari,ben.1752@example.com,10.24,15,3.98
+70754,2025-03-31 03:39:08.000,free,paused,Riga,nora.1437@example.com,10.84,7,0.39
+70755,2025-03-31 04:30:59.000,team,active,Town 005,nora.1754@example.com,34.77,2,0.00
+70756,2025-03-31 04:48:53.000,pro,paused,Kosice,ana.1755@example.com,8.47,1,1.20
+70757,2025-03-31 06:29:40.000,free,active,Town 023,nora.1756@example.com,15.18,1,3.27
+70758,2025-03-31 06:54:38.000,shop,closed,Kosice,nora.1757@example.com,149.46,5,18.25
+70759,2025-03-31 08:26:43.000,free,paused,Lyon,otto.1758@example.com,40.32,2,1.44
+70760,2025-03-31 09:26:27.000,free,closed,Aarhus,quin.1759@example.com,92.59,4,6.60
+70761,2025-03-31 10:23:47.000,free,active,Kosice,eva.1760@example.com,16.16,1,1.11
+70762,2025-03-31 11:03:32.000,free,closed,Graz,sam.1761@example.com,12.40,1,0.35
+70763,2025-03-31 12:05:50.000,free,closed,Aarhus,milo.1762@example.com,96.78,2,11.29
+70764,2025-03-31 13:04:01.000,free,active,Riga,nora.1763@example.com,35.48,1,4.95
+70765,2025-03-31 13:45:05.000,pro,active,Brno,lena.1764@example.com,76.01,5,7.92
+70766,2025-03-31 15:00:01.000,free,active,Riga,nora.1765@example.com,18.12,7,1.03
+70767,2025-03-31 15:29:06.000,pro,active,Aarhus,eva.1766@example.com,32.78,3,5.82
+70768,2025-03-31 16:42:03.000,free,active,Utrecht,sam.1767@example.com,13.02,2,0.00
+70769,2025-03-31 17:48:26.000,pro,refunded,Lyon,rosa.1768@example.com,316.43,6,26.59
+70770,2025-03-31 18:37:51.000,pro,active,Town 118,ana.1769@example.com,44.61,3,1.95
+70771,2025-03-31 19:50:46.000,team,active,Leiden,hana.1770@example.com,68.74,5,2.82
+70772,2025-03-31 20:26:11.000,pro,active,Utrecht,nora.1771@example.com,86.71,5,13.07
+70773,2025-03-31 21:32:18.000,team,active,Siena,hana.1772@example.com,402.27,4,20.33
+70774,2025-03-31 22:54:47.000,free,active,Utrecht,kai.1773@example.com,2.22,1,1.49
+70775,2025-03-31 23:35:49.000,pro,closed,Lyon,milo.1774@example.com,,6,4.81
+70776,2025-04-01 00:20:09.000,pro,closed,Bari,ivo.1775@example.com,112.84,1,11.65
+70777,2025-04-01 01:34:50.000,pro,closed,Town 056,ben.1776@example.com,136.10,5,13.89
+70778,2025-04-01 02:26:09.000,free,closed,Kosice,lena.1777@example.com,33.27,4,0.00
+70779,2025-04-01 03:03:19.000,free,closed,Utrecht,finn.1778@example.com,72.03,2,0.29
+70780,2025-04-01 04:08:19.000,team,pending,Porto,eva.1779@example.com,109.12,3,10.53
+70781,2025-04-01 05:37:42.000,pro,closed,Split,kai.1780@example.com,28.32,1,4.40
+70782,2025-04-01 06:23:46.000,pro,closed,Pecs,sam.1781@example.com,10.95,4,0.00
+70783,2025-04-01 07:32:07.000,free,refunded,Bari,jade.1782@example.com,50.36,7,8.01
+70784,2025-04-01 08:21:10.000,pro,paused,Pecs,dan.1783@example.com,29.99,9,0.00
+70785,2025-04-01 08:39:40.000,pro,active,Brno,tara.1784@example.com,91.10,3,16.80
+70786,2025-04-01 09:51:16.000,pro,closed,Siena,finn.1785@example.com,81.53,2,5.99
+70787,2025-04-01 11:00:36.000,free,closed,Leiden,pia.1786@example.com,17.48,4,2.54
+70788,2025-04-01 11:39:13.000,free,active,Utrecht,dan.1787@example.com,106.01,1,9.82
+70789,2025-04-01 12:33:29.000,free,pending,Lyon,otto.1788@example.com,12.17,8,0.00
+70790,2025-04-01 14:08:29.000,free,refunded,Leiden,kai.1789@example.com,10.15,1,2.11
+70791,2025-04-01 14:28:56.000,pro,active,Utrecht,jade.1790@example.com,98.99,2,17.71
+70792,2025-04-01 16:07:55.000,free,closed,Cork,sam.1791@example.com,2.73,3,2.45
+70793,2025-04-01 17:01:05.000,pro,pending,Pecs,tara.1792@example.com,138.75,1,1.32
+70794,2025-04-01 17:48:55.000,free,closed,Graz,otto.1793@example.com,32.10,11,4.65
+70795,2025-04-01 19:02:09.000,free,paused,Split,eva.1794@example.com,64.15,4,8.39
+70796,2025-04-01 19:58:05.000,free,closed,Town 090,cleo.1795@example.com,10.11,2,0.54
+70797,2025-04-01 20:43:40.000,pro,refunded,Lyon,quin.1796@example.com,20.40,1,0.00
+70798,2025-04-01 21:09:27.000,free,active,Turku,jade.1797@example.com,8.45,1,0.00
+70799,2025-04-01 22:22:52.000,free,paused,Brno,otto.1798@example.com,31.44,2,3.50
+70800,2025-04-01 23:48:50.000,team,paused,Town 081,kai.1799@example.com,158.86,1,8.55
+70801,2025-04-02 00:40:04.000,pro,closed,Porto,sam.1800@example.com,,2,11.86
+70802,2025-04-02 01:39:13.000,free,paused,Pecs,ivo.1801@example.com,1.94,4,1.05
+70803,2025-04-02 02:28:48.000,team,paused,Malmo,hana.1802@example.com,32.25,2,2.36
+70804,2025-04-02 03:10:16.000,pro,active,Gent,finn.1803@example.com,10.29,3,0.49
+70805,2025-04-02 03:54:03.000,pro,active,Leiden,eva.1804@example.com,9.92,2,0.07
+70806,2025-04-02 05:16:47.000,shop,closed,Split,quin.1219@example.com,42.02,6,8.67
+70807,2025-04-02 06:09:02.000,free,closed,Riga,kai.1609@example.com,5.78,3,0.00
+70808,2025-04-02 06:55:26.000,free,closed,Town 158,kai.1807@example.com,11.83,1,0.39
+70809,2025-04-02 07:56:42.000,team,pending,Town 079,kai.1808@example.com,11.30,3,3.62
+70810,2025-04-02 09:12:58.000,team,active,Town 031,jade.1809@example.com,7.16,5,0.00
+70811,2025-04-02 10:20:19.000,free,refunded,Town 129,otto.1810@example.com,5.43,1,1.01
+70812,2025-04-02 10:54:48.000,free,closed,Leiden,quin.1811@example.com,26.62,1,4.20
+70813,2025-04-02 12:11:25.000,free,active,Utrecht,quin.1812@example.com,32.61,2,2.80
+70814,2025-04-02 12:37:24.000,pro,active,Town 010,sam.1813@example.com,43.37,4,2.26
+70815,2025-04-02 13:52:06.000,pro,closed,Town 091,finn.1814@example.com,64.13,1,4.06
+70816,2025-04-02 14:59:32.000,pro,active,Town 073,quin.1815@example.com,131.63,2,15.03
+70817,2025-04-02 16:05:54.000,free,pending,Town 098,kai.1816@example.com,7.32,7,1.06
+70818,2025-04-02 16:40:34.000,shop,pending,Cork,sam.1817@example.com,20.29,1,0.00
+70819,2025-04-02 17:25:05.000,team,active,Kosice,pia.1818@example.com,237.68,4,25.91
+70820,2025-04-02 18:46:06.000,free,closed,Brno,otto.1819@example.com,17.72,2,2.72
+70821,2025-04-02 19:39:10.000,free,closed,Tartu,pia.1820@example.com,47.61,1,7.07
+70822,2025-04-02 20:32:00.000,free,active,Siena,sam.1821@example.com,161.07,4,10.11
+70823,2025-04-02 21:32:12.000,team,active,Riga,pia.1822@example.com,25.79,3,6.30
+70824,2025-04-02 22:37:21.000,team,active,Town 054,rosa.1823@example.com,34.13,5,6.91
+70825,2025-04-02 23:21:27.000,pro,active,Bari,jade.1824@example.com,402.02,1,64.94
+70826,2025-04-03 00:07:23.000,team,active,Malmo,jade.1825@example.com,24.23,1,3.26
+70827,2025-04-03 01:23:54.000,free,closed,Brno,gus.1826@example.com,13.62,8,2.85
+70828,2025-04-03 02:30:45.000,pro,paused,Bari,gus.1406@example.com,31.43,1,0.00
+70829,2025-04-03 03:16:45.000,free,closed,Bari,otto.1828@example.com,3.77,1,0.00
+70830,2025-04-03 04:26:28.000,pro,closed,Split,tara.1829@example.com,178.25,1,0.53
+70831,2025-04-03 05:13:23.000,team,active,Porto,jade.1830@example.com,107.25,3,14.29
+70832,2025-04-03 06:05:06.000,pro,closed,Pecs,ana.1831@example.com,86.65,3,0.00
+70833,2025-04-03 07:26:57.000,free,paused,Town 031,lena.1832@example.com,2.27,3,0.00
+70834,2025-04-03 07:49:21.000,pro,active,Town 020,otto.1833@example.com,14.62,7,0.31
+70835,2025-04-03 08:42:05.000,free,active,Town 087,sam.1834@example.com,10.40,2,1.88
+70836,2025-04-03 10:16:08.000,team,active,Brno,cleo.1835@example.com,202.19,10,26.24
+70837,2025-04-03 11:21:15.000,pro,active,Kosice,hana.1836@example.com,15.71,4,1.58
+70838,2025-04-03 12:10:20.000,team,paused,Town 013,hana.1837@example.com,93.73,6,3.15
+70839,2025-04-03 12:39:42.000,free,pending,Town 074,hana.1838@example.com,18.53,6,4.95
+70840,2025-04-03 13:43:02.000,free,closed,Basel,hana.1839@example.com,33.80,15,0.70
+70841,2025-04-03 15:07:49.000,free,closed,Bari,finn.1840@example.com,45.83,1,7.95
+70842,2025-04-03 15:40:16.000,free,refunded,Town 131,rosa.1841@example.com,19.42,8,0.00
+70843,2025-04-03 16:50:58.000,pro,paused,Kosice,lena.1842@example.com,7.89,1,0.55
+70844,2025-04-03 17:50:14.000,free,closed,Lyon,finn.1843@example.com,14.26,3,0.00
+70845,2025-04-03 18:44:17.000,free,active,Bilbao,finn.1844@example.com,4.35,2,0.22
+70846,2025-04-03 19:51:22.000,pro,closed,Riga,eva.1845@example.com,17.62,2,0.40
+70847,2025-04-03 20:33:47.000,free,active,Town 049,otto.1846@example.com,18.20,5,0.87
+70848,2025-04-03 21:52:29.000,free,pending,Tartu,kai.1847@example.com,24.16,10,2.18
+70849,2025-04-03 22:15:16.000,team,pending,Turku,eva.1848@example.com,115.73,13,18.45
+70850,2025-04-03 23:14:05.000,free,active,Tartu,eva.1849@example.com,13.86,8,1.34
+70851,2025-04-04 00:44:07.000,free,paused,Porto,rosa.1850@example.com,31.70,6,3.57
+70852,2025-04-04 01:06:30.000,free,closed,Kosice,nora.1851@example.com,7.88,3,2.44
+70853,2025-04-04 02:03:06.000,free,closed,Town 147,nora.1852@example.com,109.41,1,16.52
+70854,2025-04-04 03:41:42.000,free,active,Town 046,otto.1853@example.com,32.32,2,8.38
+70855,2025-04-04 04:01:24.000,free,active,Town 076,kai.1854@example.com,57.13,3,0.65
+70856,2025-04-04 05:23:23.000,free,refunded,Town 010,finn.1855@example.com,6.61,2,1.19
+70857,2025-04-04 06:04:21.000,free,paused,Split,rosa.1856@example.com,16.01,8,2.06
+70858,2025-04-04 06:47:18.000,pro,active,Gent,ana.1857@example.com,35.92,1,0.82
+70859,2025-04-04 07:52:33.000,free,paused,Split,finn.1858@example.com,7.73,8,0.00
+70860,2025-04-04 08:51:10.000,free,closed,Porto,quin.1859@example.com,89.04,2,7.16
+70861,2025-04-04 10:02:49.000,team,paused,Turku,jade.1747@example.com,30.59,1,3.96
+70862,2025-04-04 11:01:30.000,pro,closed,Graz,rosa.1861@example.com,56.92,11,0.58
+70863,2025-04-04 11:56:04.000,pro,paused,Graz,ivo.1862@example.com,77.05,1,13.45
+70864,2025-04-04 13:16:57.000,free,pending,Siena,cleo.1863@example.com,20.27,3,2.80
+70865,2025-04-04 13:49:08.000,free,closed,Lyon,milo.1864@example.com,31.76,1,2.33
+70866,2025-04-04 14:28:53.000,team,refunded,Leiden,finn.1865@example.com,39.02,3,9.55
+70867,2025-04-04 15:51:01.000,free,closed,Town 071,gus.1866@example.com,8.19,3,1.19
+70868,2025-04-04 16:43:37.000,shop,pending,Lyon,lena.1867@example.com,198.91,2,39.84
+70869,2025-04-04 17:33:35.000,free,closed,Bilbao,quin.1868@example.com,4.45,12,1.15
+70870,2025-04-04 18:50:49.000,pro,active,Malmo,jade.1869@example.com,120.43,3,19.36
+70871,2025-04-04 19:27:18.000,pro,closed,Cork,milo.1870@example.com,8.37,1,0.58
+70872,2025-04-04 20:38:17.000,pro,active,Town 007,quin.1871@example.com,24.72,1,4.28
+70873,2025-04-04 21:31:02.000,free,active,Turku,cleo.1872@example.com,12.27,6,0.00
+70874,2025-04-04 22:45:08.000,team,active,Porto,ivo.1873@example.com,70.40,7,14.61
+70875,2025-04-04 23:20:56.000,free,closed,Bilbao,sam.1613@example.com,27.29,1,5.81
+70876,2025-04-05 00:48:55.000,free,closed,Split,hana.1875@example.com,9.68,8,1.90
+70877,2025-04-05 01:34:57.000,free,pending,Utrecht,rosa.1876@example.com,45.30,3,3.22
+70878,2025-04-05 01:55:22.000,free,paused,Lyon,milo.1877@example.com,19.06,1,0.92
+70879,2025-04-05 03:29:02.000,pro,active,Leiden,milo.1878@example.com,218.95,2,38.02
+70880,2025-04-05 03:56:08.000,pro,closed,Town 051,ivo.1879@example.com,32.10,1,3.67
+70881,2025-04-05 05:22:41.000,free,closed,Kosice,pia.1880@example.com,14.64,6,0.98
+70882,2025-04-05 05:54:35.000,pro,paused,Kosice,finn.1881@example.com,11.00,6,0.00
+70883,2025-04-05 07:11:34.000,free,pending,Kosice,eva.1882@example.com,39.12,7,7.85
+70884,2025-04-05 08:17:55.000,free,refunded,Bilbao,ben.1883@example.com,86.57,1,8.96
+70885,2025-04-05 09:03:03.000,shop,closed,Town 136,quin.1884@example.com,198.06,1,8.49
+70886,2025-04-05 10:04:30.000,free,closed,Brno,gus.1885@example.com,,4,0.63
+70887,2025-04-05 11:06:20.000,free,pending,Malmo,sam.1886@example.com,15.60,1,1.48
+70888,2025-04-05 11:38:12.000,pro,closed,Tartu,sam.1887@example.com,55.24,4,2.46
+70889,2025-04-05 12:48:39.000,free,closed,Split,otto.1888@example.com,18.15,3,4.47
+70890,2025-04-05 13:58:11.000,free,closed,Town 071,ana.1889@example.com,25.04,5,5.17
+70891,2025-04-05 14:51:41.000,free,paused,Brno,lena.1890@example.com,29.96,3,3.10
+70892,2025-04-05 15:56:36.000,pro,pending,Gent,hana.1891@example.com,9.05,4,0.11
+70893,2025-04-05 16:49:12.000,pro,active,Town 096,rosa.1892@example.com,158.99,1,7.43
+70894,2025-04-05 17:53:48.000,free,closed,Town 151,hana.1893@example.com,57.72,1,4.96
+70895,2025-04-05 18:30:15.000,team,pending,Utrecht,ivo.1894@example.com,81.62,5,4.76
+70896,2025-04-05 19:21:54.000,free,closed,Town 125,milo.1895@example.com,63.62,14,5.51
+70897,2025-04-05 20:55:37.000,team,refunded,Malmo,ivo.1896@example.com,17.39,1,0.00
+70898,2025-04-05 21:19:50.000,pro,active,Town 071,otto.1897@example.com,43.12,5,0.00
+70899,2025-04-05 22:47:27.000,free,closed,Turku,jade.1898@example.com,14.20,5,2.24
+70900,2025-04-05 23:06:52.000,pro,closed,Bilbao,otto.1899@example.com,128.78,2,1.12
+70901,2025-04-06 00:02:04.000,pro,pending,Kosice,finn.1900@example.com,83.86,4,16.98
+70902,2025-04-06 01:01:03.000,free,paused,Town 045,eva.1901@example.com,19.80,1,1.18
+70903,2025-04-06 02:05:26.000,free,closed,Utrecht,jade.1902@example.com,14.21,2,3.21
+70904,2025-04-06 03:37:08.000,team,paused,Bilbao,dan.1903@example.com,49.57,1,2.79
+70905,2025-04-06 04:24:35.000,free,closed,Lyon,jade.1904@example.com,35.08,3,6.64
+70906,2025-04-06 05:10:44.000,free,closed,Town 154,quin.1905@example.com,20.34,2,0.96
+70907,2025-04-06 06:30:29.000,free,pending,Leiden,ivo.1906@example.com,18.29,4,1.79
+70908,2025-04-06 06:43:19.000,pro,active,Town 142,milo.1907@example.com,28.06,1,3.89
+70909,2025-04-06 08:08:24.000,free,paused,Siena,pia.1908@example.com,5.73,1,0.00
+70910,2025-04-06 09:10:45.000,team,active,Bilbao,eva.1909@example.com,40.66,1,3.43
+70911,2025-04-06 10:19:29.000,pro,active,Town 057,ivo.1910@example.com,4.65,2,0.79
+70912,2025-04-06 11:11:46.000,free,pending,Porto,otto.1911@example.com,11.43,6,0.96
+70913,2025-04-06 12:02:49.000,free,closed,Riga,jade.1912@example.com,3.44,2,0.00
+70914,2025-04-06 12:45:36.000,free,pending,Leiden,sam.1913@example.com,85.28,2,9.46
+70915,2025-04-06 13:37:10.000,team,active,Town 099,hana.1914@example.com,69.97,1,11.82
+70916,2025-04-06 14:30:48.000,pro,active,Bari,nora.1915@example.com,25.29,1,0.23
+70917,2025-04-06 15:55:27.000,team,active,Town 036,kai.1916@example.com,70.49,2,7.82
+70918,2025-04-06 16:42:26.000,team,active,Porto,kai.1917@example.com,88.52,2,13.55
+70919,2025-04-06 18:00:12.000,pro,closed,Cork,kai.1918@example.com,265.63,2,3.15
+70920,2025-04-06 18:49:27.000,free,closed,Town 043,gus.1919@example.com,6.37,1,0.00
+70921,2025-04-06 20:01:45.000,free,active,Turku,kai.1920@example.com,16.44,8,2.28
+70922,2025-04-06 20:56:53.000,free,closed,Siena,tara.1921@example.com,14.11,3,1.17
+70923,2025-04-06 21:22:51.000,pro,closed,Town 101,quin.1922@example.com,1228.20,5,241.19
+70924,2025-04-06 22:44:08.000,team,closed,Turku,kai.1923@example.com,26.41,2,1.98
+70925,2025-04-06 23:37:02.000,team,active,Town 110,ivo.1924@example.com,57.62,1,4.03
+70926,2025-04-07 00:43:44.000,team,active,Town 058,jade.1925@example.com,49.13,6,0.00
+70927,2025-04-07 01:20:21.000,free,closed,Bilbao,dan.1926@example.com,28.02,2,0.94
+70928,2025-04-07 02:25:34.000,free,paused,Split,rosa.1927@example.com,18.40,6,4.00
+70929,2025-04-07 02:59:02.000,free,pending,Siena,lena.1928@example.com,7.99,3,0.86
+70930,2025-04-07 04:03:12.000,pro,active,Malmo,ben.1675@example.com,26.48,9,4.75
+70931,2025-04-07 05:01:47.000,free,pending,Lyon,dan.1930@example.com,2.78,1,0.00
+70932,2025-04-07 06:32:58.000,pro,paused,Porto,tara.1931@example.com,22.37,5,3.39
+70933,2025-04-07 07:07:38.000,team,closed,Cork,ana.1932@example.com,80.78,1,8.81
+70934,2025-04-07 08:06:47.000,pro,pending,Malmo,quin.1933@example.com,41.27,4,5.31
+70935,2025-04-07 09:10:25.000,pro,pending,Utrecht,pia.1934@example.com,168.74,3,20.51
+70936,2025-04-07 09:54:51.000,free,closed,Split,sam.1935@example.com,62.69,1,9.95
+70937,2025-04-07 10:53:24.000,free,paused,Gent,nora.1936@example.com,52.64,2,6.13
+70938,2025-04-07 11:56:38.000,free,active,Town 149,lena.1937@example.com,22.46,1,4.65
+70939,2025-04-07 12:43:39.000,free,closed,Basel,milo.1938@example.com,9.73,1,0.00
+70940,2025-04-07 13:41:24.000,team,pending,Aarhus,pia.1939@example.com,230.93,8,34.87
+70941,2025-04-07 14:52:11.000,pro,closed,Tartu,lena.1940@example.com,77.02,1,10.57
+70942,2025-04-07 15:34:57.000,free,active,Malmo,rosa.1941@example.com,24.70,5,4.70
+70943,2025-04-07 16:56:15.000,free,closed,Town 034,sam.1942@example.com,29.34,1,1.36
+70944,2025-04-07 18:05:31.000,free,closed,Town 040,pia.1943@example.com,17.53,1,0.00
+70945,2025-04-07 18:28:20.000,pro,closed,Basel,dan.1944@example.com,65.99,1,2.71
+70946,2025-04-07 19:42:38.000,team,active,Town 118,jade.1945@example.com,48.10,2,8.03
+70947,2025-04-07 20:11:51.000,pro,active,Gent,finn.1946@example.com,53.41,1,6.33
+70948,2025-04-07 21:13:41.000,free,paused,Town 073,ben.1947@example.com,7.82,3,0.00
+70949,2025-04-07 22:25:14.000,free,pending,Town 086,kai.1948@example.com,12.27,1,1.84
+70950,2025-04-07 23:23:13.000,pro,closed,Tartu,rosa.1949@example.com,200.80,2,11.92
+70951,2025-04-08 00:29:05.000,pro,active,Town 159,quin.1950@example.com,65.99,5,5.39
+70952,2025-04-08 01:19:32.000,free,closed,,hana.1951@example.com,27.86,1,3.28
+70953,2025-04-08 02:13:14.000,pro,active,Town 109,nora.1952@example.com,172.62,1,24.82
+70954,2025-04-08 03:36:05.000,free,closed,Pecs,lena.1953@example.com,76.39,2,8.77
+70955,2025-04-08 04:00:14.000,team,refunded,Riga,lena.1954@example.com,538.85,1,57.29
+70956,2025-04-08 05:36:34.000,pro,closed,Town 110,quin.1955@example.com,54.02,7,5.02
+70957,2025-04-08 06:02:36.000,team,pending,Utrecht,finn.1956@example.com,236.47,1,25.32
+70958,2025-04-08 07:08:17.000,team,pending,Town 058,ivo.1957@example.com,94.79,2,3.06
+70959,2025-04-08 08:14:14.000,pro,closed,Cork,finn.1958@example.com,78.12,1,6.21
+70960,2025-04-08 09:01:43.000,shop,active,Riga,eva.1959@example.com,57.98,1,6.03
+70961,2025-04-08 10:13:38.000,free,paused,Pecs,eva.1960@example.com,42.49,6,7.04
+70962,2025-04-08 11:00:25.000,pro,active,Brno,pia.1961@example.com,12.52,3,1.84
+70963,2025-04-08 12:06:02.000,free,pending,Kosice,ben.1962@example.com,5.52,3,0.00
+70964,2025-04-08 12:55:59.000,free,refunded,Aarhus,gus.1963@example.com,28.05,3,4.02
+70965,2025-04-08 14:10:30.000,team,active,Bari,lena.1964@example.com,38.83,5,7.56
+70966,2025-04-08 15:06:19.000,free,closed,Utrecht,ivo.1965@example.com,10.13,3,0.28
+70967,2025-04-08 16:07:47.000,pro,active,Riga,ben.1966@example.com,22.16,3,0.00
+70968,2025-04-08 16:37:29.000,free,active,Kosice,milo.1967@example.com,9.26,6,1.19
+70969,2025-04-08 17:22:01.000,free,active,Malmo,nora.1968@example.com,5.13,1,1.01
+70970,2025-04-08 18:20:22.000,free,closed,Town 042,pia.1969@example.com,55.92,4,0.00
+70971,2025-04-08 19:52:41.000,free,refunded,Town 082,cleo.1970@example.com,22.32,2,6.38
+70972,2025-04-08 20:33:17.000,team,active,Malmo,hana.1971@example.com,123.51,4,4.66
+70973,2025-04-08 21:16:46.000,pro,active,Town 017,ben.1972@example.com,17.47,1,0.30
+70974,2025-04-08 22:10:10.000,free,paused,Gent,ben.1973@example.com,12.37,1,1.83
+70975,2025-04-08 23:20:35.000,pro,closed,Utrecht,nora.1974@example.com,19.22,3,1.34
+70976,2025-04-09 00:48:09.000,free,closed,Tartu,otto.1975@example.com,,8,0.53
+70977,2025-04-09 01:36:04.000,free,pending,Town 151,ben.1976@example.com,22.84,3,3.11
+70978,2025-04-09 02:35:33.000,free,pending,Leiden,eva.1616@example.com,3.77,7,1.62
+70979,2025-04-09 03:40:42.000,pro,pending,Aarhus,ben.1978@example.com,73.42,4,9.83
+70980,2025-04-09 04:03:05.000,free,active,Town 094,dan.1979@example.com,53.43,6,3.52
+70981,2025-04-09 04:57:30.000,pro,closed,Town 014,tara.1980@example.com,28.37,3,0.00
+70982,2025-04-09 06:13:43.000,free,refunded,Bilbao,hana.1981@example.com,6.53,1,1.21
+70983,2025-04-09 07:03:35.000,team,active,Town 092,lena.1982@example.com,102.50,6,17.65
+70984,2025-04-09 08:13:58.000,free,closed,Town 098,sam.1983@example.com,26.73,4,0.00
+70985,2025-04-09 09:22:40.000,free,closed,Utrecht,quin.1984@example.com,29.41,1,0.92
+70986,2025-04-09 09:56:49.000,team,active,Malmo,ivo.1985@example.com,101.34,3,11.27
+70987,2025-04-09 10:59:44.000,free,closed,Porto,ivo.1986@example.com,14.88,3,3.92
+70988,2025-04-09 11:45:01.000,pro,closed,Siena,ana.1987@example.com,5.75,3,1.23
+70989,2025-04-09 12:32:20.000,free,closed,Malmo,eva.1988@example.com,21.84,1,4.38
+70990,2025-04-09 13:37:08.000,free,active,Brno,finn.1989@example.com,34.54,4,1.78
+70991,2025-04-09 14:35:48.000,pro,pending,Basel,finn.1990@example.com,30.51,1,5.78
+70992,2025-04-09 15:27:26.000,team,paused,Town 108,rosa.1991@example.com,334.23,5,30.46
+70993,2025-04-09 17:07:27.000,free,active,Lyon,pia.1992@example.com,9.46,4,0.00
+70994,2025-04-09 17:34:13.000,free,active,Town 107,kai.1993@example.com,8.91,1,0.30
+70995,2025-04-09 18:44:34.000,team,pending,Cork,sam.1739@example.com,14.44,7,5.41
+70996,2025-04-09 19:45:00.000,free,pending,Leiden,hana.1995@example.com,12.14,2,2.10
+70997,2025-04-09 20:47:25.000,free,pending,Siena,hana.1996@example.com,34.34,1,5.02
+70998,2025-04-09 21:34:07.000,shop,paused,Bilbao,ana.1997@example.com,14.92,2,0.00
+70999,2025-04-09 22:33:48.000,free,paused,Porto,ben.1998@example.com,26.89,2,5.14
+71000,2025-04-09 23:18:54.000,team,active,Town 003,lena.1999@example.com,568.33,10,66.19
+71001,2025-04-10 00:43:21.000,free,closed,Cork,jade.2000@example.com,35.57,3,6.51
+71002,2025-04-10 01:33:59.000,pro,closed,Cork,jade.2001@example.com,213.70,1,16.38
+71003,2025-04-10 02:11:25.000,pro,closed,Aarhus,finn.2002@example.com,69.10,2,7.23
+71004,2025-04-10 03:07:30.000,free,closed,Tartu,finn.2003@example.com,14.23,3,1.94
+71005,2025-04-10 04:25:40.000,shop,refunded,Siena,pia.2004@example.com,149.00,4,22.61
+71006,2025-04-10 05:24:01.000,shop,closed,Town 121,otto.2005@example.com,18.48,3,2.47
+71007,2025-04-10 05:45:56.000,free,closed,Gent,pia.2006@example.com,11.23,1,0.00
+71008,2025-04-10 07:08:56.000,free,closed,Tartu,kai.2007@example.com,30.07,1,5.84
+71009,2025-04-10 07:44:51.000,free,closed,Porto,pia.2008@example.com,13.48,4,0.12
+71010,2025-04-10 08:52:53.000,free,paused,Town 061,tara.2009@example.com,14.36,1,2.42
+71011,2025-04-10 09:57:45.000,free,paused,Leiden,otto.2010@example.com,4.76,3,0.48
+71012,2025-04-10 11:05:58.000,free,active,Bari,finn.2011@example.com,15.31,3,2.87
+71013,2025-04-10 11:59:47.000,free,paused,Cork,sam.2012@example.com,8.85,2,0.00
+71014,2025-04-10 13:09:32.000,free,paused,Pecs,eva.2013@example.com,2.26,3,1.41
+71015,2025-04-10 13:38:53.000,free,active,Town 020,hana.2014@example.com,12.47,3,1.64
+71016,2025-04-10 14:48:24.000,free,refunded,Town 006,ivo.2015@example.com,82.83,7,21.37
+71017,2025-04-10 15:42:34.000,free,active,Porto,cleo.2016@example.com,55.11,3,6.85
+71018,2025-04-10 16:37:31.000,free,closed,Town 065,pia.2017@example.com,,2,2.58
+71019,2025-04-10 17:37:09.000,free,active,Town 153,jade.1612@example.com,22.05,5,0.00
+71020,2025-04-10 18:33:26.000,team,paused,Town 013,quin.1636@example.com,13.43,2,2.51
+71021,2025-04-10 19:22:17.000,team,closed,Cork,tara.2020@example.com,515.44,2,1.94
+71022,2025-04-10 20:26:45.000,free,active,Kosice,eva.2021@example.com,5.00,1,0.00
+71023,2025-04-10 21:32:40.000,pro,pending,Bilbao,ben.2022@example.com,33.58,1,1.78
+71024,2025-04-10 22:07:55.000,free,closed,Brno,cleo.2023@example.com,10.35,2,0.00
+71025,2025-04-10 23:18:10.000,pro,pending,Siena,lena.2024@example.com,90.76,4,9.02
+71026,2025-04-11 00:14:10.000,free,pending,Utrecht,rosa.2025@example.com,20.13,8,0.63
+71027,2025-04-11 01:09:44.000,free,closed,Graz,ivo.2026@example.com,7.22,4,1.69
+71028,2025-04-11 02:15:27.000,free,closed,Town 078,hana.2027@example.com,21.62,3,1.72
+71029,2025-04-11 03:39:05.000,shop,paused,Town 097,lena.2028@example.com,153.28,3,16.94
+71030,2025-04-11 04:07:08.000,pro,pending,Riga,milo.2029@example.com,11.93,1,1.75
+71031,2025-04-11 05:35:23.000,free,paused,Town 051,hana.2030@example.com,59.61,1,5.94
+71032,2025-04-11 06:31:10.000,free,closed,Graz,nora.2031@example.com,9.76,3,0.00
+71033,2025-04-11 07:20:19.000,team,closed,Split,milo.2032@example.com,63.80,3,3.99
+71034,2025-04-11 07:47:04.000,free,closed,Utrecht,nora.2033@example.com,141.04,4,14.13
+71035,2025-04-11 09:20:06.000,pro,closed,Gent,nora.2034@example.com,18.42,12,0.82
+71036,2025-04-11 09:58:35.000,free,paused,Bilbao,sam.2035@example.com,14.52,2,1.69
+71037,2025-04-11 11:03:10.000,team,closed,Town 119,tara.2036@example.com,107.64,2,0.00
+71038,2025-04-11 11:52:58.000,free,closed,Riga,milo.2037@example.com,30.07,4,1.46
+71039,2025-04-11 12:43:58.000,pro,active,Town 060,lena.2038@example.com,37.57,9,5.42
+71040,2025-04-11 14:03:43.000,free,paused,Leiden,kai.2039@example.com,11.44,5,1.98
+71041,2025-04-11 14:33:34.000,pro,closed,Brno,ivo.2040@example.com,180.77,7,6.33
+71042,2025-04-11 15:25:04.000,free,paused,Graz,sam.2041@example.com,25.76,6,2.63
+71043,2025-04-11 17:07:23.000,free,closed,Cork,jade.2042@example.com,20.43,8,3.05
+71044,2025-04-11 17:53:14.000,team,active,Town 031,hana.2043@example.com,169.32,3,3.93
+71045,2025-04-11 18:19:49.000,free,closed,Riga,rosa.2044@example.com,10.88,7,0.00
+71046,2025-04-11 19:26:02.000,pro,closed,Siena,sam.2045@example.com,64.77,2,8.80
+71047,2025-04-11 20:23:24.000,free,active,Town 131,cleo.2046@example.com,64.06,2,11.41
+71048,2025-04-11 21:35:49.000,free,closed,Riga,dan.2047@example.com,42.97,2,0.00
+71049,2025-04-11 22:30:19.000,free,active,Town 113,ben.2048@example.com,15.25,1,0.00
+71050,2025-04-11 23:23:49.000,free,closed,Utrecht,hana.2049@example.com,18.45,2,0.00
+71051,2025-04-12 00:27:26.000,free,active,Riga,eva.2050@example.com,26.61,10,2.24
+71052,2025-04-12 01:46:41.000,team,pending,Riga,sam.2051@example.com,159.24,7,20.37
+71053,2025-04-12 02:33:40.000,free,pending,Split,hana.1996@example.com,35.53,2,7.48
+71054,2025-04-12 03:28:29.000,free,active,Aarhus,jade.2053@example.com,58.06,5,7.90
+71055,2025-04-12 03:54:52.000,pro,active,Town 057,cleo.2054@example.com,108.44,4,20.04
+71056,2025-04-12 05:23:36.000,pro,active,Utrecht,lena.2055@example.com,178.56,1,5.80
+71057,2025-04-12 06:07:50.000,pro,active,Brno,ana.2056@example.com,100.12,1,2.37
+71058,2025-04-12 07:30:23.000,pro,refunded,Split,ana.2057@example.com,55.92,2,5.49
+71059,2025-04-12 07:43:15.000,team,refunded,Split,dan.2058@example.com,40.36,2,3.94
+71060,2025-04-12 09:12:59.000,free,pending,Town 075,nora.2059@example.com,64.10,2,0.53
+71061,2025-04-12 09:42:12.000,pro,closed,Kosice,pia.2060@example.com,11.46,1,0.00
+71062,2025-04-12 10:46:25.000,free,closed,,pia.2061@example.com,11.77,12,1.82
+71063,2025-04-12 11:47:12.000,pro,closed,Pecs,ana.2062@example.com,12.53,1,2.55
+71064,2025-04-12 13:05:59.000,free,active,Cork,hana.2063@example.com,5.56,3,0.00
+71065,2025-04-12 14:10:04.000,free,paused,Kosice,gus.2064@example.com,12.71,3,3.71
+71066,2025-04-12 14:30:52.000,pro,pending,Turku,tara.2065@example.com,,1,4.02
+71067,2025-04-12 15:54:05.000,pro,closed,Town 065,pia.2066@example.com,19.88,6,4.14
+71068,2025-04-12 16:21:09.000,free,closed,Town 107,pia.2067@example.com,5.21,2,0.26
+71069,2025-04-12 17:18:21.000,free,closed,Gent,jade.2068@example.com,20.11,2,4.44
+71070,2025-04-12 18:38:40.000,free,closed,Aarhus,lena.2069@example.com,13.00,1,2.35
+71071,2025-04-12 20:01:37.000,team,active,Town 124,cleo.2070@example.com,107.40,3,5.74
+71072,2025-04-12 20:53:28.000,free,closed,Porto,otto.2071@example.com,19.61,10,1.03
+71073,2025-04-12 21:17:04.000,free,active,Malmo,sam.2072@example.com,1.23,5,0.00
+71074,2025-04-12 22:33:12.000,free,closed,Utrecht,pia.2073@example.com,36.58,2,2.73
+71075,2025-04-12 23:31:11.000,pro,closed,Bari,ivo.2074@example.com,60.69,3,0.43
+71076,2025-04-13 00:28:15.000,pro,active,Town 127,cleo.2075@example.com,78.67,4,0.00
+71077,2025-04-13 01:19:53.000,free,closed,Turku,dan.2076@example.com,105.59,1,6.90
+71078,2025-04-13 02:36:04.000,free,paused,Riga,milo.2077@example.com,18.38,6,0.27
+71079,2025-04-13 03:31:19.000,free,closed,Town 047,quin.2078@example.com,2.14,2,0.00
+71080,2025-04-13 04:27:53.000,free,paused,Lyon,rosa.2079@example.com,41.41,3,5.72
+71081,2025-04-13 05:07:03.000,free,closed,Town 141,rosa.2080@example.com,17.55,1,2.62
+71082,2025-04-13 06:34:35.000,pro,active,Utrecht,finn.2081@example.com,8.16,5,1.20
+71083,2025-04-13 07:31:06.000,pro,active,Porto,finn.2082@example.com,28.73,2,1.98
+71084,2025-04-13 07:48:32.000,free,paused,Gent,jade.2083@example.com,40.38,2,7.56
+71085,2025-04-13 09:05:50.000,pro,paused,Basel,ben.2084@example.com,172.76,2,25.04
+71086,2025-04-13 09:46:42.000,free,closed,Brno,rosa.2085@example.com,24.59,2,3.67
+71087,2025-04-13 11:19:43.000,pro,closed,Town 134,finn.2086@example.com,41.27,1,3.12
+71088,2025-04-13 11:53:32.000,free,closed,Riga,quin.2087@example.com,13.02,1,2.87
+71089,2025-04-13 12:45:25.000,pro,closed,Lyon,dan.2088@example.com,283.81,1,14.73
+71090,2025-04-13 13:32:25.000,free,closed,Split,otto.2089@example.com,55.32,4,3.40
+71091,2025-04-13 15:07:19.000,pro,active,Siena,ben.2090@example.com,116.40,1,8.46
+71092,2025-04-13 15:37:37.000,free,closed,Lyon,eva.2091@example.com,4.34,7,0.00
+71093,2025-04-13 16:27:37.000,free,closed,Bilbao,eva.2092@example.com,8.11,4,0.00
+71094,2025-04-13 17:17:25.000,free,active,Town 086,ivo.2093@example.com,22.34,1,0.00
+71095,2025-04-13 18:39:26.000,free,active,Bari,rosa.2094@example.com,4.27,1,2.43
+71096,2025-04-13 19:26:33.000,free,closed,Bari,quin.2095@example.com,65.20,2,3.76
+71097,2025-04-13 20:29:47.000,free,closed,Leiden,lena.2096@example.com,17.23,1,1.76
+71098,2025-04-13 21:56:43.000,pro,active,Aarhus,nora.2097@example.com,,5,3.85
+71099,2025-04-13 22:45:45.000,free,paused,,pia.2098@example.com,16.22,1,2.99
+71100,2025-04-13 23:22:24.000,free,active,Town 089,finn.2099@example.com,1.84,2,0.75
+71101,2025-04-14 00:43:34.000,pro,closed,Town 057,quin.2100@example.com,35.44,1,4.68
+71102,2025-04-14 01:32:12.000,pro,active,Utrecht,gus.2101@example.com,,3,0.00
+71103,2025-04-14 02:37:38.000,free,refunded,Brno,eva.2102@example.com,5.47,11,0.61
+71104,2025-04-14 02:55:19.000,team,closed,Siena,gus.2103@example.com,99.86,1,8.19
+71105,2025-04-14 04:04:02.000,free,pending,Split,hana.2104@example.com,11.70,2,1.46
+71106,2025-04-14 05:09:52.000,pro,closed,Leiden,lena.2105@example.com,52.13,5,6.61
+71107,2025-04-14 05:59:10.000,team,active,Kosice,otto.2106@example.com,44.80,4,0.46
+71108,2025-04-14 07:00:35.000,pro,closed,Lyon,jade.2107@example.com,55.04,10,1.03
+71109,2025-04-14 08:30:29.000,shop,closed,Leiden,eva.2108@example.com,110.23,1,11.23
+71110,2025-04-14 08:51:11.000,free,closed,Town 084,milo.2109@example.com,6.75,1,0.00
+71111,2025-04-14 09:54:24.000,free,closed,Lyon,finn.2110@example.com,5.71,1,1.58
+71112,2025-04-14 11:21:19.000,free,active,Graz,tara.2111@example.com,5.00,2,1.19
+71113,2025-04-14 11:56:27.000,team,refunded,Turku,hana.2112@example.com,157.52,3,6.10
+71114,2025-04-14 12:43:56.000,pro,closed,Turku,hana.2113@example.com,24.24,4,4.07
+71115,2025-04-14 13:39:42.000,team,closed,Basel,nora.2114@example.com,40.97,1,5.53
+71116,2025-04-14 14:44:14.000,pro,active,Malmo,gus.2115@example.com,110.83,1,0.87
+71117,2025-04-14 15:51:23.000,team,pending,Bilbao,ben.2116@example.com,83.07,1,11.62
+71118,2025-04-14 16:43:19.000,free,refunded,Siena,rosa.2117@example.com,9.83,2,0.64
+71119,2025-04-14 17:46:55.000,free,refunded,Porto,tara.2118@example.com,23.05,1,0.00
+71120,2025-04-14 18:24:01.000,free,closed,Town 007,eva.2119@example.com,6.53,9,2.31
+71121,2025-04-14 19:22:10.000,team,active,Graz,sam.2120@example.com,20.16,1,2.94
+71122,2025-04-14 20:30:03.000,pro,closed,Pecs,rosa.2121@example.com,88.54,2,8.12
+71123,2025-04-14 21:39:15.000,shop,closed,Tartu,eva.2122@example.com,40.34,4,6.32
+71124,2025-04-14 22:39:36.000,free,closed,Malmo,ana.2123@example.com,5.71,10,0.00
+71125,2025-04-14 23:49:35.000,shop,closed,Town 139,milo.2124@example.com,87.01,4,10.61
+71126,2025-04-15 00:36:03.000,free,closed,Aarhus,ana.2125@example.com,542.32,2,24.30
+71127,2025-04-15 01:38:37.000,free,closed,Cork,eva.2126@example.com,40.83,1,4.09
+71128,2025-04-15 02:02:12.000,free,paused,Split,tara.2127@example.com,7.51,9,1.47
+71129,2025-04-15 03:35:43.000,shop,closed,Town 155,eva.2128@example.com,36.13,1,2.56
+71130,2025-04-15 04:03:10.000,pro,paused,Town 086,jade.2129@example.com,1572.00,2,258.08
+71131,2025-04-15 05:37:34.000,free,paused,Town 064,cleo.2130@example.com,13.92,2,0.76
+71132,2025-04-15 05:55:49.000,pro,pending,Town 109,hana.2131@example.com,95.49,2,8.84
+71133,2025-04-15 07:32:15.000,free,closed,Town 083,milo.2132@example.com,16.13,2,0.00
+71134,2025-04-15 07:52:41.000,team,active,Utrecht,nora.2133@example.com,15.08,3,1.61
+71135,2025-04-15 08:54:21.000,pro,paused,Tartu,tara.2134@example.com,28.45,4,3.79
+71136,2025-04-15 10:06:20.000,team,active,Leiden,quin.2135@example.com,25.83,1,3.82
+71137,2025-04-15 10:38:42.000,pro,active,Porto,sam.2136@example.com,18.75,1,2.79
+71138,2025-04-15 12:15:35.000,free,closed,Gent,ben.2137@example.com,12.50,9,0.12
+71139,2025-04-15 12:35:11.000,pro,closed,Siena,finn.2138@example.com,21.27,9,0.23
+71140,2025-04-15 13:47:51.000,team,active,Basel,jade.2139@example.com,10.89,2,1.71
+71141,2025-04-15 15:07:54.000,pro,closed,Town 015,lena.2140@example.com,36.29,6,1.68
+71142,2025-04-15 16:00:59.000,free,paused,Riga,nora.2141@example.com,20.10,3,0.00
+71143,2025-04-15 17:08:30.000,free,closed,,ivo.2142@example.com,23.32,2,2.26
+71144,2025-04-15 18:03:52.000,pro,closed,Town 004,jade.2143@example.com,5.51,1,0.00
+71145,2025-04-15 18:22:20.000,free,closed,Riga,cleo.2144@example.com,20.64,5,0.83
+71146,2025-04-15 19:48:58.000,free,paused,Town 032,ben.2145@example.com,,6,0.00
+71147,2025-04-15 20:12:00.000,free,refunded,Brno,gus.2146@example.com,9.30,2,2.33
+71148,2025-04-15 21:20:59.000,team,pending,Town 106,otto.2147@example.com,7.50,1,1.00
+71149,2025-04-15 22:13:03.000,team,closed,Tartu,pia.2148@example.com,38.12,5,0.00
+71150,2025-04-15 23:42:33.000,team,closed,Town 159,ana.2149@example.com,67.58,1,12.26
+71151,2025-04-16 00:15:34.000,shop,closed,,tara.2150@example.com,222.67,7,3.98
+71152,2025-04-16 01:35:14.000,team,active,Town 143,dan.2151@example.com,58.12,1,4.86
+71153,2025-04-16 02:15:21.000,free,refunded,Cork,kai.2152@example.com,21.09,3,3.14
+71154,2025-04-16 03:17:36.000,team,active,Town 078,sam.2153@example.com,39.06,12,1.71
+71155,2025-04-16 04:30:25.000,pro,pending,Bilbao,eva.2154@example.com,11.05,5,1.14
+71156,2025-04-16 05:30:50.000,free,active,Brno,nora.2155@example.com,19.22,4,5.00
+71157,2025-04-16 06:15:37.000,free,closed,Leiden,eva.2156@example.com,52.35,1,9.35
+71158,2025-04-16 07:14:17.000,free,active,Utrecht,kai.2157@example.com,,3,2.96
+71159,2025-04-16 07:43:08.000,free,paused,Town 112,jade.2158@example.com,13.91,3,2.34
+71160,2025-04-16 09:07:48.000,team,closed,Town 104,dan.2159@example.com,218.63,1,12.42
+71161,2025-04-16 09:51:39.000,pro,pending,Utrecht,pia.2160@example.com,,16,3.52
+71162,2025-04-16 10:48:10.000,pro,closed,Basel,gus.2161@example.com,83.01,6,0.00
+71163,2025-04-16 12:05:31.000,free,refunded,Town 038,quin.2162@example.com,16.82,2,0.00
+71164,2025-04-16 12:31:01.000,team,active,Town 090,nora.2163@example.com,21.89,2,3.33
+71165,2025-04-16 14:15:11.000,pro,closed,Riga,finn.1078@example.com,52.10,1,8.17
+71166,2025-04-16 14:31:37.000,pro,paused,Town 152,kai.2165@example.com,117.76,1,11.48
+71167,2025-04-16 15:24:43.000,free,closed,Town 028,quin.2166@example.com,12.12,6,2.71
+71168,2025-04-16 16:54:26.000,free,closed,Aarhus,quin.2167@example.com,7.33,4,2.98
+71169,2025-04-16 17:42:53.000,pro,closed,Town 041,cleo.2168@example.com,33.21,4,1.79
+71170,2025-04-16 18:29:36.000,pro,closed,Town 048,ben.2169@example.com,64.40,6,12.66
+71171,2025-04-16 19:13:15.000,free,paused,Town 002,sam.2170@example.com,145.60,16,27.82
+71172,2025-04-16 20:53:34.000,pro,pending,Pecs,hana.2171@example.com,33.08,2,0.31
+71173,2025-04-16 21:40:34.000,team,active,Leiden,ana.2172@example.com,10.59,5,0.90
+71174,2025-04-16 22:15:55.000,free,closed,Siena,eva.2173@example.com,16.41,1,2.60
+71175,2025-04-16 23:40:49.000,free,pending,Town 040,dan.2174@example.com,12.42,11,0.53
+71176,2025-04-17 00:46:54.000,pro,pending,Riga,ivo.2175@example.com,,2,0.00
+71177,2025-04-17 01:32:29.000,free,closed,Pecs,dan.2176@example.com,25.22,2,4.74
+71178,2025-04-17 02:11:57.000,free,closed,Town 017,kai.2177@example.com,,2,0.28
+71179,2025-04-17 03:13:21.000,pro,closed,Town 021,nora.2178@example.com,27.87,6,2.23
+71180,2025-04-17 04:02:45.000,free,closed,Town 093,lena.1314@example.com,41.23,3,9.88
+71181,2025-04-17 05:20:51.000,team,active,Lyon,ana.2180@example.com,,4,5.74
+71182,2025-04-17 05:56:55.000,pro,closed,Tartu,quin.2181@example.com,62.07,5,7.42
+71183,2025-04-17 06:47:49.000,free,closed,Pecs,tara.2182@example.com,33.87,1,2.45
+71184,2025-04-17 08:21:47.000,free,refunded,Town 064,ben.2183@example.com,6.05,5,0.00
+71185,2025-04-17 08:54:27.000,free,active,Pecs,rosa.2184@example.com,13.82,14,1.53
+71186,2025-04-17 10:01:23.000,free,closed,Town 097,otto.2185@example.com,74.48,2,8.51
+71187,2025-04-17 10:40:10.000,free,active,,ben.2186@example.com,11.06,3,0.05
+71188,2025-04-17 11:53:13.000,team,active,Basel,milo.2187@example.com,72.88,1,2.19
+71189,2025-04-17 13:04:51.000,pro,closed,Graz,jade.2188@example.com,76.59,8,12.23
+71190,2025-04-17 13:44:26.000,shop,active,Kosice,nora.2189@example.com,153.51,7,30.12
+71191,2025-04-17 14:44:54.000,pro,closed,Split,cleo.2190@example.com,21.33,5,0.00
+71192,2025-04-17 16:01:58.000,free,active,Town 065,quin.2191@example.com,7.49,9,1.02
+71193,2025-04-17 17:04:20.000,free,active,Town 038,pia.2192@example.com,34.25,3,2.65
+71194,2025-04-17 17:50:48.000,team,closed,Leiden,ben.2193@example.com,124.57,1,19.01
+71195,2025-04-17 18:30:03.000,free,closed,Cork,ana.2194@example.com,17.11,2,0.00
+71196,2025-04-17 19:28:10.000,pro,closed,Town 074,sam.2195@example.com,23.98,4,0.00
+71197,2025-04-17 20:30:23.000,pro,pending,Utrecht,gus.2196@example.com,67.18,4,9.07
+71198,2025-04-17 21:08:42.000,team,refunded,Tartu,tara.2197@example.com,161.60,14,11.64
+71199,2025-04-17 22:19:54.000,free,closed,Gent,ben.2198@example.com,63.15,3,2.90
+71200,2025-04-17 23:13:49.000,free,closed,Bari,ana.2199@example.com,46.10,2,4.53
+71201,2025-04-18 00:30:04.000,pro,active,Turku,sam.2200@example.com,50.31,2,9.48
+71202,2025-04-18 01:40:45.000,free,active,Tartu,jade.2201@example.com,6.04,1,3.42
+71203,2025-04-18 02:30:30.000,team,active,Town 055,kai.2202@example.com,63.78,9,8.53
+71204,2025-04-18 03:03:06.000,free,closed,Malmo,otto.2203@example.com,34.85,3,4.19
+71205,2025-04-18 04:00:57.000,pro,closed,,pia.2204@example.com,37.69,1,0.00
+71206,2025-04-18 04:51:00.000,free,closed,Graz,tara.2205@example.com,101.48,1,11.67
+71207,2025-04-18 06:13:10.000,free,paused,Town 080,sam.2206@example.com,,8,1.52
+71208,2025-04-18 06:58:07.000,free,closed,Brno,finn.2207@example.com,2.74,1,0.00
+71209,2025-04-18 08:15:46.000,free,paused,Town 081,ben.2208@example.com,24.90,5,5.10
+71210,2025-04-18 09:07:04.000,team,pending,Gent,kai.2209@example.com,22.13,8,3.17
+71211,2025-04-18 09:40:43.000,free,pending,Town 009,gus.2210@example.com,4.13,2,0.00
+71212,2025-04-18 10:45:29.000,team,closed,Porto,rosa.2211@example.com,99.63,1,14.35
+71213,2025-04-18 12:17:11.000,pro,active,Aarhus,gus.2212@example.com,46.72,5,7.28
+71214,2025-04-18 13:02:07.000,free,active,Town 006,otto.2213@example.com,7.93,6,2.48
+71215,2025-04-18 14:09:30.000,team,closed,Bari,kai.2214@example.com,42.33,1,3.50
+71216,2025-04-18 14:45:40.000,free,closed,Pecs,tara.2215@example.com,76.96,5,2.17
+71217,2025-04-18 15:35:19.000,pro,paused,Turku,rosa.2216@example.com,21.11,3,1.60
+71218,2025-04-18 17:08:14.000,pro,refunded,Pecs,jade.2217@example.com,51.14,5,3.87
+71219,2025-04-18 17:55:56.000,free,pending,Tartu,otto.2218@example.com,20.29,5,1.88
+71220,2025-04-18 18:36:48.000,pro,closed,Town 047,kai.2219@example.com,14.41,1,0.00
+71221,2025-04-18 19:32:10.000,free,closed,Kosice,ana.2220@example.com,6.13,1,1.14
+71222,2025-04-18 20:53:10.000,free,closed,Graz,gus.2221@example.com,12.08,8,2.75
+71223,2025-04-18 21:09:21.000,shop,closed,Town 158,nora.2222@example.com,53.59,5,5.29
+71224,2025-04-18 22:06:02.000,pro,closed,Graz,tara.1921@example.com,63.77,6,5.63
+71225,2025-04-18 23:18:17.000,pro,active,Town 054,ana.2224@example.com,148.35,1,9.14
+71226,2025-04-19 00:12:43.000,team,pending,Tartu,jade.2225@example.com,51.54,7,1.28
+71227,2025-04-19 01:29:55.000,free,closed,Town 068,sam.2226@example.com,10.19,5,0.00
+71228,2025-04-19 02:40:03.000,free,closed,Town 126,gus.2227@example.com,120.00,4,21.04
+71229,2025-04-19 03:28:19.000,pro,active,Leiden,finn.2228@example.com,129.11,8,25.06
+71230,2025-04-19 04:38:20.000,free,refunded,Split,ivo.2229@example.com,77.97,5,9.48
+71231,2025-04-19 05:37:46.000,free,active,Town 157,milo.2230@example.com,21.87,3,0.32
+71232,2025-04-19 06:35:02.000,free,closed,Graz,lena.2231@example.com,13.75,3,3.49
+71233,2025-04-19 07:19:15.000,free,pending,Basel,jade.2232@example.com,27.95,1,2.68
+71234,2025-04-19 08:24:29.000,team,active,Riga,cleo.2233@example.com,356.76,3,62.35
+71235,2025-04-19 09:02:31.000,free,paused,Gent,tara.2234@example.com,8.59,4,0.00
+71236,2025-04-19 09:37:49.000,free,paused,Town 035,pia.2235@example.com,16.45,3,2.05
+71237,2025-04-19 11:08:11.000,pro,closed,Siena,ben.2236@example.com,50.63,4,10.23
+71238,2025-04-19 11:49:17.000,pro,closed,Brno,kai.2237@example.com,3.58,1,0.00
+71239,2025-04-19 13:04:45.000,free,closed,Riga,milo.2238@example.com,9.14,3,2.13
+71240,2025-04-19 13:33:47.000,free,closed,Malmo,rosa.2239@example.com,18.28,3,4.86
+71241,2025-04-19 14:37:09.000,team,pending,Town 132,jade.2240@example.com,52.45,2,1.29
+71242,2025-04-19 15:44:44.000,free,pending,Basel,tara.2241@example.com,37.99,2,7.48
+71243,2025-04-19 17:07:02.000,free,closed,Town 101,lena.2242@example.com,9.39,1,0.00
+71244,2025-04-19 17:19:19.000,pro,closed,Town 080,lena.2243@example.com,33.59,2,3.79
+71245,2025-04-19 18:29:27.000,free,closed,Turku,rosa.2244@example.com,43.90,1,8.02
+71246,2025-04-19 19:30:12.000,pro,closed,Aarhus,finn.2245@example.com,12.71,3,0.00
+71247,2025-04-19 20:27:36.000,pro,closed,Porto,gus.2246@example.com,128.38,4,7.30
+71248,2025-04-19 21:53:42.000,free,closed,Basel,ben.2247@example.com,35.89,4,3.77
+71249,2025-04-19 22:52:55.000,pro,active,Brno,finn.2248@example.com,186.54,4,5.63
+71250,2025-04-19 23:10:52.000,free,active,Town 087,tara.2249@example.com,11.44,6,4.72
+71251,2025-04-20 00:01:23.000,pro,closed,Town 117,lena.2250@example.com,30.22,14,1.56
+71252,2025-04-20 01:05:51.000,pro,pending,Town 086,nora.2251@example.com,102.20,2,18.21
+71253,2025-04-20 02:03:16.000,free,closed,Cork,quin.2252@example.com,23.88,1,2.50
+71254,2025-04-20 03:15:40.000,pro,refunded,Porto,lena.2253@example.com,18.01,5,3.58
+71255,2025-04-20 04:18:16.000,team,active,Riga,lena.2254@example.com,26.98,3,5.26
+71256,2025-04-20 04:56:38.000,pro,closed,Siena,ben.2255@example.com,82.82,8,10.10
+71257,2025-04-20 06:23:35.000,team,closed,Town 096,ana.2256@example.com,84.91,1,12.06
+71258,2025-04-20 06:44:19.000,free,pending,Gent,nora.2257@example.com,45.00,2,1.67
+71259,2025-04-20 07:44:24.000,free,refunded,Lyon,ivo.2258@example.com,11.17,2,0.80
+71260,2025-04-20 09:15:22.000,free,closed,Brno,ana.2259@example.com,10.07,8,0.00
+71261,2025-04-20 09:53:20.000,free,paused,Brno,cleo.2260@example.com,123.12,1,4.97
+71262,2025-04-20 10:35:31.000,pro,closed,Tartu,ana.2261@example.com,52.78,5,7.39
+71263,2025-04-20 12:06:32.000,team,pending,Riga,dan.2262@example.com,198.09,3,12.15
+71264,2025-04-20 12:35:12.000,free,paused,Town 140,sam.2263@example.com,17.93,3,1.64
+71265,2025-04-20 13:29:48.000,free,closed,Cork,hana.2264@example.com,34.40,8,4.29
+71266,2025-04-20 14:32:51.000,free,active,Town 046,cleo.2265@example.com,29.52,4,3.99
+71267,2025-04-20 16:03:51.000,team,closed,Brno,jade.2266@example.com,143.17,2,9.79
+71268,2025-04-20 16:59:52.000,team,closed,Kosice,quin.2267@example.com,95.59,1,6.72
+71269,2025-04-20 17:25:03.000,team,active,Basel,ivo.2268@example.com,399.56,1,17.85
+71270,2025-04-20 18:29:12.000,free,closed,Town 061,nora.2269@example.com,123.15,4,20.75
+71271,2025-04-20 19:47:41.000,pro,closed,Cork,rosa.2270@example.com,92.74,4,3.57
+71272,2025-04-20 20:13:09.000,pro,closed,Aarhus,otto.2271@example.com,36.35,1,7.25
+71273,2025-04-20 21:38:34.000,team,closed,Gent,gus.2272@example.com,153.48,2,21.73
+71274,2025-04-20 22:05:56.000,pro,active,Malmo,dan.2273@example.com,21.79,5,0.00
+71275,2025-04-20 23:26:11.000,free,closed,Lyon,tara.2274@example.com,9.60,3,1.09
+71276,2025-04-21 00:23:44.000,free,closed,Lyon,rosa.2275@example.com,15.93,2,0.26
+71277,2025-04-21 01:10:58.000,free,paused,Town 155,rosa.2276@example.com,4.44,2,2.75
+71278,2025-04-21 02:44:55.000,pro,closed,Graz,sam.2277@example.com,64.49,1,0.16
+71279,2025-04-21 03:35:49.000,team,active,Town 087,kai.2278@example.com,116.95,1,11.45
+71280,2025-04-21 04:08:38.000,free,closed,Town 003,dan.2279@example.com,5.22,2,0.00
+71281,2025-04-21 04:48:43.000,team,pending,Cork,ivo.2280@example.com,117.25,5,8.60
+71282,2025-04-21 06:02:14.000,team,active,Basel,cleo.2281@example.com,37.72,3,4.10
+71283,2025-04-21 06:57:46.000,pro,closed,Town 068,cleo.2282@example.com,11.80,1,0.00
+71284,2025-04-21 08:29:19.000,pro,paused,Town 080,otto.2283@example.com,98.15,6,0.15
+71285,2025-04-21 09:12:47.000,team,paused,Basel,finn.2284@example.com,63.64,6,9.83
+71286,2025-04-21 10:04:15.000,team,closed,Siena,nora.2285@example.com,94.12,1,12.62
+71287,2025-04-21 11:10:42.000,team,active,Town 124,dan.2286@example.com,385.49,3,13.19
+71288,2025-04-21 12:08:18.000,free,closed,Split,gus.2287@example.com,15.43,10,1.66
+71289,2025-04-21 12:48:54.000,free,paused,Malmo,dan.2288@example.com,4.96,4,2.14
+71290,2025-04-21 14:05:00.000,shop,active,Town 086,ben.1947@example.com,49.71,3,2.53
+71291,2025-04-21 14:39:42.000,free,closed,Cork,finn.2290@example.com,5.92,5,0.20
+71292,2025-04-21 15:31:00.000,team,closed,Town 122,hana.2291@example.com,38.49,1,4.24
+71293,2025-04-21 16:48:14.000,pro,closed,Town 102,jade.2292@example.com,65.98,4,11.99
+71294,2025-04-21 17:34:39.000,free,paused,Town 014,eva.2293@example.com,56.33,1,5.27
+71295,2025-04-21 18:43:41.000,team,pending,Town 073,kai.2294@example.com,16.45,3,2.78
+71296,2025-04-21 19:44:54.000,free,closed,Kosice,jade.2295@example.com,19.41,3,1.74
+71297,2025-04-21 20:48:15.000,pro,refunded,Lyon,milo.2296@example.com,32.79,3,0.00
+71298,2025-04-21 21:21:07.000,free,closed,Utrecht,nora.2297@example.com,19.71,1,0.60
+71299,2025-04-21 22:36:14.000,team,active,Town 072,rosa.2298@example.com,162.92,6,0.92
+71300,2025-04-21 23:29:08.000,free,closed,Tartu,cleo.2299@example.com,21.11,7,5.01
+71301,2025-04-22 00:44:56.000,free,closed,Town 079,otto.2300@example.com,9.19,1,1.53
+71302,2025-04-22 01:01:27.000,free,active,Malmo,milo.2301@example.com,8.06,1,1.09
+71303,2025-04-22 02:24:11.000,team,closed,Siena,finn.2302@example.com,32.90,4,4.92
+71304,2025-04-22 03:35:47.000,free,pending,Brno,ben.2303@example.com,9.77,2,0.00
+71305,2025-04-22 04:08:39.000,team,active,Leiden,lena.2304@example.com,93.79,3,0.00
+71306,2025-04-22 05:28:55.000,team,refunded,Brno,milo.2305@example.com,73.76,3,2.95
+71307,2025-04-22 06:02:46.000,free,closed,Lyon,kai.2306@example.com,15.11,1,0.97
+71308,2025-04-22 06:54:03.000,pro,closed,Town 028,dan.2307@example.com,52.51,1,6.08
+71309,2025-04-22 08:27:14.000,shop,paused,Gent,sam.2308@example.com,4.49,3,0.00
+71310,2025-04-22 08:54:24.000,free,closed,Brno,lena.2309@example.com,60.00,22,5.11
+71311,2025-04-22 10:06:27.000,pro,closed,Town 048,kai.2310@example.com,37.94,4,1.43
+71312,2025-04-22 11:17:59.000,free,active,Town 099,gus.2311@example.com,43.41,2,6.43
+71313,2025-04-22 12:05:16.000,free,closed,Town 070,lena.2312@example.com,36.84,2,1.50
+71314,2025-04-22 12:34:25.000,pro,active,Town 152,finn.1881@example.com,25.29,3,0.00
+71315,2025-04-22 13:38:21.000,team,active,Aarhus,ben.2314@example.com,83.01,5,4.41
+71316,2025-04-22 14:57:22.000,shop,refunded,Bilbao,ben.2315@example.com,88.90,3,7.35
+71317,2025-04-22 16:09:34.000,free,closed,Porto,kai.2316@example.com,33.38,11,0.38
+71318,2025-04-22 16:56:23.000,pro,closed,Pecs,finn.2317@example.com,16.37,3,2.82
+71319,2025-04-22 17:40:55.000,team,pending,Siena,finn.2318@example.com,29.68,1,2.32
+71320,2025-04-22 18:45:35.000,free,active,Split,rosa.2319@example.com,,4,0.78
+71321,2025-04-22 19:51:22.000,pro,active,Town 120,finn.2320@example.com,72.88,1,7.47
+71322,2025-04-22 20:54:31.000,free,pending,Utrecht,finn.1089@example.com,202.90,8,9.17
+71323,2025-04-22 21:40:55.000,free,active,Leiden,otto.2322@example.com,67.33,1,7.24
+71324,2025-04-22 22:27:47.000,free,paused,Siena,quin.2323@example.com,1.94,8,0.66
+71325,2025-04-22 23:15:56.000,team,pending,Leiden,ben.2324@example.com,61.84,5,0.61
+71326,2025-04-23 00:49:19.000,free,closed,Split,ana.2325@example.com,23.76,2,0.09
+71327,2025-04-23 01:46:32.000,free,active,Utrecht,dan.2326@example.com,29.73,4,2.21
+71328,2025-04-23 02:28:57.000,free,active,Malmo,hana.2327@example.com,15.81,1,4.59
+71329,2025-04-23 03:28:03.000,pro,closed,,hana.2328@example.com,15.23,2,1.85
+71330,2025-04-23 04:34:04.000,free,paused,Turku,cleo.2329@example.com,50.41,3,3.68
+71331,2025-04-23 05:32:33.000,team,closed,Utrecht,gus.2330@example.com,748.26,13,125.79
+71332,2025-04-23 06:10:08.000,pro,closed,Aarhus,gus.2331@example.com,63.49,1,10.09
+71333,2025-04-23 06:52:34.000,shop,closed,Town 087,cleo.2332@example.com,48.95,3,4.69
+71334,2025-04-23 08:08:42.000,free,closed,Graz,quin.2333@example.com,12.56,2,0.00
+71335,2025-04-23 08:41:22.000,pro,pending,Bari,kai.2334@example.com,33.96,3,0.92
+71336,2025-04-23 09:36:24.000,pro,active,Aarhus,quin.2335@example.com,60.09,5,4.27
+71337,2025-04-23 10:36:26.000,free,closed,Porto,lena.2336@example.com,3.37,9,1.65
+71338,2025-04-23 12:19:05.000,team,active,Lyon,kai.2337@example.com,42.77,1,7.56
+71339,2025-04-23 13:06:09.000,team,active,Town 034,finn.2338@example.com,914.84,8,108.94
+71340,2025-04-23 13:56:20.000,free,active,Cork,kai.2339@example.com,70.87,2,2.78
+71341,2025-04-23 14:51:38.000,pro,refunded,Town 099,sam.2340@example.com,17.19,2,0.00
+71342,2025-04-23 15:35:19.000,pro,paused,Town 005,finn.2341@example.com,52.46,4,3.63
+71343,2025-04-23 16:37:49.000,team,active,Town 092,tara.2342@example.com,,6,14.69
+71344,2025-04-23 17:36:19.000,team,active,Town 135,rosa.2343@example.com,48.66,3,1.58
+71345,2025-04-23 18:29:12.000,free,active,Town 113,jade.2344@example.com,3.04,5,0.00
+71346,2025-04-23 19:18:48.000,pro,pending,Kosice,lena.2345@example.com,31.79,5,4.34
+71347,2025-04-23 20:15:35.000,pro,closed,Town 142,nora.2346@example.com,17.70,4,2.67
+71348,2025-04-23 21:13:26.000,pro,pending,Town 092,sam.2347@example.com,2.17,2,2.17
+71349,2025-04-23 22:32:45.000,pro,closed,Brno,quin.2348@example.com,31.38,2,5.02
+71350,2025-04-23 23:10:38.000,pro,active,Town 079,ana.2349@example.com,80.30,3,11.34
+71351,2025-04-24 00:02:40.000,free,paused,Town 105,ana.2350@example.com,25.21,1,3.12
+71352,2025-04-24 01:37:15.000,free,closed,Utrecht,lena.2351@example.com,15.36,2,0.00
+71353,2025-04-24 02:32:03.000,free,active,Town 079,sam.2352@example.com,22.75,1,1.31
+71354,2025-04-24 03:41:10.000,free,closed,Brno,tara.2353@example.com,271.07,2,35.74
+71355,2025-04-24 04:21:50.000,free,paused,Split,ben.2354@example.com,3.92,4,0.18
+71356,2025-04-24 05:14:40.000,team,active,Cork,dan.2355@example.com,273.43,1,50.36
+71357,2025-04-24 06:17:44.000,free,active,Town 152,otto.2356@example.com,35.04,3,0.53
+71358,2025-04-24 07:22:26.000,free,pending,Cork,dan.2357@example.com,12.50,1,1.53
+71359,2025-04-24 08:13:48.000,team,active,Gent,rosa.2358@example.com,12.11,2,0.87
+71360,2025-04-24 08:47:38.000,shop,closed,Siena,otto.2359@example.com,104.00,4,7.34
+71361,2025-04-24 09:55:40.000,free,closed,Town 030,eva.2360@example.com,61.57,4,8.90
+71362,2025-04-24 10:34:24.000,free,paused,Town 004,jade.2361@example.com,11.55,9,0.00
+71363,2025-04-24 11:58:48.000,pro,closed,Tartu,ana.2362@example.com,44.94,6,2.09
+71364,2025-04-24 12:57:47.000,free,pending,Aarhus,eva.2363@example.com,3.51,2,0.00
+71365,2025-04-24 13:55:43.000,free,closed,Leiden,jade.2364@example.com,69.48,6,1.08
+71366,2025-04-24 14:55:56.000,pro,active,Lyon,cleo.2365@example.com,68.41,2,3.17
+71367,2025-04-24 16:02:29.000,free,closed,Siena,dan.2366@example.com,10.64,3,0.12
+71368,2025-04-24 16:48:43.000,free,refunded,Kosice,nora.2367@example.com,10.34,5,5.58
+71369,2025-04-24 18:02:29.000,free,closed,Town 118,finn.2368@example.com,83.23,4,16.61
+71370,2025-04-24 18:35:18.000,free,closed,Town 023,dan.2369@example.com,19.50,1,3.76
+71371,2025-04-24 19:53:34.000,pro,closed,Riga,jade.2370@example.com,105.16,8,4.18
+71372,2025-04-24 20:48:59.000,pro,closed,Gent,finn.2371@example.com,49.51,2,0.00
+71373,2025-04-24 21:27:50.000,pro,closed,Town 148,jade.2372@example.com,77.12,3,11.98
+71374,2025-04-24 22:37:30.000,team,pending,Bari,kai.2373@example.com,260.25,11,38.06
+71375,2025-04-24 23:33:17.000,free,closed,Bilbao,pia.2374@example.com,32.87,2,2.97
+71376,2025-04-25 00:23:59.000,pro,refunded,Utrecht,dan.2375@example.com,34.38,4,7.86
+71377,2025-04-25 01:43:21.000,free,closed,Lyon,gus.2376@example.com,8.43,1,0.34
+71378,2025-04-25 01:57:05.000,free,closed,Porto,tara.2377@example.com,60.86,2,6.30
+71379,2025-04-25 03:40:49.000,pro,active,Aarhus,eva.2378@example.com,81.71,5,8.90
+71380,2025-04-25 04:28:27.000,team,closed,Split,pia.2379@example.com,58.26,2,2.42
+71381,2025-04-25 05:20:08.000,pro,active,Cork,ben.2380@example.com,13.42,2,1.54
+71382,2025-04-25 06:06:00.000,shop,active,Pecs,jade.2381@example.com,28.71,2,1.99
+71383,2025-04-25 07:14:40.000,team,active,Siena,ivo.2382@example.com,115.55,1,9.36
+71384,2025-04-25 07:52:03.000,shop,active,Pecs,nora.2383@example.com,622.87,7,17.24
+71385,2025-04-25 08:44:36.000,free,closed,Town 034,hana.2384@example.com,2.51,2,0.97
+71386,2025-04-25 09:43:35.000,team,active,Town 024,quin.2385@example.com,,4,29.84
+71387,2025-04-25 10:37:37.000,pro,active,Utrecht,milo.2386@example.com,29.63,4,1.39
+71388,2025-04-25 11:38:54.000,shop,pending,Town 151,tara.2387@example.com,231.52,2,13.20
+71389,2025-04-25 12:52:51.000,free,pending,Utrecht,ana.2388@example.com,11.45,1,1.23
+71390,2025-04-25 13:42:27.000,free,pending,Porto,eva.2389@example.com,22.09,2,4.99
+71391,2025-04-25 14:53:22.000,free,active,Town 019,lena.2390@example.com,49.91,4,9.19
+71392,2025-04-25 16:03:20.000,free,paused,Gent,hana.2391@example.com,54.02,1,11.35
+71393,2025-04-25 17:07:35.000,team,active,Leiden,ben.2392@example.com,34.81,2,7.03
+71394,2025-04-25 17:45:57.000,free,closed,Malmo,milo.2393@example.com,17.75,4,0.00
+71395,2025-04-25 18:50:55.000,pro,pending,Kosice,lena.2394@example.com,165.06,3,27.67
+71396,2025-04-25 19:57:49.000,free,closed,Town 013,cleo.2395@example.com,18.63,3,0.00
+71397,2025-04-25 20:15:38.000,free,closed,Town 021,ben.2396@example.com,17.58,8,1.27
+71398,2025-04-25 21:53:49.000,free,active,Utrecht,jade.2397@example.com,21.80,2,4.07
+71399,2025-04-25 22:48:30.000,free,active,Town 047,eva.2398@example.com,18.00,6,1.80
+71400,2025-04-25 23:19:14.000,free,active,Town 099,ivo.2399@example.com,15.45,5,0.80
+71401,2025-04-26 00:44:08.000,pro,closed,Aarhus,gus.2400@example.com,93.58,4,19.18
+71402,2025-04-26 01:31:58.000,free,closed,Malmo,lena.2401@example.com,5.24,1,2.33
+71403,2025-04-26 02:37:20.000,pro,active,Malmo,hana.2402@example.com,103.21,1,12.74
+71404,2025-04-26 03:35:50.000,free,closed,Leiden,tara.2403@example.com,15.05,3,1.77
+71405,2025-04-26 04:02:06.000,free,pending,Town 065,otto.1911@example.com,6.82,6,2.79
+71406,2025-04-26 05:29:43.000,team,closed,Split,pia.2405@example.com,201.29,3,23.76
+71407,2025-04-26 06:06:58.000,pro,refunded,Town 037,pia.2406@example.com,15.68,3,1.04
+71408,2025-04-26 07:14:02.000,free,paused,Leiden,sam.1035@example.com,77.12,3,10.00
+71409,2025-04-26 07:47:23.000,free,refunded,Lyon,otto.1021@example.com,71.65,1,9.70
+71410,2025-04-26 09:19:15.000,free,closed,Brno,rosa.2409@example.com,6.50,1,0.00
+71411,2025-04-26 09:56:02.000,pro,paused,Bilbao,jade.2410@example.com,85.74,5,11.35
+71412,2025-04-26 11:13:01.000,free,active,Town 016,rosa.2411@example.com,,11,12.75
+71413,2025-04-26 11:43:17.000,pro,closed,Tartu,eva.2412@example.com,21.41,3,2.95
+71414,2025-04-26 12:54:47.000,pro,closed,Town 159,ana.2413@example.com,107.26,3,15.16
+71415,2025-04-26 13:48:08.000,pro,closed,Town 085,lena.2414@example.com,105.50,8,14.77
+71416,2025-04-26 14:34:30.000,free,active,Basel,gus.2415@example.com,15.77,2,0.57
+71417,2025-04-26 16:00:52.000,pro,paused,Utrecht,kai.2416@example.com,38.28,3,8.49
+71418,2025-04-26 17:02:08.000,free,closed,Aarhus,milo.2417@example.com,10.67,6,0.00
+71419,2025-04-26 17:44:09.000,free,pending,Cork,ana.2418@example.com,16.81,5,3.53
+71420,2025-04-26 18:51:57.000,free,pending,Basel,lena.2419@example.com,37.23,1,1.34
+71421,2025-04-26 19:42:11.000,team,active,Town 109,ivo.1594@example.com,90.22,1,9.65
+71422,2025-04-26 20:09:42.000,team,closed,Turku,pia.2421@example.com,889.56,3,85.93
+71423,2025-04-26 21:33:57.000,free,closed,Leiden,gus.2422@example.com,43.92,4,5.79
+71424,2025-04-26 22:19:34.000,free,closed,Aarhus,pia.2423@example.com,6.09,2,0.00
+71425,2025-04-26 23:08:20.000,team,active,Utrecht,hana.2424@example.com,72.43,5,14.86
+71426,2025-04-27 00:36:20.000,pro,closed,Tartu,otto.1474@example.com,102.71,2,10.03
+71427,2025-04-27 01:16:25.000,free,closed,Leiden,milo.2426@example.com,195.53,4,19.32
+71428,2025-04-27 02:35:07.000,free,active,Lyon,tara.2427@example.com,8.99,1,1.27
+71429,2025-04-27 03:42:39.000,free,paused,Town 069,nora.2428@example.com,14.51,1,0.61
+71430,2025-04-27 04:35:34.000,free,closed,Turku,pia.2429@example.com,9.55,11,0.00
+71431,2025-04-27 05:24:53.000,team,active,Basel,nora.2430@example.com,491.03,6,42.75
+71432,2025-04-27 06:13:49.000,pro,paused,Cork,tara.2431@example.com,,6,4.70
+71433,2025-04-27 07:02:34.000,free,closed,Tartu,finn.2432@example.com,22.27,2,3.76
+71434,2025-04-27 08:20:33.000,pro,closed,Leiden,ivo.2433@example.com,250.37,8,24.03
+71435,2025-04-27 09:00:07.000,team,closed,Pecs,kai.2434@example.com,919.24,12,107.39
+71436,2025-04-27 09:37:36.000,pro,closed,Bari,ivo.2435@example.com,49.93,5,7.98
+71437,2025-04-27 11:15:12.000,free,active,Basel,dan.2436@example.com,47.45,6,10.59
+71438,2025-04-27 11:33:47.000,free,closed,Turku,dan.2437@example.com,8.36,1,0.68
+71439,2025-04-27 12:46:12.000,free,closed,Leiden,pia.2438@example.com,7.63,3,0.00
+71440,2025-04-27 13:29:33.000,free,closed,Town 095,finn.2439@example.com,205.80,2,20.40
+71441,2025-04-27 14:41:30.000,team,closed,Aarhus,ivo.2440@example.com,230.58,1,43.39
+71442,2025-04-27 15:22:29.000,free,closed,Kosice,kai.2441@example.com,49.88,1,2.06
+71443,2025-04-27 16:22:36.000,free,pending,Gent,quin.2442@example.com,24.89,2,0.00
+71444,2025-04-27 17:47:14.000,team,active,Brno,sam.2443@example.com,141.54,3,10.43
+71445,2025-04-27 18:14:59.000,free,pending,Town 072,ben.2444@example.com,4.92,8,0.00
+71446,2025-04-27 19:53:57.000,pro,active,Basel,dan.2445@example.com,36.66,3,4.42
+71447,2025-04-27 20:38:06.000,team,active,Lyon,otto.2446@example.com,82.60,1,2.87
+71448,2025-04-27 21:11:13.000,pro,closed,Town 027,cleo.2447@example.com,3.87,1,2.04
+71449,2025-04-27 22:07:22.000,pro,active,,cleo.2190@example.com,166.93,10,19.20
+71450,2025-04-27 23:40:20.000,free,active,Bilbao,hana.2449@example.com,63.85,3,0.00
+71451,2025-04-28 00:35:32.000,shop,closed,Siena,finn.2450@example.com,370.70,7,23.93
+71452,2025-04-28 00:58:41.000,free,closed,Malmo,quin.2451@example.com,44.80,3,4.46
+71453,2025-04-28 02:38:28.000,free,pending,Town 136,ben.2452@example.com,17.65,6,1.25
+71454,2025-04-28 02:57:42.000,free,closed,Tartu,ben.2453@example.com,,10,1.27
+71455,2025-04-28 04:36:27.000,free,closed,Town 099,jade.2454@example.com,4.78,3,1.80
+71456,2025-04-28 05:23:52.000,free,paused,Town 042,dan.2455@example.com,11.25,3,0.55
+71457,2025-04-28 06:04:21.000,team,closed,Lyon,eva.2456@example.com,46.24,1,1.84
+71458,2025-04-28 07:18:53.000,pro,closed,Brno,dan.2457@example.com,168.90,4,29.39
+71459,2025-04-28 07:43:02.000,team,active,Cork,hana.2458@example.com,35.64,8,1.87
+71460,2025-04-28 08:44:30.000,free,closed,Utrecht,rosa.2459@example.com,3.10,1,0.48
+71461,2025-04-28 10:04:45.000,free,pending,Brno,ana.2460@example.com,12.21,4,2.75
+71462,2025-04-28 10:48:43.000,pro,active,Town 058,nora.2461@example.com,52.28,4,1.97
+71463,2025-04-28 11:45:03.000,pro,active,Pecs,ana.2462@example.com,86.93,6,12.90
+71464,2025-04-28 12:31:29.000,pro,closed,Graz,sam.2463@example.com,30.70,3,0.00
+71465,2025-04-28 13:41:04.000,free,active,Porto,milo.2464@example.com,62.07,2,8.61
+71466,2025-04-28 15:12:01.000,free,active,Pecs,nora.2465@example.com,13.45,5,2.16
+71467,2025-04-28 15:56:23.000,pro,pending,Brno,milo.2466@example.com,116.76,1,22.56
+71468,2025-04-28 17:02:16.000,free,closed,Basel,nora.2467@example.com,7.79,1,1.60
+71469,2025-04-28 17:59:35.000,free,active,Gent,pia.2468@example.com,18.40,5,0.00
+71470,2025-04-28 18:43:56.000,free,pending,Kosice,jade.2469@example.com,48.99,1,11.09
+71471,2025-04-28 19:24:49.000,pro,pending,Lyon,cleo.2470@example.com,58.38,2,13.08
+71472,2025-04-28 20:22:43.000,free,active,Town 103,hana.2471@example.com,6.58,3,2.87
+71473,2025-04-28 21:12:18.000,free,closed,Split,pia.2472@example.com,93.77,1,5.25
+71474,2025-04-28 22:34:09.000,free,pending,Town 062,otto.2473@example.com,8.33,5,0.00
+71475,2025-04-28 23:24:45.000,free,closed,,gus.2474@example.com,47.09,4,8.05
+71476,2025-04-29 00:42:27.000,free,closed,Tartu,tara.2475@example.com,2.16,1,0.00
+71477,2025-04-29 01:01:16.000,pro,closed,Kosice,gus.2476@example.com,35.23,3,2.85
+71478,2025-04-29 01:55:12.000,free,closed,Town 129,gus.2477@example.com,41.84,1,1.71
+71479,2025-04-29 03:37:08.000,team,active,Town 147,quin.2478@example.com,,1,15.26
+71480,2025-04-29 04:20:40.000,team,active,Gent,finn.2479@example.com,136.94,3,11.66
+71481,2025-04-29 04:50:53.000,free,closed,Riga,pia.2480@example.com,22.86,2,4.02
+71482,2025-04-29 06:32:56.000,free,closed,Aarhus,ana.2481@example.com,24.86,5,4.55
+71483,2025-04-29 07:15:03.000,shop,closed,Town 138,ben.2482@example.com,140.68,2,19.51
+71484,2025-04-29 08:13:34.000,free,closed,Split,gus.2483@example.com,9.25,2,0.09
+71485,2025-04-29 09:07:42.000,free,pending,Lyon,otto.2484@example.com,4.64,4,1.31
+71486,2025-04-29 10:17:13.000,pro,active,Bari,eva.2485@example.com,34.76,1,0.64
+71487,2025-04-29 10:50:59.000,team,closed,Town 016,hana.2486@example.com,18.97,10,0.00
+71488,2025-04-29 11:48:04.000,pro,closed,Cork,kai.2487@example.com,26.17,1,4.99
+71489,2025-04-29 12:34:36.000,pro,active,Pecs,quin.2488@example.com,,2,7.67
+71490,2025-04-29 13:40:40.000,pro,refunded,Gent,dan.2489@example.com,65.49,1,4.76
+71491,2025-04-29 15:08:09.000,free,closed,Split,lena.2490@example.com,40.55,5,0.00
+71492,2025-04-29 15:27:40.000,free,closed,Riga,otto.2491@example.com,114.78,4,20.57
+71493,2025-04-29 16:39:25.000,free,closed,Pecs,quin.2492@example.com,4.80,2,2.39
+71494,2025-04-29 17:40:05.000,pro,closed,Town 125,milo.2493@example.com,68.27,5,8.21
+71495,2025-04-29 18:44:20.000,pro,closed,Basel,milo.2494@example.com,47.25,1,8.08
+71496,2025-04-29 19:31:48.000,free,pending,Basel,ana.2495@example.com,26.86,1,4.90
+71497,2025-04-29 20:43:41.000,free,pending,Turku,dan.2496@example.com,12.21,2,4.18
+71498,2025-04-29 21:33:23.000,shop,closed,Porto,nora.2497@example.com,229.69,2,5.95
+71499,2025-04-29 22:37:06.000,free,closed,Town 017,quin.2498@example.com,26.50,3,0.90
+71500,2025-04-29 23:21:30.000,team,active,Graz,sam.2499@example.com,19.76,1,1.57

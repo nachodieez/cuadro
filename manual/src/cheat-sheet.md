@@ -25,7 +25,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>b</kbd> | Make the column a group key |
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
-| <kbd>p</kbd> | Chart: a histogram of a number column, rows per day of a date column; on a block, a scatter of two numbers or a number over time |
+| <kbd>p</kbd> | Chart: a histogram of a number column, bars of a text column, rows per day of a date column; on a block, the chart of the two columns |
 | <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind. With a filter on: these rows beside all rows |
 | <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin |
 | <kbd>H</kbd> | Hide this column |
@@ -103,16 +103,24 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 
 | Key | Does |
 |---|---|
-| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Histogram: previous / next bin, first / last bin |
-| <kbd>Enter</kbd> | Histogram: keep the rows of the bin. Scatter: go to the point's row |
-| <kbd>&gt;</kbd> / <kbd>&lt;</kbd> | Histogram: keep the rows from the bin up / down |
-| <kbd>+</kbd> / <kbd>-</kbd> | Histogram: more / fewer bins |
-| <kbd>v</kbd> | Histogram: draw against another column (a scatter) |
-| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Scatter: the nearest point that way |
-| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Time series: previous / next time, first / last |
-| <kbd>Enter</kbd> | Time series: go to a row of that time |
+| <kbd>v</kbd> | Versus: draw against another column, picked from a list (<kbd>/</kbd> narrows it). Two text columns: a grid of counts |
+| <kbd>b</kbd> | By: colour a scatter, or split a time series into a line per value, by a text column |
+| <kbd>Enter</kbd> | Keep what the cursor is on: a bin, a bar, a value, a grid cell, a range, a period, the rows up to a bin (running total) or at or above the cut (share curve). Scatter: go to the point's row |
+| <kbd>o</kbd> | Go to a row of what the cursor is on |
+| <kbd>Tab</kbd> | Another view: histogram → running total → share curve; bars ↔ values by rows; grid → share of the row → of the column → of all; a box per value ↔ a small histogram per value; scatter ↔ the median in ranges; lines per value ↔ their shares of the period; times → weekday by hour |
 | <kbd>x</kbd> / <kbd>y</kbd> | Log scale along the bottom / up the side |
-| <kbd>Esc</kbd> | Close (a scatter from a histogram: back to it) |
+| <kbd>h</kbd> / <kbd>l</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Histogram and time series: previous / next bin or time, first / last |
+| <kbd>&gt;</kbd> / <kbd>&lt;</kbd> | Histogram: keep the rows from the bin up / down |
+| <kbd>+</kbd> / <kbd>-</kbd> | Histogram: more / fewer bins. Time series: a shorter / longer step |
+| <kbd>1</kbd> to <kbd>9</kbd> | Share curve: the top 0.1%, 0.5%, 1%, 2%, 5%, 10%, 20%, 25%, 50% of rows |
+| <kbd>j</kbd> / <kbd>k</kbd> | Bars and boxes: next / previous value. Weekday by hour: next / previous day |
+| <kbd>m</kbd> | Bars and grid: measure rows, then the sum, mean or median of a number column |
+| <kbd>s</kbd> | Bars: sort by the measure |
+| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Scatter: the nearest point that way. Grid: the next cell |
+| <kbd>V</kbd> | Scatter: start a box, grow it with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd>, <kbd>Enter</kbd> keeps the rows inside, <kbd>Esc</kbd> drops it |
+| <kbd>Y</kbd> | Copy the chart as text |
+| <kbd>M</kbd> | Copy the numbers behind the chart as a Markdown table |
+| <kbd>Esc</kbd> | Back to the chart before <kbd>v</kbd>, then close |
 | <kbd>p</kbd> | Close |
 
 ## Command line

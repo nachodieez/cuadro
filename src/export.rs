@@ -96,10 +96,26 @@ pub fn write_csv(df: &mut DataFrame, path: &Path) -> std::io::Result<()> {
 /// Write the whole CSV to `path`, closing the file before returning so the caller can
 /// rename it.
 fn write_all(df: &mut DataFrame, path: &Path) -> std::io::Result<()> {
+    let mut shown = times_as_shown(df).map_err(std::io::Error::other)?;
     let mut file = std::fs::File::create(path)?;
     CsvWriter::new(&mut file)
-        .finish(df)
+        .finish(&mut shown)
         .map_err(std::io::Error::other)
+}
+
+/// `df` with each date-with-time column as the text the table shows for it
+/// (`2025-03-01 06:27:00.000`, the fraction as long as the column's unit), where the
+/// CSV writer would put a `T` between the date and the time. Each column keeps its own
+/// unit, so a column of microseconds keeps its six digits. Every other column is left
+/// as it is.
+fn times_as_shown(df: &DataFrame) -> PolarsResult<DataFrame> {
+    let mut out = df.clone();
+    for column in df.get_columns() {
+        if matches!(column.dtype(), DataType::Datetime(_, _)) {
+            out.with_column(column.cast(&DataType::String)?)?;
+        }
+    }
+    Ok(out)
 }
 
 /// Scratch path next to the destination — same directory, so the rename stays within
@@ -240,5 +256,59 @@ mod tests {
         std::fs::write(&blocker, "x").unwrap();
         let mut df = df!("a" => [1i64]).unwrap();
         assert!(write_csv(&mut df, &blocker.join("out.csv")).is_err());
+    }
+
+    #[test]
+    fn a_saved_time_is_written_as_the_screen_shows_it_and_reads_back_the_same() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let target = dir.path().join("times.csv");
+        // 2025-03-01 06:27:00 and a second later, in each unit a column can have.
+        let at = 1_740_810_420i64;
+        let unit = |name: &str, scale: i64, extra: i64, tu: TimeUnit| {
+            Series::new(name.into(), [at * scale + extra, (at + 1) * scale])
+                .cast(&DataType::Datetime(tu, None))
+                .unwrap()
+                .into()
+        };
+        let mut df = DataFrame::new(vec![
+            unit("ms", 1_000, 0, TimeUnit::Milliseconds),
+            unit("us", 1_000_000, 123_456, TimeUnit::Microseconds),
+            unit("ns", 1_000_000_000, 123_456_789, TimeUnit::Nanoseconds),
+            Series::new("day".into(), [20_148i32, 20_149])
+                .cast(&DataType::Date)
+                .unwrap()
+                .into(),
+            Series::new("amount".into(), [1.5f64, 2.0]).into(),
+        ])
+        .unwrap();
+        write_csv(&mut df, &target).unwrap();
+        let text = std::fs::read_to_string(&target).unwrap();
+        assert_eq!(
+            text.lines().nth(1),
+            Some(
+                "2025-03-01 06:27:00.000,2025-03-01 06:27:00.123456,\
+                 2025-03-01 06:27:00.123456789,2025-03-01,1.5"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains('T'), "{text}");
+        // Loaded again, every column comes back with the same type and the same text.
+        let back = crate::load_dataframe(target.to_str().unwrap(), None).unwrap();
+        for (i, column) in df.get_columns().iter().enumerate() {
+            assert_eq!(
+                back.get_columns()[i].dtype(),
+                column.dtype(),
+                "{}",
+                column.name()
+            );
+            for row in 0..2 {
+                assert_eq!(
+                    crate::clipboard::cell_text(&back, row, i),
+                    crate::clipboard::cell_text(&df, row, i),
+                    "{} row {row}",
+                    column.name()
+                );
+            }
+        }
     }
 }

@@ -795,7 +795,19 @@ fn checklist_values(query: &str) -> Option<(bool, Vec<String>)> {
 /// Every distinct value of `column` in `df` with its count, the most common first,
 /// whether the list was cut at [`config::MAX_UNIQUE`], and how many rows were counted.
 fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool, usize) {
-    let counts = (|| {
+    let counts = every_value_count(df, column);
+    let truncated = counts.len() > config::MAX_UNIQUE;
+    (
+        counts.into_iter().take(config::MAX_UNIQUE).collect(),
+        truncated,
+        df.height(),
+    )
+}
+
+/// Every distinct value of `column` in `df` with its count, the most common first (an
+/// empty cell is `(null)`), uncut: the value list and the bar chart count with it.
+pub(crate) fn every_value_count(df: &DataFrame, column: &str) -> Vec<(String, usize)> {
+    (|| {
         let s = df.column(column).ok()?.as_materialized_series().clone();
         let str_s = s.cast(&DataType::String).ok()?;
         let ca = str_s.str().ok()?.clone();
@@ -812,18 +824,16 @@ fn value_counts(df: &DataFrame, column: &str) -> (Vec<(String, usize)>, bool, us
         pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         Some(pairs)
     })()
-    .unwrap_or_default();
-    let truncated = counts.len() > config::MAX_UNIQUE;
-    (
-        counts.into_iter().take(config::MAX_UNIQUE).collect(),
-        truncated,
-        df.height(),
-    )
+    .unwrap_or_default()
 }
 
 /// The sum of `measure` for the rows holding each value of `column` in `df` (an empty
 /// cell is `(null)`, as in the value list), and over every row. Empty measures add nothing.
-fn value_sums(df: &DataFrame, column: &str, measure: &str) -> (HashMap<String, f64>, f64) {
+pub(crate) fn value_sums(
+    df: &DataFrame,
+    column: &str,
+    measure: &str,
+) -> (HashMap<String, f64>, f64) {
     let (Ok(keys), Ok(amounts)) = (df.column(column), df.column(measure)) else {
         return (HashMap::new(), 0.0);
     };
@@ -912,6 +922,13 @@ impl<'a> FilterQuery<'a> {
         if !matches!(self.op, ">" | "<" | ">=" | "<=") {
             return None;
         }
+        // A date column compares with a date (`>= 2025-03-02`), as a chart's period keeps.
+        let is_date_col = df
+            .column(col_name)
+            .is_ok_and(|c| matches!(c.dtype(), DataType::Date | DataType::Datetime(_, _)));
+        if is_date_col && is_date_text(self.rest) {
+            return None;
+        }
         // Numeric operators require a numeric value
         if !self.rest.is_empty() && self.rest.parse::<f64>().is_err() {
             return Some(format!(
@@ -959,6 +976,18 @@ impl<'a> FilterQuery<'a> {
                     _ => col(col_name).eq(lit(value)),
                 };
             }
+            // A date (validated against a date column): ISO text sorts as time does, and
+            // a stored time reads as at least its date, so midnight is `>=` its day.
+            if matches!(self.op, ">" | "<" | ">=" | "<=") && is_date_text(self.rest) {
+                let text = col(col_name).cast(DataType::String);
+                let value = lit(self.rest.to_string());
+                return match self.op {
+                    ">=" => text.gt_eq(value),
+                    "<=" => text.lt_eq(value),
+                    ">" => text.gt(value),
+                    _ => text.lt(value),
+                };
+            }
             // Non-numeric value with = / != : exact string match.
             // "(null)" is a sentinel for actual null values (not the string "null").
             if self.op == "=" {
@@ -985,6 +1014,21 @@ impl<'a> FilterQuery<'a> {
             .str()
             .contains(lit(self.raw), true)
     }
+}
+
+/// `2025-03-02`, `2025-03-02 06:00` or `2025-03-02 06:00:15`: a date a filter on a date
+/// column compares with.
+pub(crate) fn is_date_text(text: &str) -> bool {
+    let shape = |s: &str, pattern: &str| {
+        s.len() == pattern.len()
+            && s.bytes().zip(pattern.bytes()).all(|(c, p)| match p {
+                b'9' => c.is_ascii_digit(),
+                _ => c == p,
+            })
+    };
+    ["9999-99-99", "9999-99-99 99:99", "9999-99-99 99:99:99"]
+        .iter()
+        .any(|p| shape(text, p))
 }
 
 /// The last line of a polars error. Regex errors span several lines (pattern, caret,
@@ -3259,6 +3303,7 @@ impl App {
             Mode::ValueView => self.value_view.as_ref().is_some_and(|v| v.is_typing()),
             Mode::RowCard => self.row_card.as_ref().is_some_and(|c| c.is_typing()),
             Mode::MapKeys => self.map_keys.as_ref().is_some_and(|k| k.is_typing()),
+            Mode::Plot => self.plot.chart.as_ref().is_some_and(|c| c.is_typing()),
             _ => false,
         }
     }

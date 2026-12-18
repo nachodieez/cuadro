@@ -282,6 +282,45 @@ impl Bins {
         }
     }
 
+    /// The rows of bin `i` and of every bin below it.
+    pub fn up_to(&self, i: usize) -> usize {
+        self.counts[..=i].iter().sum()
+    }
+
+    /// What the rows up to bin `i` are, as true as the bins are: `at or below 49` for
+    /// whole numbers, `below 50` for a half-open bin, `at or below 50` for a closed one.
+    pub fn below_text(&self, i: usize) -> String {
+        let (lo, hi) = (self.edges[i], self.edges[i + 1]);
+        let g = scale::exact_grouped;
+        if self.integer {
+            return format!("at or below {}", g((hi - 1.0).max(lo)));
+        }
+        if lo == hi || (self.closed_last && self.is_last(i)) {
+            return format!("at or below {}", g(hi));
+        }
+        format!("below {}", g(hi))
+    }
+
+    /// The running total's bottom line: `92.0% of rows (11,408) are at or below 50`.
+    pub fn running(&self, i: usize) -> String {
+        let n = self.up_to(i);
+        format!(
+            "{} of rows ({}) are {}",
+            scale::share(n, self.total),
+            scale::count(n),
+            self.below_text(i)
+        )
+    }
+
+    /// Whether bin `i` holds `v`, as its filters keep it.
+    pub fn holds(&self, i: usize, v: f64) -> bool {
+        let (lo, hi) = (self.edges[i], self.edges[i + 1]);
+        if lo == hi {
+            return v == lo;
+        }
+        v >= lo && (v < hi || (self.closed_last && self.is_last(i) && v <= hi))
+    }
+
     /// The filters that leave exactly the rows of bin `i`: one per bound, as the filter
     /// prompt takes one operator per filter.
     pub fn bin_filters(&self, i: usize) -> Vec<String> {
@@ -394,6 +433,34 @@ mod tests {
             b.counts.iter().max().unwrap() * 4 < s.sorted.len(),
             "{:?}",
             b.counts
+        );
+    }
+
+    #[test]
+    fn the_running_total_reads_what_the_bins_hold() {
+        // Whole numbers in bins 0 to 9, 10 to 49, 50 to 99: 6, 3 and 1 rows.
+        let whole = Bins {
+            edges: vec![0.0, 10.0, 50.0, 100.0],
+            counts: vec![6, 3, 1],
+            integer: true,
+            closed_last: false,
+            total: 10,
+            scale: Scale::linear(),
+            finest: false,
+        };
+        assert_eq!(whole.running(0), "60.0% of rows (6) are at or below 9");
+        assert_eq!(whole.running(1), "90.0% of rows (9) are at or below 49");
+        assert_eq!(whole.running(2), "100% of rows (10) are at or below 99");
+        // Fractions: half-open bins read "below", the closed last one "at or below".
+        let fractions = Bins {
+            integer: false,
+            closed_last: true,
+            ..whole
+        };
+        assert_eq!(fractions.running(1), "90.0% of rows (9) are below 50");
+        assert_eq!(
+            fractions.running(2),
+            "100% of rows (10) are at or below 100"
         );
     }
 

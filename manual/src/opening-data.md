@@ -64,6 +64,20 @@ and chart properly. Recognised formats:
 | `15-Mar-2024` | Day, month name, year |
 | `15 Mar 2024` | Same, with spaces |
 
+Dates with a time of day become real times too, so a chart draws them over time:
+
+| Example | Shown as |
+|---|---|
+| `2024-03-15 06:27:00.000` | `2024-03-15 06:27:00.000` |
+| `2024-03-15 06:27:00` | `2024-03-15 06:27:00.000` |
+| `2024-03-15T06:27:00.000` | `2024-03-15 06:27:00.000` |
+| `2024-03-15 06:27:00.000 UTC` | `2024-03-15 06:27:00.000` |
+
+A time is shown, copied and filtered with a space between the date and the time and
+three digits of a second, or six or nine when the file has that many. A trailing `UTC`
+is dropped: times read as they are written. A CSV saved with <kbd>w</kbd> writes them
+the same way.
+
 A column is only converted when *every* value matches. Something like `03/04/2024`
 could mean 3 April or 4 March. If every value in a column could be read either way,
 cuadro leaves it as text rather than guess.

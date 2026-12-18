@@ -74,6 +74,15 @@ pub fn condition(column: &str, query: &str, kind: Kind) -> Option<String> {
         )),
         "=" => Some(format!("{column} = {}", literal(rest, bare))),
         "!=" => Some(format!("{column} <> {}", literal(rest, bare))),
+        // A date, as a chart's period keeps it: a typed literal.
+        ">" | "<" | ">=" | "<=" if crate::app::is_date_text(rest) => Some(format!(
+            "{column} {op} {} '{rest}'",
+            if rest.len() == 10 {
+                "DATE"
+            } else {
+                "TIMESTAMP"
+            }
+        )),
         ">" | "<" | ">=" | "<=" => Some(format!("{column} {op} {rest}")),
         // A pattern, as cuadro reads it: found anywhere in the text.
         _ if !rest.is_empty() => {
@@ -161,6 +170,15 @@ mod tests {
             "region <> 'West'"
         );
         assert_eq!(condition("amount", ">= 2.5", n).unwrap(), "amount >= 2.5");
+        // A period kept from a chart: typed date and time literals.
+        assert_eq!(
+            condition("day", ">= 2025-03-02", t).unwrap(),
+            "day >= DATE '2025-03-02'"
+        );
+        assert_eq!(
+            condition("at", "< 2025-03-02 06:00", t).unwrap(),
+            "at < TIMESTAMP '2025-03-02 06:00'"
+        );
         assert_eq!(
             condition("region", "= (null)", t).unwrap(),
             "region IS NULL"

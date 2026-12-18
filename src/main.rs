@@ -239,6 +239,12 @@ pub(crate) fn try_parse_date_columns(mut df: DataFrame) -> DataFrame {
         let Some(probe) = (0..str_col.len()).find_map(|i| str_col.get(i)) else {
             continue;
         };
+        if looks_like_datetime_candidate(probe) {
+            if let Some(parsed) = parse_datetimes(column) {
+                let _ = df.with_column(parsed);
+            }
+            continue;
+        }
         if !looks_like_date_candidate(probe) {
             continue;
         }
@@ -270,6 +276,88 @@ fn looks_like_date_candidate(s: &str) -> bool {
         }
     }
     has_digit && has_sep
+}
+
+/// A date with a time of day as SQL consoles write it: `2025-03-01 06:27:00`, with a
+/// `T` or a space between, maybe a fraction of a second and a trailing ` UTC`.
+fn looks_like_datetime_candidate(s: &str) -> bool {
+    let b = s.as_bytes();
+    (19..=33).contains(&b.len())
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && matches!(b[10], b' ' | b'T')
+        && b[13] == b':'
+        && b[16] == b':'
+}
+
+/// One date with a time as seconds since 1970 and nanoseconds, and the digits of its
+/// fraction: `2025-03-01 06:27:00`, a `T` or a space between, maybe a fraction of a
+/// second (`.000`, up to nine digits) and a trailing ` UTC`. `None` for anything else.
+fn datetime_parts(s: &str) -> Option<(i64, i64, usize)> {
+    let b = s.as_bytes();
+    let b = b.strip_suffix(b" UTC").unwrap_or(b);
+    if b.len() < 19 || !looks_like_datetime_candidate(s) {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> {
+        b[from..to].iter().try_fold(0i64, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + i64::from(c - b'0'))
+        })
+    };
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let days_in_month = match mo {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    if !(1..=days_in_month).contains(&d) || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let (nanos, digits) = match &b[19..] {
+        [] => (0, 0),
+        [b'.', rest @ ..] if (1..=9).contains(&rest.len()) => {
+            let n = num(20, b.len())?;
+            (n * 10i64.pow(9 - rest.len() as u32), rest.len())
+        }
+        _ => return None,
+    };
+    let days = plot::timeline::days_from_civil(y, mo, d);
+    Some((days * 86_400 + h * 3_600 + mi * 60 + sec, nanos, digits))
+}
+
+/// The column as dates with times when every filled value is one (see
+/// [`datetime_parts`]). The unit keeps the longest fraction in the column:
+/// milliseconds, so `06:27:00.000` reads back the same, or micro- or nanoseconds when
+/// the file has more digits. ` UTC` is dropped: times read as they are written. One
+/// pass, which stops at the first value that is not a time.
+fn parse_datetimes(column: &Column) -> Option<Column> {
+    let text = column.str().ok()?;
+    let mut parts = Vec::with_capacity(text.len());
+    let mut digits = 0;
+    for value in text.iter() {
+        parts.push(match value {
+            Some(v) => {
+                let (secs, nanos, d) = datetime_parts(v)?;
+                digits = digits.max(d);
+                Some((secs, nanos))
+            }
+            None => None,
+        });
+    }
+    let (unit, per_sec) = match digits {
+        0..=3 => (TimeUnit::Milliseconds, 1_000),
+        4..=6 => (TimeUnit::Microseconds, 1_000_000),
+        _ => (TimeUnit::Nanoseconds, 1_000_000_000),
+    };
+    let ticks: Int64Chunked = parts
+        .into_iter()
+        .map(|p| p.map(|(secs, nanos)| secs * per_sec + nanos / (1_000_000_000 / per_sec)))
+        .collect();
+    let ticks = ticks.with_name(column.name().clone());
+    Some(ticks.into_datetime(unit, None).into_series().into())
 }
 
 /// Size of the sample used to pre-screen date formats. Small enough that a
@@ -784,6 +872,98 @@ mod tests {
         let csv = b"id,ts\n1,01/15/2023\n2,not-a-date\n3,02/20/2023\n".to_vec();
         let df = parse_buf(csv, Some(b',')).expect("load");
         assert_eq!(df.column("ts").unwrap().dtype(), &DataType::String);
+    }
+
+    /// A column of `values` (a header `at`, an id beside it), loaded as a CSV.
+    fn load_times(values: &[&str]) -> DataFrame {
+        let mut csv = String::from("id,at\n");
+        for (i, v) in values.iter().enumerate() {
+            csv += &format!("{i},{v}\n");
+        }
+        parse_buf(csv.into_bytes(), None).expect("load")
+    }
+
+    #[test]
+    fn test_dates_with_times_load_as_times() {
+        // Each shape a SQL console writes. Before, every one of them stayed text.
+        let ms = DataType::Datetime(TimeUnit::Milliseconds, None);
+        for (shape, shown) in [
+            ("2025-03-01 06:27:00.000", "2025-03-01 06:27:00.000"),
+            ("2025-03-01 06:27:00", "2025-03-01 06:27:00.000"),
+            ("2025-03-01T06:27:00.000", "2025-03-01 06:27:00.000"),
+            ("2025-03-01T06:27:00", "2025-03-01 06:27:00.000"),
+            ("2025-03-01 06:27:00.000 UTC", "2025-03-01 06:27:00.000"),
+            ("2025-03-01 06:27:00 UTC", "2025-03-01 06:27:00.000"),
+            ("2025-03-01 06:27:00.5", "2025-03-01 06:27:00.500"),
+        ] {
+            let df = load_times(&[shape, "", "2024-12-31 23:59:59.999"]);
+            assert_eq!(df.column("at").unwrap().dtype(), &ms, "{shape}");
+            assert_eq!(
+                clipboard::cell_text(&df, 0, 1).as_deref(),
+                Some(shown),
+                "{shape} is shown as"
+            );
+            assert_eq!(clipboard::cell_text(&df, 1, 1).as_deref(), Some(""));
+            let t = plot::data::times(&df, "at").unwrap();
+            // 2025-03-01 is day 20,148 since 1970.
+            assert_eq!(t[0], Some(20_148 * 86_400 + 6 * 3_600 + 27 * 60), "{shape}");
+        }
+    }
+
+    #[test]
+    fn test_longer_fractions_keep_their_digits() {
+        let df = load_times(&["2025-03-01 06:27:00.123456", "2025-03-01 06:27:00.000"]);
+        assert_eq!(
+            df.column("at").unwrap().dtype(),
+            &DataType::Datetime(TimeUnit::Microseconds, None)
+        );
+        assert_eq!(
+            clipboard::cell_text(&df, 0, 1).as_deref(),
+            Some("2025-03-01 06:27:00.123456")
+        );
+        let df = load_times(&["2025-03-01 06:27:00.123456789"]);
+        assert_eq!(
+            clipboard::cell_text(&df, 0, 1).as_deref(),
+            Some("2025-03-01 06:27:00.123456789")
+        );
+    }
+
+    #[test]
+    fn test_mixed_text_and_numbers_are_not_times() {
+        let text = DataType::String;
+        // One value that is not a time keeps the whole column as text.
+        let df = load_times(&["2025-03-01 06:27:00.000", "soon"]);
+        assert_eq!(df.column("at").unwrap().dtype(), &text);
+        // A day that does not exist, an hour past 23, a stray suffix.
+        for bad in [
+            "2025-02-30 06:27:00",
+            "2025-03-01 24:00:00",
+            "2025-03-01 06:27:00 CET",
+            "2025-03-01 06:27",
+            "2025-03-01 06:27:00.",
+        ] {
+            let df = load_times(&["2025-03-01 06:27:00", bad]);
+            assert_eq!(df.column("at").unwrap().dtype(), &text, "{bad}");
+        }
+        // Numbers stay numbers; plain dates stay dates.
+        let df = load_times(&["20250301062700", "20250302062700"]);
+        assert_eq!(df.column("at").unwrap().dtype(), &DataType::Int64);
+        let df = load_times(&["2025-03-01", "2025-03-02"]);
+        assert_eq!(df.column("at").unwrap().dtype(), &DataType::Date);
+    }
+
+    #[test]
+    fn test_a_date_filter_keeps_a_day_of_times() {
+        let df = load_times(&[
+            "2025-03-01 23:59:59.999",
+            "2025-03-02 00:00:00.000",
+            "2025-03-02 18:00:00.000",
+            "2025-03-03 00:00:00.000",
+        ]);
+        let mut app = App::new(df, "t".into(), crate::theme::default_theme());
+        app.add_filter("at", ">= 2025-03-02").unwrap();
+        app.add_filter("at", "< 2025-03-03").unwrap();
+        assert_eq!(app.view.height(), 2);
     }
 
     #[test]

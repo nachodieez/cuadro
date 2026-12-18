@@ -1005,11 +1005,12 @@ assert_contains "J/reopened"      "\[100, 200)"
 esc
 assert_contains "J/esc-closes"    "Row 1/100 | Col 10/12"
 
-# J8: p on text says what to do instead, and draws nothing.
+# J8: p on text draws its bars (Suite J4 has the rest).
 send "hhhhh"              # region (col 4)
 send "p" 0.25
-assert_contains     "J/text-refused" "region holds text: a chart needs numbers · u counts each value"
-assert_not_contains "J/text-no-chart" "Histogram"
+assert_contains     "J/text-bars"    "region · 100 rows · 4 values"
+assert_not_contains "J/text-no-hist" "Histogram"
+esc
 send "hhh"                # order_date (col 1): drawn as a time series (Suite J3)
 
 # J9: v picks a second column for a scatter; Esc goes back to the histogram.
@@ -1018,7 +1019,8 @@ send "p" 0.30
 send "v" 0.25
 assert_contains "J/picker"        "Draw against"
 assert_contains "J/picker-keys"   "Enter  Draw"
-send "j"                  # the second one offered: total_amount (an id comes last)
+assert_contains "J/picker-kinds"  "order_date *date"
+send "/total" 0.20        # / narrows the list to total_amount
 enter 0.30
 assert_contains "J/picked"        "total_amount against quantity"
 esc
@@ -1054,7 +1056,7 @@ start_app "tests/fixtures/orders.csv"
 send "lllllll"            # quantity (col 7)
 send "vl"                 # a block of quantity and unit_price
 send "p" 0.30
-assert_contains "J2/title"        "unit_price against quantity · 100 points"
+assert_contains "J2/title"        "unit_price against quantity · rank correlation -*[0-9.]* · 100 points"
 assert_contains "J2/state"        " Scatter "
 assert_contains "J2/x-name"       "─ quantity "
 assert_contains "J2/readout"      "quantity [0-9,.]* · unit_price [0-9,.]*   row [0-9]*"
@@ -1082,8 +1084,9 @@ send "vhh" 0.15           # unit_price back to category: three columns
 send "p" 0.25
 assert_contains "J2/three-cols"   "Three columns chart as a date, a number and a text column"
 esc
-send "vlp" 0.25           # category and quantity
-assert_contains "J2/text-col"     "category holds text: two columns chart as two numbers, or a date and a number"
+send "vlp" 0.25           # category and quantity: the bars of quantity's sum
+assert_contains "J2/text-col"     "sum of quantity by category · 100 rows · 4 values"
+assert_contains "J2/text-sum"     "Electronics   48 rows · 48.0% of rows · sum of quantity 68 · 30.5% of the sum"
 esc
 
 quit
@@ -1110,9 +1113,14 @@ assert_contains "J3/day-before"   "2025-03-19   3 rows"
 send "g" 0.20
 assert_contains "J3/first-day"    "2025-03-01   3 rows"
 
-# J3-3: Enter goes to the first row of that day.
-enter 0.30
+# J3-3: o goes to the first row of that day; Enter keeps the day, as two filters.
+send "o" 0.30
 assert_contains "J3/went-to-row"  "Row 1/60 | Col 1/6"
+send "p" 0.30
+enter 0.30
+assert_contains "J3/kept-day"     "Filter day: >= 2025-03-01 · day: < 2025-03-02"
+assert_contains "J3/kept-rows"    "Row 1/3 "
+send "F" 0.20
 
 # J3-4: a block of a date, a text and a number: a line per value, a key to the colours.
 send "vll" 0.15
@@ -1138,6 +1146,499 @@ send "lvl" 0.15           # order_date and customer_id
 send "p" 0.30
 assert_contains "J3/too-many"     "customer_id has 76 values: a line each takes 6 or fewer"
 esc
+quit
+
+# ── Suite J4: Bars ────────────────────────────────────────────────────────────
+echo ""
+echo "=== Suite J4: Bars ==="
+
+# shop.parquet: 600 orders, a status of five values, a customer of 273, an amount
+# with a long tail and some empty cells, a date and time.
+start_app "tests/fixtures/shop.parquet"
+
+# J4-1: p on a text column draws a bar per value, the most rows first.
+send "lllll"              # status (col 6)
+send "p" 0.30
+assert_contains "J4/title"        "status · 600 rows · 5 values"
+assert_contains "J4/bar"          "closed    █*[▏▎▍▌▋▊▉█]* *344  57.3%"
+assert_contains "J4/readout"      "closed   344 rows · 57.3% of rows"
+assert_contains "J4/state"        "Bars · sorted by rows"
+assert_contains "J4/keys"         "m  Measure"
+
+# J4-2: j k move; the bottom line follows.
+send "j"
+assert_contains "J4/next-bar"     "active   138 rows · 23.0% of rows"
+
+# J4-3: m asks for a number column, then sums it; the cursor and the order stay.
+send "m" 0.25
+assert_contains "J4/measure-list" "Measure with"
+enter 0.30                # amount, the first number column that is not an id
+assert_contains "J4/sum-title"    "sum of amount by status · 600 rows"
+assert_contains "J4/sum-bar"      "closed    █*[▏▎▍▌▋▊▉█]* *35,040.50  48.8%"
+assert_contains "J4/sum-readout"  "active   138 rows · 23.0% of rows · sum of amount 30,605.29 · 42.6% of the sum"
+send "mm" 0.25            # mean, then median
+assert_contains "J4/median"       "median of amount by status"
+assert_contains "J4/median-bar"   "refunded  █*[▏▎▍▌▋▊▉█]* *18.14   41 rows"
+LINE_CLOSED="$(cap | grep -n 'closed    ' | head -1 | cut -d: -f1)"
+LINE_OPEN="$(cap | grep -n 'open      ' | head -1 | cut -d: -f1)"
+if [ "${LINE_CLOSED:-0}" -lt "${LINE_OPEN:-0}" ] && [ "$((LINE_OPEN - LINE_CLOSED))" -eq 4 ]; then ok "J4/order-kept"; else bad "J4/order-kept" "closed $LINE_CLOSED, open $LINE_OPEN"; fi
+
+# J4-4: s sorts by the measure (open has the second highest median); the cursor
+# stays on active.
+send "s" 0.25
+assert_contains "J4/sorted"       "Bars · sorted by median of amount"
+LINE_CLOSED="$(cap | grep -n 'closed    ' | head -1 | cut -d: -f1)"
+LINE_OPEN="$(cap | grep -n 'open      ' | head -1 | cut -d: -f1)"
+if [ "$((LINE_OPEN - LINE_CLOSED))" -eq 1 ]; then ok "J4/resorted"; else bad "J4/resorted" "closed $LINE_CLOSED, open $LINE_OPEN"; fi
+assert_contains "J4/cursor-kept"  "active   138 rows · 23.0% of rows · median of amount 23.39"
+
+# J4-5: Enter keeps the rows of the bar as an ordinary filter.
+enter 0.30
+assert_contains "J4/kept"         "Filter status: = active"
+assert_contains "J4/kept-rows"    "Row 1/138 "
+send "F" 0.20
+
+# J4-6: the chart opens again as it was left: median, sorted, on active.
+send "p" 0.30
+assert_contains "J4/reopened"     "active   138 rows · 23.0% of rows · median of amount 23.39"
+send "m" 0.20             # back to rows
+esc
+
+# J4-7: a column with more values than fit: the rest on one line, no bar of its own.
+send "hhh"                # customer (col 3)
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "p" 0.30
+assert_contains "J4/many-title"   "customer · 600 rows · 273 values"
+assert_contains "J4/other"        "other (255 values)  *399  66.5%"
+send "G" 0.20
+assert_contains "J4/other-readout" "other (255 values)   399 rows · 66.5% of rows"
+send "o" 0.30             # the first row of the other values
+assert_contains "J4/went-to-row"  "Row 3/600 | Col 3/8"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "p" 0.30
+assert_contains "J4/150x30"       "other (250 values)"
+assert_contains "J4/150x30-keys"  "Esc  Close"
+esc
+quit
+
+# ── Suite J5: Versus, a box per value, Tab ─────────────────────────────────────
+echo ""
+echo "=== Suite J5: Versus and boxes ==="
+
+start_app "tests/fixtures/shop.parquet"
+
+# J5-1: v lists every other column with its kind, ids last; / narrows.
+send "llllll"             # amount (col 7)
+send "p" 0.30
+send "v" 0.25
+assert_contains "J5/list"         "created *date"
+assert_contains "J5/list-text"    "status *text"
+assert_contains "J5/ids-last"     "order_id *number"
+LIST_TOP="$(cap | grep -n 'Draw against' | cut -d: -f1)"
+send "/stat" 0.20
+# The list keeps its place and size while it narrows: nothing jumps.
+LIST_TOP2="$(cap | grep -n 'Draw against' | cut -d: -f1)"
+if [ -n "$LIST_TOP" ] && [ "$LIST_TOP" = "$LIST_TOP2" ]; then ok "J5/list-stays-put"; else bad "J5/list-stays-put" "top $LIST_TOP, then $LIST_TOP2"; fi
+assert_contains "J5/narrowed"     "/stat_"
+assert_not_contains "J5/narrowed-out" "customer *text"
+
+# J5-2: a number against a text: a box per value, the bottom line reads one.
+enter 0.30
+assert_contains "J5/box-title"    "amount by status · 600 rows · 5 values · 17 without amount"
+assert_contains "J5/box-readout"  "closed   334 rows · median 25.62 · p25 10.9 · p75 56.53 · p95 201.53 · max 8,781.6"
+assert_contains "J5/box-keys"     "Esc  Back"
+send "x" 0.25
+assert_contains "J5/box-log"      "Box per value · log X"
+assert_contains "J5/box-drawn"    "closed  .*├─*\\[▒*│▒*\\]─*┤"
+assert_contains "J5/box-axis"     "1,000"
+send "j" 0.20
+assert_contains "J5/box-next"     "active   132 rows · median 23.39"
+
+# J5-3: Tab draws a small histogram per value; the cursor and the scale stay.
+key Tab
+assert_contains "J5/tab"          "Histogram per value · log X"
+assert_contains "J5/tab-cursor"   "active   132 rows · median 23.39"
+assert_not_contains "J5/tab-no-box" "▒"
+key Tab
+assert_contains "J5/tab-back"     "Box per value · log X"
+
+# J5-4: Esc goes back to the histogram, then closes.
+esc
+assert_contains "J5/back"         "Histogram · [0-9]* bins"
+esc
+assert_contains "J5/closed"       "Row 1/600"
+
+# J5-5: two text columns draw a grid of counts; Esc goes back to the bars.
+send "h" 0.15             # status
+send "p" 0.30
+send "v/city" 0.25
+enter 0.30
+assert_contains "J5/grid"         "status × city · rows"
+esc
+assert_contains "J5/grid-back"    "status · 600 rows · 5 values"
+esc
+
+# J5-6: a text against a number: the bars of its sum; Esc back to the rows.
+send "p" 0.30
+send "v/items" 0.25
+enter 0.30
+assert_contains "J5/text-number"  "sum of items by status"
+esc
+assert_contains "J5/back-to-rows" "status · 600 rows · 5 values"
+esc
+
+# J5-7: q is a letter while the list is typed into, not a quit.
+send "p" 0.30
+send "v/q" 0.25
+assert_contains "J5/q-typed"      "/q_"
+esc
+esc
+esc
+quit
+
+# ── Suite J6: Running total, share curve, steps, shares, weekday by hour, Y and M ─
+echo ""
+echo "=== Suite J6: More views and copies ==="
+
+# The fixture's times are written as a SQL console writes them; they load as times.
+start_app "tests/fixtures/sales_times.csv"
+assert_contains "J6/time-cell"    "2025-03-03 00:10:30.000"
+send "l" 0.15             # created (col 2)
+drop_buffers
+send "y" 0.25
+assert_buffer_contains "J6/time-copied" "2025-03-03 00:10:30.000"
+send "p" 0.40
+assert_contains "J6/time-series" "Time series · rows per 3 hours"
+
+# J6-1: + and - change the step; the status line names it, the cursor keeps its time.
+send "G" 0.20
+send "-" 0.25
+assert_contains "J6/step-day"     "Time series · rows per day"
+assert_contains "J6/step-day-at"  "2025-04-13   16 rows"
+send "-" 0.25
+assert_contains "J6/step-week"    "week of 2025-04-07   326 rows"
+send "-" 0.25
+assert_contains "J6/step-month"   "2025-04   597 rows"
+send "-" 0.25
+assert_contains "J6/step-longest" "A month is the longest step"
+send "+++" 0.30
+assert_contains "J6/step-auto"    "Time series · rows per 3 hours"
+send "+" 0.25
+assert_contains "J6/step-finest"  "The pane has no room for a finer step"
+
+# J6-2: Tab draws the weekday by hour grid; h j k l move, the bottom line reads a cell.
+key Tab
+assert_contains "J6/grid-title"   "created · rows by weekday and hour · 2,000 rows"
+assert_contains "J6/grid-line"    "│ Mon [░▒▓█]"
+assert_contains "J6/grid-key"     "· none  ░ 1 to 9  ▒ 10 to 18  ▓ 19 to 27  █ 28 to 36 rows"
+assert_contains "J6/grid-start"   "Sunday 21:00 to 22:00"
+send "kkkkkkg" 0.20
+send "lllllllll" 0.25
+assert_contains "J6/grid-cell"    "Monday 09:00 to 10:00   36 rows · 1.8% of rows"
+enter 0.25
+assert_contains "J6/grid-enter"   "A weekday and an hour cannot be one filter"
+drop_buffers
+send "M" 0.25
+assert_buffer_contains "J6/grid-M" "| Monday | 1 | 2 | 2 | 3 | 3 | 1 | 10 | 18 | 26 | 36 |"
+assert_contains "J6/grid-M-says"  "Copied 7 weekdays by 24 hours as a Markdown table"
+key Tab
+assert_contains "J6/grid-back"    "Time series · rows per 3 hours"
+
+# J6-3: with a line per value, Tab draws each value's share of the period.
+send "v/plan" 0.25
+enter 0.40
+send "G-" 0.30
+assert_contains "J6/lines"        "2025-04-13   basic 9 rows · plus 6 rows · team 1 row"
+# The times along the bottom keep their place across Tab (one gutter for rows and shares).
+TICK_ROWS="$(cap | grep -m1 ' 2025-03-10 ' | awk '{print index($0, "2025-03-10")}')"
+key Tab
+assert_contains "J6/shares-title" "created by plan · share of each period's rows"
+assert_contains "J6/shares"       "2025-04-13   basic 56.2% (9) · plus 37.5% (6) · team 6.2% (1)"
+assert_contains "J6/shares-axis"  "100% ┤"
+assert_contains "J6/shares-state" "Time series · share of rows per day"
+TICK_SHARES="$(cap | grep -m1 ' 2025-03-10 ' | awk '{print index($0, "2025-03-10")}')"
+if [ -n "$TICK_ROWS" ] && [ "$TICK_ROWS" = "$TICK_SHARES" ]; then ok "J6/shares-axis-stays"; else bad "J6/shares-axis-stays" "rows at $TICK_ROWS, shares at $TICK_SHARES"; fi
+key Tab
+assert_contains "J6/shares-back"  "2025-04-13   basic 9 rows · plus 6 rows · team 1 row"
+esc
+esc
+send "q" 0.10
+
+# J6-4: Tab in a histogram: the running total, the same bins.
+start_app "tests/fixtures/sales_times.csv"
+send "lllll" 0.15         # amount (col 6)
+send "p" 0.40
+send "x" 0.25             # log X: the cursor's bin is the first, from 12
+BINS_HIST="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
+assert_contains "J6/log-first-bin" "\[12, 15)   482 rows"
+key Tab
+assert_contains "J6/running"      "amount · share of rows at or below · 2,000 rows · 58 empty"
+BINS_RUN="$(cap | grep -o 'Running total · [0-9]* bins' | grep -o '[0-9]*')"
+if [ -n "$BINS_HIST" ] && [ "$BINS_HIST" = "$BINS_RUN" ]; then ok "J6/running-same-bins"; else bad "J6/running-same-bins" "histogram $BINS_HIST, running total $BINS_RUN"; fi
+assert_contains "J6/running-bin"  "24.8% of rows (482) are below 15"
+# The curve is cut where the cursor's bin starts, as the histogram's "at or above 12"
+# reads (it once kept 0, where the linear bins had put the cursor).
+key Tab
+assert_contains "J6/curve-at-bin" "the top 100% of rows (1,942) hold 100% of the sum · they are ≥ 12  "
+key Tab
+key Tab
+send "g" 0.20
+assert_contains "J6/running-line" "% of rows ([0-9,]*) are below "
+RUN_ROWS="$(cap | grep -o 'of rows ([0-9,]*) are below' | grep -o '[0-9,]*' | tr -d ,)"
+enter 0.30
+assert_contains "J6/running-kept" "Row 1/${RUN_ROWS:-x} "
+send "F" 0.20
+
+# J6-5: the share curve: digits jump to shares of rows, the sentence reads the cut.
+send "p" 0.40
+key Tab
+assert_contains "J6/curve-title"  "amount · share of the sum, largest rows first · 2,000 rows · 58 empty"
+assert_contains "J6/curve-state"  "Share curve | p50 21.97"
+send "3" 0.20
+assert_contains "J6/curve-1pc"    "the top 1.0% of rows (20) hold 30.7% of the sum · they are ≥ 737.54"
+send "1" 0.20
+assert_contains "J6/curve-0.1pc"  "the top 0.1% of rows (2) hold 15.0% of the sum · they are ≥ 2,451.63"
+send "xym+" 0.20
+assert_contains "J6/curve-stays"  "the top 0.1% of rows (2) hold 15.0% of the sum"
+send "l" 0.20
+assert_not_contains "J6/curve-moved" "they are ≥ 2,451.63"
+send "3" 0.20
+
+# J6-6: Y copies the chart as drawn, without the keys; M the ladder.
+drop_buffers
+send "Y" 0.30
+assert_buffer_contains "J6/Y-title"    "amount · share of the sum, largest rows first"
+assert_buffer_contains "J6/Y-sentence" "the top 1.0% of rows (20) hold 30.7% of the sum · they are ≥ 737.54"
+if clip_text | grep -q "Esc  Close"; then bad "J6/Y-no-keys" "the key bar was copied"; else ok "J6/Y-no-keys"; fi
+assert_contains "J6/Y-says"       "Copied the chart as text, [0-9]* lines"
+drop_buffers
+send "M" 0.30
+assert_buffer_contains "J6/M-ladder"   "| 1% | 20 | 1.0% | 737.54 | 30.7% |"
+assert_contains "J6/M-says"       "Copied 9 shares of rows as a Markdown table"
+
+# J6-7: Enter keeps the rows at or above the cut.
+enter 0.30
+assert_contains "J6/curve-kept"   "Filter amount: >= 737.54"
+assert_contains "J6/curve-rows"   "Row 1/20 "
+send "F" 0.20
+
+# J6-8: the chart opens again on the share curve, on its cut.
+send "p" 0.40
+assert_contains "J6/curve-reopen" "the top 1.0% of rows (20) hold 30.7% of the sum"
+key Tab
+assert_contains "J6/curve-back"   "Histogram · [0-9]* bins"
+
+# J6-9: the views fit 100×25 and 150×30.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+key Tab
+key Tab
+assert_contains "J6/100-curve"    "the top 1.0% of rows (20) hold 30.7% of the sum"
+assert_contains "J6/100-keys"     "Esc  Close"
+esc
+send "hhhh" 0.15          # created: rows per 6 hours at this width, the latest at 18:00
+send "p" 0.40
+key Tab
+assert_contains "J6/100-grid"     "│ Sun "
+assert_contains "J6/100-grid-cell" "Sunday 18:00 to 19:00   9 rows · 0.5% of rows"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+assert_contains "J6/150-grid"     "│ Sun "
+# A taller line per day where the pane has room: two shaded lines and a gap.
+GRID_MON="$(cap | grep -n '│ Mon ' | cut -d: -f1)"
+GRID_TUE="$(cap | grep -n '│ Tue ' | cut -d: -f1)"
+if [ "$((GRID_TUE - GRID_MON))" -eq 3 ]; then ok "J6/150-grid-tall"; else bad "J6/150-grid-tall" "Mon on $GRID_MON, Tue on $GRID_TUE"; fi
+assert_contains "J6/150-grid-cell" "Sunday 18:00 to 19:00   9 rows · 0.5% of rows"
+esc
+quit
+
+# ── Suite J7: Grid of counts, scatter colours, ranges and box, b in time, values by rows ─
+echo ""
+echo "=== Suite J7: Grid, scatter by, ranges, box, split, values by rows ==="
+
+# The fixture: 1,500 orders with a plan (4 values), a status (5), a city (173), an
+# email (1,444, most seen once), an amount with a long tail, a discount and a time.
+start_app "tests/fixtures/shop_mix.csv"
+
+# J7-1: v from the bars of plan to status: a grid of counts with totals.
+send "ll" 0.15            # plan (col 3)
+send "p" 0.30
+send "v/status" 0.25
+enter 0.40
+assert_contains "J7/grid-title"   "plan × status · rows ─"
+assert_contains "J7/grid-head"    "│ *closed   active   pending   paused   refunded   total"
+assert_contains "J7/grid-line"    "│ free        394      155        83      108         36     776"
+assert_contains "J7/grid-total"   "│ total       685      410       176      161         68   1,500"
+assert_contains "J7/grid-key"     "shade .*up to 98 .*up to 394"
+assert_contains "J7/grid-cell"    "free and closed: 394 rows · 50.8% of free · 57.5% of closed · 26.3% of all"
+send "jl" 0.20
+assert_contains "J7/grid-move"    "pro and active: 131 rows · 30.8% of pro · 32.0% of active · 8.7% of all"
+send "lllll" 0.20
+assert_contains "J7/grid-total-col" "pro: 425 rows · 28.3% of all"
+send "h" 0.15
+
+# J7-2: Tab reads shares; the cursor and the widths stay.
+HEAD_X="$(cap | grep -m1 'closed   active' | awk '{print index($0, "refunded")}')"
+key Tab
+assert_contains "J7/grid-row-share" "plan × status · rows · share of the row ─"
+assert_contains "J7/grid-row-line"  "│ pro       45.9%    30.8%     11.1%     8.2%       4.0%    100%"
+assert_contains "J7/grid-cursor"    "pro and refunded: 17 rows"
+HEAD_X2="$(cap | grep -m1 'closed   active' | awk '{print index($0, "refunded")}')"
+if [ -n "$HEAD_X" ] && [ "$HEAD_X" = "$HEAD_X2" ]; then ok "J7/grid-tab-stays"; else bad "J7/grid-tab-stays" "refunded at $HEAD_X, then $HEAD_X2"; fi
+key Tab
+assert_contains "J7/grid-col-share" "share of the column ─"
+assert_contains "J7/grid-col-total" "│ total      100%     100%      100%     100%       100%    100%"
+key Tab
+assert_contains "J7/grid-all-share" "share of all ─"
+key Tab
+assert_contains "J7/grid-back"      "plan × status · rows ─"
+
+# J7-3: m measures the cells; a share of a mean says why it is not drawn.
+send "m" 0.25
+assert_contains "J7/grid-measure-list" "Measure with"
+enter 0.30
+assert_contains "J7/grid-sum"     "plan × status · sum of amount ─"
+assert_contains "J7/grid-sum-cell" "pro and refunded: sum of amount 1,117.18 · 3.5% of pro"
+send "m" 0.20
+key Tab
+assert_contains "J7/grid-mean-share" "A share needs rows or a sum, not the mean of amount"
+key Tab
+key Tab
+key Tab
+send "mm" 0.20             # median, then rows again
+
+# J7-4: M copies the grid with its totals; Enter keeps a cell as two filters.
+drop_buffers
+send "M" 0.25
+assert_buffer_contains "J7/grid-M"      "| plan | closed | active | pending | paused | refunded | total |"
+assert_buffer_contains "J7/grid-M-total" "| total | 685 | 410 | 176 | 161 | 68 | 1,500 |"
+assert_contains "J7/grid-M-says"  "Copied a grid of 4 values by 5 values"
+enter 0.40
+assert_contains "J7/grid-enter"   "plan pro, status refunded: 17 rows"
+assert_contains "J7/grid-filters" "Filter plan: = pro · status: = refunded"
+send "F" 0.25
+
+# J7-5: a block of two text columns draws the grid; a wide one scrolls sideways.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "l" 0.15             # status (col 4)
+send "vl" 0.15            # status and city
+send "p" 0.40
+assert_contains "J7/block-grid"   "status × city · rows · city: top 12 of 173 values"
+assert_contains "J7/grid-more"    "▸│"
+assert_contains "J7/grid-window"  "Grid · columns 1 to 10 of 14"
+send "llllllllllll" 0.30
+assert_contains "J7/grid-other"   "closed and other: 384 rows · 56.1% of closed · 46.4% of other"
+assert_contains "J7/grid-scrolled-state" "Grid · columns 4 to 13 of 14"
+send "l" 0.20
+assert_contains "J7/grid-scrolled" "◂ .*other   total *│"
+assert_contains "J7/grid-first-stays" "│ closed  "
+assert_contains "J7/grid-end"     "Grid · columns 5 to 14 of 14"
+esc
+esc                       # the selection off
+rx block call -s "$QA_SESSION" resize '{"columns":220,"rows":50}' >/dev/null
+sleep 0.3
+
+# J7-6: a scatter gives the rank correlation; b colours it by a text column.
+send "ll" 0.15            # amount (col 7)
+send "p" 0.30
+send "v/disc" 0.25
+enter 0.40
+assert_contains "J7/scatter-rank" "discount against amount · rank correlation 0.72 · 1,462 points · 38 rows without both"
+POINT="$(cap | grep -o 'amount [0-9,.]* · discount [0-9,.]*' | head -1)"
+send "b" 0.25
+assert_contains "J7/by-list"      "Colour by"
+assert_contains "J7/by-fewest"    "plan *4 values"
+assert_not_contains "J7/by-no-none" "no colour"
+enter 0.40
+assert_contains "J7/by-title"     "discount against amount by plan"
+assert_contains "J7/by-key"       "discount   ■ free  ■ pro  ■ team  ■ shop"
+assert_contains "J7/by-readout"   "$POINT · plan "
+send "b" 0.25
+assert_contains "J7/by-none"      "no colour"
+enter 0.30
+assert_contains "J7/by-gone"      "discount against amount · rank correlation 0.72 · 1,462"
+
+# J7-7: Tab draws the median in ranges; Enter keeps one range.
+send "x" 0.20
+key Tab
+assert_contains "J7/ranges-title" "median of discount in ranges of amount"
+assert_contains "J7/ranges-state" "Median in ranges · 29 rows or more each · log X"
+assert_contains "J7/ranges-drawn" "━━━"
+send "g" 0.20
+assert_contains "J7/ranges-first" "amount \\[0.58, 3.8)   42 rows · median discount 0.48 · p25 0 · p75 1.29"
+send "l" 0.20
+RANGE="$(cap | grep -o 'amount \[[0-9.,]*, [0-9.,]*)   [0-9,]* rows' | head -1)"
+RANGE_ROWS="$(printf '%s' "$RANGE" | awk '{print $4}')"
+enter 0.40
+assert_contains "J7/ranges-enter" "amount \\[.*): $RANGE_ROWS rows"
+send "F" 0.25
+
+# J7-8: V draws a box on the dots; Enter keeps the rows inside as four filters.
+send "p" 0.30
+send "v/disc" 0.25
+enter 0.40
+assert_contains "J7/scatter-kept" "median of discount in ranges of amount"
+key Tab                   # back to the dots
+send "V" 0.25
+assert_contains "J7/box-keys"     "Grow the box"
+assert_contains "J7/box-count"    "rows* in the box"
+send "hhhhhhhhhhjjjj" 0.30
+BOX="$(cap | grep -o '[0-9,]* rows* in the box' | head -1 | awk '{print $1}')"
+esc
+assert_contains "J7/box-dropped"  "Tab  Medians"
+send "V" 0.25
+send "hhhhhhhhhhjjjj" 0.30
+enter 0.40
+assert_contains "J7/box-enter"    "amount .* to .*, discount .* to .*: $BOX rows"
+assert_contains "J7/box-filters"  "Filter amount: >= .* · amount: <= .* · discount: >= .* · discount: <= "
+send "F" 0.25
+
+# J7-9: b splits a time series and keeps its time; b again offers no split.
+send "hhhhh" 0.15         # created (col 2)
+send "p" 0.40
+send "G" 0.20
+WHEN="$(cap | grep -o '2025-[0-9-]* [0-9:]*   [0-9,]* rows*' | tail -1 | awk '{print $1" "$2}')"
+send "b" 0.25
+assert_contains "J7/split-list"   "Split by"
+send "/city" 0.20
+enter 0.30
+assert_contains "J7/split-refused" "city has 173 values: a line each takes 6 or fewer"
+esc
+send "/plan" 0.20
+enter 0.40
+assert_contains "J7/split"        "created by plan · 1,500 rows"
+assert_contains "J7/split-key"    "■ free"
+assert_contains "J7/split-time"   "$WHEN   free "
+send "b" 0.25
+assert_contains "J7/split-none"   "no split"
+enter 0.40
+assert_contains "J7/split-gone"   "$WHEN   [0-9]* rows*$\\|$WHEN   [0-9]* rows* *│"
+esc
+
+# J7-10: bars of a column where most values appear once open on values by rows.
+send "llll" 0.15          # email (col 6)
+send "p" 0.40
+assert_contains "J7/once-title"   "email · values by their rows · 1,500 rows · 1,444 values · most values appear once"
+assert_contains "J7/once-line"    "│ 1 row  .*1,389 values  96.2%"
+assert_contains "J7/once-readout" "1 row: 1,389 values · 96.2% of values · 1,389 rows · 92.6% of rows"
+key Tab
+assert_contains "J7/once-bars"    "email · 1,500 rows · 1,444 values ─"
+key Tab
+send "g" 0.15
+enter 0.40
+assert_contains "J7/once-enter"   "email values with 1 row: 1,389 rows"
+assert_contains "J7/once-filter"  "Filter email: not in (55 values)"
+send "F" 0.25
+
+# J7-11: a saved CSV writes times as the screen shows them.
+send "w" 0.25
+clear_line
+send "$QA_TMP/times.csv" 0.20
+enter 0.50
+if sed -n 2p "$QA_TMP/times.csv" 2>/dev/null | grep -q '^70001,2025-03-01 00:22:06.000,free,'; then ok "J7/saved-time"; else bad "J7/saved-time" "$(sed -n 2p "$QA_TMP/times.csv" 2>/dev/null)"; fi
 quit
 
 # ── Suite K: Help popup ────────────────────────────────────────────────────────

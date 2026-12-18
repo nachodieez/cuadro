@@ -245,7 +245,7 @@ pub fn timeline(
         return Err(format!(
             "{} has {} values: a line each takes {} or fewer · filter some out first",
             by.unwrap_or_default(),
-            names.len(),
+            super::scale::count(names.len()),
             MAX_LINES
         ));
     }
@@ -302,6 +302,166 @@ pub fn number_columns(view: &DataFrame) -> Vec<String> {
         .filter(|c| matches!(kind_of(c.dtype()), Kind::Number { .. }))
         .map(|c| c.name().to_string())
         .collect()
+}
+
+/// The word a list of columns marks a column's kind with.
+pub fn kind_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Number { .. } => "number",
+        Kind::Date | Kind::Datetime => "date",
+        Kind::Text => "text",
+        Kind::Bool => "true/false",
+        Kind::Other => "other",
+    }
+}
+
+/// A name that reads as an id: `id`, `order_id`, `order id`. Nobody draws against an
+/// id, so lists of columns put these last.
+pub fn is_id(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n == "id" || n.ends_with("_id") || n.ends_with(" id")
+}
+
+/// `names` with the id-like ones moved to the end, each part in its own order.
+pub fn ids_last(names: Vec<String>) -> Vec<String> {
+    let (ids, mut rest): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| is_id(n));
+    rest.extend(ids);
+    rest
+}
+
+/// How an empty cell is keyed in the value list's counts (and so in the bars).
+pub const EMPTY_KEY: &str = "(null)";
+
+/// A value's key as the chart writes it: an empty cell is `(empty)`.
+pub fn shown(key: &str) -> &str {
+    if key == EMPTY_KEY {
+        "(empty)"
+    } else {
+        key
+    }
+}
+
+/// The values of a text (or true/false) column with their rows, for bars.
+#[derive(Debug, Clone)]
+pub struct Bars {
+    /// Every value and its rows, the most rows first (the value list's count). An empty
+    /// cell is [`EMPTY_KEY`].
+    pub counts: Vec<(String, usize)>,
+    /// Rows in the view.
+    pub rows: usize,
+}
+
+pub fn bars(view: &DataFrame, name: &str) -> Result<Bars, String> {
+    if view.column(name).is_err() {
+        return Err(format!("{name} is not in these rows"));
+    }
+    if matches!(column_kind(view, name), Kind::Other) {
+        return Err(format!("{name} holds lists or other values: no chart"));
+    }
+    Ok(Bars {
+        counts: crate::app::every_value_count(view, name),
+        rows: view.height(),
+    })
+}
+
+/// The first row of the view whose `name` holds one of `keys` (keyed as the value list
+/// keys them), or with `negate`, none of them.
+pub fn first_row_of(view: &DataFrame, name: &str, keys: &[String], negate: bool) -> Option<usize> {
+    let text = view
+        .column(name)
+        .ok()?
+        .as_materialized_series()
+        .cast(&DataType::String)
+        .ok()?;
+    let ca = text.str().ok()?;
+    let row = ca
+        .into_iter()
+        .position(|v| keys.iter().any(|k| k == v.unwrap_or(EMPTY_KEY)) != negate);
+    row
+}
+
+/// The numbers of `value` for the rows of each value of `by`, sorted, keyed as the value
+/// list keys them (an empty cell is [`EMPTY_KEY`]), with the first row of each.
+/// Rows without a number are left out.
+pub fn groups(
+    view: &DataFrame,
+    by: &str,
+    value: &str,
+) -> Option<std::collections::HashMap<String, (Vec<f64>, usize)>> {
+    let numbers = values(view, value)?;
+    let keys = view
+        .column(by)
+        .ok()?
+        .as_materialized_series()
+        .cast(&DataType::String)
+        .ok()?;
+    let keys = keys.str().ok()?;
+    let mut out: std::collections::HashMap<String, (Vec<f64>, usize)> = Default::default();
+    for (row, (key, v)) in keys.into_iter().zip(numbers).enumerate() {
+        let Some(v) = v else { continue };
+        out.entry(key.unwrap_or(EMPTY_KEY).to_string())
+            .or_insert_with(|| (Vec::new(), row))
+            .0
+            .push(v);
+    }
+    for (numbers, _) in out.values_mut() {
+        numbers.sort_by(f64::total_cmp);
+    }
+    Some(out)
+}
+
+/// The most values a box chart draws: a box each.
+pub const MAX_BOXES: usize = 20;
+
+/// One value of the text column, with its numbers.
+#[derive(Debug, Clone)]
+pub struct Group {
+    /// The key, as the value list keys it.
+    pub key: String,
+    pub sorted: Vec<f64>,
+    /// The first row of the view with this value and a number.
+    pub first_row: usize,
+}
+
+/// A number split by the values of a text column, for a box per value.
+#[derive(Debug, Clone)]
+pub struct Boxes {
+    /// The values with the most numbers first, at most [`MAX_BOXES`].
+    pub groups: Vec<Group>,
+    /// Different values that have a number, drawn or not.
+    pub values: usize,
+    pub rows: usize,
+    /// Rows without a number.
+    pub empty: usize,
+    pub integer: bool,
+}
+
+pub fn boxes(view: &DataFrame, value: &str, by: &str) -> Result<Boxes, String> {
+    if let Some(why) = refusal(view, value) {
+        return Err(why);
+    }
+    let Some(found) = groups(view, by, value) else {
+        return Err(format!("{by} cannot be read"));
+    };
+    let mut groups: Vec<Group> = found
+        .into_iter()
+        .map(|(key, (sorted, first_row))| Group {
+            key,
+            sorted,
+            first_row,
+        })
+        .collect();
+    groups.sort_by(|a, b| b.sorted.len().cmp(&a.sorted.len()).then(a.key.cmp(&b.key)));
+    let counted: usize = groups.iter().map(|g| g.sorted.len()).sum();
+    let values = groups.len();
+    groups.truncate(MAX_BOXES);
+    Ok(Boxes {
+        groups,
+        values,
+        rows: view.height(),
+        empty: view.height() - counted,
+        integer: matches!(column_kind(view, value), Kind::Number { integer: true }),
+    })
 }
 
 #[cfg(test)]

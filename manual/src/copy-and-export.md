@@ -106,3 +106,6 @@ Good to know:
 - If the file already exists you get a warning first. A failed save never damages
   the file it was going to replace.
 - Empty cells are saved as empty fields, not `∅`.
+- A date with a time is saved as the table shows it, `2025-03-01 06:27:00.000`, with
+  as many digits of a second as the column has (three, six or nine). Opened again, it
+  reads back as the same times.

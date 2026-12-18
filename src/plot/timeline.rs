@@ -188,6 +188,104 @@ pub fn sparse_unit(mut unit: Unit, span: i64, rows: usize, date_only: bool) -> U
     unit
 }
 
+/// The steps `+` and `-` go through, from the finest.
+pub const STEPS: [Unit; 5] = [
+    Unit::Secs(MINUTE),
+    Unit::Secs(HOUR),
+    Unit::Secs(DAY),
+    Unit::Secs(WEEK),
+    Unit::Months(1),
+];
+
+/// How many steps of `unit` cover `t0..=t1`, the first and last partly.
+pub fn steps_in(unit: Unit, t0: i64, t1: i64) -> i64 {
+    match unit {
+        Unit::Months(m) => month_index(t1).div_euclid(m) - month_index(t0).div_euclid(m) + 1,
+        Unit::Secs(s) => (unit.floor(t1) - unit.floor(t0)) / s + 1,
+    }
+}
+
+/// The step the room picks for `tl` on a plot `w` cells wide: the finest that fits,
+/// longer when the rows are few.
+pub fn auto_unit(tl: &Timeline, w: u16) -> Unit {
+    let (t0, t1) = (tl.t[0], tl.t[tl.t.len() - 1]);
+    sparse_unit(
+        unit_for(t0, t1, 2 * w as usize, tl.date_only),
+        t1 - t0,
+        tl.t.len(),
+        tl.date_only,
+    )
+}
+
+/// The step `+` (`finer`) or `-` goes to from `now`: the next one of [`STEPS`] and the
+/// step the room picks (`auto`), when it leaves at least two steps over `t0..=t1` and
+/// no more than `room` (a dot column each). Dates have no step under a day. `None`
+/// when there is none.
+pub fn next_step(
+    now: Unit,
+    auto: Unit,
+    finer: bool,
+    (t0, t1): (i64, i64),
+    room: usize,
+    date_only: bool,
+) -> Option<Unit> {
+    let mut steps: Vec<Unit> = STEPS.to_vec();
+    if !steps.contains(&auto) {
+        steps.push(auto);
+        steps.sort_by_key(|u| u.approx());
+    }
+    let mut usable = steps
+        .into_iter()
+        .filter(|u| !date_only || u.approx() >= DAY);
+    let next = if finer {
+        usable.rfind(|u| u.approx() < now.approx())
+    } else {
+        usable.find(|u| u.approx() > now.approx())
+    }?;
+    let n = steps_in(next, t0, t1);
+    (n >= 2 && n <= room as i64).then_some(next)
+}
+
+/// The days of the week, Monday first, as the grid of weekday by hour names them.
+pub const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// The day of the week of `t`, Monday 0 (1970-01-01 was a Thursday), and its hour.
+pub fn weekday_hour(t: i64) -> (usize, usize) {
+    let day = (t.div_euclid(DAY) + 3).rem_euclid(7) as usize;
+    (day, (t.rem_euclid(DAY) / HOUR) as usize)
+}
+
+/// The rows of each hour of each day of the week, and the first row of each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Week {
+    pub rows: [[usize; 24]; 7],
+    pub first_row: [[Option<usize>; 24]; 7],
+    pub total: usize,
+}
+
+pub fn week(tl: &Timeline) -> Week {
+    let mut out = Week {
+        rows: [[0; 24]; 7],
+        first_row: [[None; 24]; 7],
+        total: tl.t.len(),
+    };
+    for (t, row) in tl.t.iter().zip(&tl.row) {
+        let (d, h) = weekday_hour(*t);
+        out.rows[d][h] += 1;
+        let first = &mut out.first_row[d][h];
+        *first = Some(first.map_or(*row, |f| f.min(*row)));
+    }
+    out
+}
+
 /// The rows of each line counted per step, every step from the first to the last
 /// included (a step without rows counts zero). Returns the step starts and, per
 /// line, the counts.
@@ -239,6 +337,10 @@ pub struct Raster {
     pub y_range: (f64, f64),
     /// The step rows are counted in (counts only).
     pub unit: Option<Unit>,
+    /// The step asked for with `+` and `-`; `None` lets the room pick it.
+    pub asked: Option<Unit>,
+    /// Each line is its share of the step's rows, in percent.
+    pub share: bool,
     /// Each cell's dots and the line that drew last in it (`usize::MAX`: none).
     pub cells: Vec<(u8, usize)>,
     pub slots: Vec<Slot>,
@@ -270,11 +372,13 @@ pub fn mark_unit(t0: i64, t1: i64, w: u16, date_only: bool) -> Unit {
 }
 
 /// What the readout says of a slot: when, and then what each line has.
+/// With `share_of`, each line reads its share of the step's rows and its rows.
 pub fn readout(
     slot: &Slot,
     unit: Option<Unit>,
     date_only: bool,
     names: &[String],
+    share_of: bool,
 ) -> (String, String) {
     let when = match unit {
         Some(Unit::Secs(WEEK)) => format!("week of {}", full_time(slot.from, true)),
@@ -301,6 +405,9 @@ pub fn readout(
         .zip(names)
         .filter_map(|(line, name)| {
             let text = match (line, unit) {
+                (Some((share, _, n)), Some(_)) if share_of => {
+                    format!("{:.1}% ({})", share, scale::count(*n))
+                }
                 (Some((_, _, n)), Some(_)) => rows(*n),
                 (Some((a, b, 1)), None) if a == b => scale::exact_grouped(*a),
                 (Some((a, b, n)), None) => format!(
@@ -318,6 +425,9 @@ pub fn readout(
             })
         })
         .collect();
+    if parts.is_empty() {
+        return (when, "no rows".to_string());
+    }
     (when, parts.join(" · "))
 }
 
@@ -356,29 +466,44 @@ fn line(a: (i64, i64), b: (i64, i64), mut put: impl FnMut(i64, i64)) {
 /// One line's points: time, value, row.
 type Points = Vec<(i64, f64, usize)>;
 
-pub fn raster(tl: &Timeline, w: u16, h: u16, log_y: bool) -> Raster {
+/// The lines over a plot of `w` by `h` cells. Counted rows are counted per `step`, or
+/// per the step the room picks; with `share`, each line is its share of the step's
+/// rows (a step without rows has none, and the lines break there).
+pub fn raster(
+    tl: &Timeline,
+    w: u16,
+    h: u16,
+    log_y: bool,
+    step: Option<Unit>,
+    share: bool,
+) -> Raster {
     let (w, h) = (w.max(1), h.max(1));
     let lines = tl.names.len();
+    let share = share && tl.counts;
     // Counted rows: one point per step, at the step's start.
+    let mut counted = None;
     let (unit, series): (Option<Unit>, Vec<Points>) = if tl.counts {
-        let (t0, t1) = (tl.t[0], tl.t[tl.t.len() - 1]);
-        let unit = sparse_unit(
-            unit_for(t0, t1, 2 * w as usize, tl.date_only),
-            t1 - t0,
-            tl.t.len(),
-            tl.date_only,
-        );
+        let unit = step.unwrap_or_else(|| auto_unit(tl, w));
         let (starts, counts) = count(tl, unit);
+        let totals: Vec<usize> = (0..starts.len())
+            .map(|b| counts.iter().map(|c| c[b]).sum())
+            .collect();
         let series = counts
             .iter()
             .map(|c| {
                 starts
                     .iter()
                     .zip(c)
-                    .map(|(s, n)| (*s, *n as f64, 0))
+                    .zip(&totals)
+                    .map(|((s, n), total)| match (share, total) {
+                        (false, _) => (*s, *n as f64, 0),
+                        (true, 0) => (*s, f64::NAN, 0),
+                        (true, total) => (*s, *n as f64 * 100.0 / *total as f64, 0),
+                    })
                     .collect()
             })
             .collect();
+        counted = Some(counts);
         (Some(unit), series)
     } else {
         let mut series = vec![Vec::new(); lines];
@@ -396,6 +521,9 @@ pub fn raster(tl: &Timeline, w: u16, h: u16, log_y: bool) -> Raster {
     });
     if tl.counts {
         lo = 0.0;
+    }
+    if share {
+        hi = 100.0;
     }
     if hi <= lo {
         let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
@@ -426,11 +554,20 @@ pub fn raster(tl: &Timeline, w: u16, h: u16, log_y: bool) -> Raster {
         let mut prev: Option<(i64, i64)> = None;
         let mut i = 0;
         while i < points.len() {
+            // A step without rows has no share: the line breaks.
+            if points[i].1.is_nan() {
+                prev = None;
+                i += 1;
+                continue;
+            }
             let x = dot_x(points[i].0, t0, t1, w) as i64;
             let first = dy(points[i].1);
             let (mut top, mut bottom, mut last) = (first, first, first);
             let mut j = i + 1;
-            while j < points.len() && dot_x(points[j].0, t0, t1, w) as i64 == x {
+            while j < points.len()
+                && !points[j].1.is_nan()
+                && dot_x(points[j].0, t0, t1, w) as i64 == x
+            {
                 let y = dy(points[j].1);
                 top = top.min(y);
                 bottom = bottom.max(y);
@@ -456,14 +593,21 @@ pub fn raster(tl: &Timeline, w: u16, h: u16, log_y: bool) -> Raster {
         y_axis,
         y_range: (lo, hi),
         unit,
+        asked: step,
+        share,
         cells,
         slots: Vec::new(),
     };
-    raster.slots = slots(tl, &series, &raster);
+    raster.slots = slots(tl, &series, counted.as_deref(), &raster);
     raster
 }
 
-fn slots(tl: &Timeline, series: &[Points], raster: &Raster) -> Vec<Slot> {
+fn slots(
+    tl: &Timeline,
+    series: &[Points],
+    counted: Option<&[Vec<usize>]>,
+    raster: &Raster,
+) -> Vec<Slot> {
     let lines = series.len();
     if let Some(unit) = raster.unit {
         // A step per slot; `Enter` goes to the step's first row.
@@ -485,9 +629,14 @@ fn slots(tl: &Timeline, series: &[Points], raster: &Raster) -> Vec<Slot> {
                 from: *s,
                 to: unit.next(*s),
                 cx: (raster.dx(*s) / 2) as u16,
+                // The value drawn (rows, or the share) and the rows.
                 lines: series
                     .iter()
-                    .map(|line| Some((line[b].1, line[b].1, line[b].1 as usize)))
+                    .enumerate()
+                    .map(|(g, line)| {
+                        let rows = counted.map_or(0, |c| c[g][b]);
+                        (!line[b].1.is_nan()).then_some((line[b].1, line[b].1, rows))
+                    })
                     .collect(),
                 row: first_row[b],
             })
@@ -626,7 +775,7 @@ mod tests {
         let (starts, counts) = count(&tl, Unit::Secs(DAY));
         assert_eq!(starts.len(), 4);
         assert_eq!(counts, vec![vec![1, 0, 0, 1], vec![1, 0, 0, 0]]);
-        let r = raster(&tl, 40, 10, false);
+        let r = raster(&tl, 40, 10, false, None, false);
         assert_eq!(r.unit, Some(Unit::Secs(DAY)));
         assert_eq!(r.slots.len(), 4);
         assert_eq!(
@@ -645,7 +794,7 @@ mod tests {
             .map(|i| (i as i64 * 60, if i == 500 { 100.0 } else { 1.0 }, 0))
             .collect();
         let tl = timeline(&pts, false);
-        let r = raster(&tl, 10, 5, false);
+        let r = raster(&tl, 10, 5, false, None, false);
         // The top row of cells has dots: the spike reaches it.
         assert!(r.cells[..10].iter().any(|c| c.0 != 0));
         let spike = r
@@ -660,7 +809,7 @@ mod tests {
     #[test]
     fn lines_join_their_points() {
         let tl = timeline(&[(0, 0.0, 0), (100, 10.0, 0)], false);
-        let r = raster(&tl, 10, 5, false);
+        let r = raster(&tl, 10, 5, false, None, false);
         // From the bottom left to the top right: every cell column has a dot.
         for cx in 0..10 {
             assert!(
@@ -669,5 +818,107 @@ mod tests {
             );
         }
         assert_eq!(r.slots.len(), 2);
+    }
+
+    #[test]
+    fn plus_and_minus_step_within_what_the_span_allows() {
+        let t0 = days_from_civil(2025, 3, 1) * DAY + 6 * HOUR;
+        let t1 = t0 + 20 * DAY;
+        // 21 days: 21 days of steps (or 22 with the partly), 4 weeks (Mondays 2025-02-24,
+        // 03-03, 03-10, 03-17), 1 month.
+        assert_eq!(steps_in(Unit::Secs(DAY), t0, t1), 21);
+        assert_eq!(steps_in(Unit::Secs(WEEK), t0, t1), 4);
+        assert_eq!(steps_in(Unit::Months(1), t0, t1), 1);
+        assert_eq!(steps_in(Unit::Secs(HOUR), t0, t1), 481);
+        let auto = Unit::Secs(6 * HOUR);
+        let next = |now, finer, room| next_step(now, auto, finer, (t0, t1), room, false);
+        // From the 6 hours the room picked: finer is an hour if 481 dots fit.
+        assert_eq!(
+            next(Unit::Secs(6 * HOUR), true, 600),
+            Some(Unit::Secs(HOUR))
+        );
+        assert_eq!(next(Unit::Secs(6 * HOUR), true, 200), None);
+        assert_eq!(
+            next(Unit::Secs(6 * HOUR), false, 200),
+            Some(Unit::Secs(DAY))
+        );
+        assert_eq!(next(Unit::Secs(DAY), false, 200), Some(Unit::Secs(WEEK)));
+        // A month would be one step: no longer step.
+        assert_eq!(next(Unit::Secs(WEEK), false, 200), None);
+        // Dates stop at a day.
+        assert_eq!(
+            next_step(
+                Unit::Secs(DAY),
+                Unit::Secs(DAY),
+                true,
+                (t0, t1),
+                10_000,
+                true
+            ),
+            None
+        );
+        // From a day, + goes back to the 6 hours the room picked, before an hour.
+        assert_eq!(next(Unit::Secs(DAY), true, 600), Some(Unit::Secs(6 * HOUR)));
+    }
+
+    #[test]
+    fn the_week_grid_counts_each_weekday_and_hour() {
+        // 2025-03-03 was a Monday.
+        let mon = days_from_civil(2025, 3, 3) * DAY;
+        assert_eq!(weekday_hour(mon + 6 * HOUR + 59 * MINUTE), (0, 6));
+        assert_eq!(weekday_hour(mon - 1), (6, 23), "Sunday 23:59:59");
+        assert_eq!(weekday_hour(0), (3, 0), "1970-01-01 was a Thursday");
+        let tl = timeline(
+            &[
+                (mon + 6 * HOUR, 1.0, 0),
+                (mon + 6 * HOUR + 30 * MINUTE, 1.0, 0),
+                (mon + WEEK + 6 * HOUR, 1.0, 0),
+                (mon + DAY + 23 * HOUR, 1.0, 0),
+            ],
+            true,
+        );
+        let w = week(&tl);
+        assert_eq!(w.rows[0][6], 3, "three Mondays at 6");
+        assert_eq!(w.rows[1][23], 1);
+        assert_eq!(w.total, 4);
+        assert_eq!(w.first_row[0][6], Some(0));
+        assert_eq!(w.first_row[1][23], Some(3));
+        assert_eq!(w.rows.iter().flatten().sum::<usize>(), 4);
+    }
+
+    #[test]
+    fn shares_of_the_step_add_up_and_an_empty_step_has_none() {
+        let d = days_from_civil(2025, 1, 1) * DAY;
+        // Day 1: a 3 rows, b 1 row. Day 2: none. Day 3: b 2 rows.
+        let tl = timeline(
+            &[
+                (d, 1.0, 0),
+                (d, 1.0, 0),
+                (d, 1.0, 1),
+                (d + 10, 1.0, 0),
+                (d + 2 * DAY, 1.0, 1),
+                (d + 2 * DAY, 1.0, 1),
+            ],
+            true,
+        );
+        let r = raster(&tl, 40, 10, false, Some(Unit::Secs(DAY)), true);
+        assert_eq!(r.y_range, (0.0, 100.0));
+        assert_eq!(
+            r.slots[0].lines,
+            vec![Some((75.0, 75.0, 3)), Some((25.0, 25.0, 1))]
+        );
+        assert_eq!(r.slots[1].lines, vec![None, None]);
+        assert_eq!(
+            r.slots[2].lines,
+            vec![Some((0.0, 0.0, 0)), Some((100.0, 100.0, 2))]
+        );
+        let names = vec!["a".to_string(), "b".to_string()];
+        let (when, what) = readout(&r.slots[0], r.unit, true, &names, true);
+        assert_eq!(
+            (when.as_str(), what.as_str()),
+            ("2025-01-01", "a 75.0% (3) · b 25.0% (1)")
+        );
+        let (_, what) = readout(&r.slots[1], r.unit, true, &names, true);
+        assert_eq!(what, "no rows");
     }
 }

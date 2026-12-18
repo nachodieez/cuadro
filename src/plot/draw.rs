@@ -9,6 +9,19 @@ use ratatui::style::{Color, Style};
 /// A bar's top cell, by how many eighths of the cell it fills (1 to 8).
 pub const EIGHTHS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
+/// A bar lying on its side, by how many eighths of the cell it fills (1 to 8).
+pub const LEFT_EIGHTHS: [&str; 8] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+
+/// A bar lying on its side, `eighths` eighths of a cell long: full blocks and a
+/// partial end.
+pub fn side_bar(eighths: usize) -> String {
+    let mut bar = LEFT_EIGHTHS[7].repeat(eighths / 8);
+    if eighths % 8 > 0 {
+        bar.push_str(LEFT_EIGHTHS[eighths % 8 - 1]);
+    }
+    bar
+}
+
 /// What a bar `eighths` eighths tall shows in the cell `row` rows above its foot.
 pub fn bar_cell(eighths: usize, row: usize) -> Option<&'static str> {
     let full = eighths / 8;
@@ -109,6 +122,11 @@ mod tests {
         assert_eq!(bar_cell(8, 1), None);
         assert_eq!(bar_cell(1, 0), Some("▁"));
         assert_eq!(bar_cell(0, 0), None);
+        // On its side: 19 eighths are two full cells and three eighths of a third.
+        assert_eq!(side_bar(19), "██▍");
+        assert_eq!(side_bar(8), "█");
+        assert_eq!(side_bar(1), "▏");
+        assert_eq!(side_bar(0), "");
     }
 
     #[test]
