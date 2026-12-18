@@ -71,6 +71,23 @@ cat > "$QA_TMP/nested.ndjson" <<'JSON'
 {"a": 2, "b": [3]}
 JSON
 
+# A plain value too long for its cell: a list of 230 product ids joined by `|` (100 to
+# 329, 919 characters) and a note of 20 numbered sentences (1,599 characters). Row 3:
+# prices, an id and a date that are one item each, and a note in Japanese of 144
+# characters that take two cells each. Row 4: empty values.
+python3 - "$QA_TMP/lists.csv" <<'PY'
+import sys
+ids = "|".join(str(i) for i in range(100, 330))
+note = " ".join(f"part {i:02d}: the order was packed late because the courier changed the pickup slot." for i in range(1, 21))
+wide = "東京の注文は遅れました。" * 12
+with open(sys.argv[1], "w") as f:
+    f.write("order_id,product_ids,note\n")
+    f.write(f'ord_1,{ids},"{note}"\n')
+    f.write("ord_2,12|75|3|48|64|20,short note\n")
+    f.write(f"ord_3,6.34|3.32|-3|ord_12|2025-03-01,{wide}\n")
+    f.write('ord_4,"",""\n')
+PY
+
 # Helpers
 # send: type text exactly as given.
 send()   { rx send -s "$QA_SESSION" -- "$1"; sleep "${2:-0.10}"; }
@@ -131,8 +148,15 @@ launch() {
 
 start_app() { launch "$BINARY $*"; }
 
+# q backs out one level (a popup, a chart, a group-by) and asks before it closes the
+# table, so leaving takes several: q until the app is gone. A killed app would leave its
+# socket behind for Suite CTL.
 quit() {
-  send "q" 0.20
+  local i
+  for i in 1 2 3 4 5 6; do
+    send "q" 0.15
+    cap | grep -qE '[╭┌]' || return 0
+  done
 }
 
 # Polls for up to 2s: a single capture after the caller's fixed sleep can beat the
@@ -1706,7 +1730,7 @@ key Tab
 assert_contains "J6/shares-back"  "2025-04-13   basic 9 rows · plus 6 rows · team 1 row"
 esc
 esc
-send "q" 0.10
+quit
 
 # J6-4: Tab in a histogram: the table of percentiles, the share curve, then the running
 # total on the same bins.
@@ -2187,7 +2211,7 @@ fi
 
 # O4: both keys are discoverable in the help popup ("Other" section, a few pages down).
 send "?" 0.30
-for _ in 1 2 3 4 5 6; do
+for _ in 1 2 3 4 5 6 7 8; do
   cap | grep -qF "Copy cell to clipboard" && cap | grep -qF "Copy row to clipboard" && break
   pgdn
 done
@@ -2265,9 +2289,12 @@ send "$QA_TMP/north.csv" 0.30
 assert_contains "P/overwrite-warning" "overwrites"
 esc
 
-# P8: the key is discoverable in the help popup, a page down.
+# P8: the key is discoverable in the help popup, a few pages down.
 send "?" 0.30
-pgdn
+for _ in 1 2 3 4; do
+  cap | grep -qF "Write the current view to a CSV file" && break
+  pgdn
+done
 assert_contains "P/help-export" "Write the current view to a CSV file"
 esc
 quit
@@ -2749,6 +2776,216 @@ assert_buffer_contains "MAP/keys-M-head" "| key of attrs | rows | share of rows 
 esc
 quit
 
+# ── Suite VIM: a plain value moves with Vim's keys ───────────────────────────
+echo ""
+echo "=== Suite VIM: a plain value moves with Vim's keys ==="
+
+start_app "$QA_TMP/lists.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "l" 0.20
+enter 0.35
+# VIM1: the cursor starts on the first character; the position line counts items.
+assert_contains "VIM/position"  "item 1 of 230 · character 1 of 919"
+assert_contains "VIM/key-bar"   "Copy item"
+# VIM2: w goes from item to item over the separators, with a count; l by character.
+send "13w" 0.25
+assert_contains "VIM/w-count"   "item 14 of 230 · character 53 of 919"
+send "3l" 0.25
+assert_contains "VIM/l-sep"     "after item 14 of 230 · character 56 of 919"
+# VIM3: y on a separator copies the item after it, and says which.
+drop_buffers
+send "y" 0.25
+assert_contains        "VIM/y-item"      "Copied 114 — item 15 of 230"
+assert_buffer_contains "VIM/y-item-text" "114"
+# VIM4: $ is the end of the value; gg keeps that column on the first line (118 wide).
+send "\$" 0.20
+assert_contains "VIM/dollar"    "item 230 of 230 · character 919 of 919"
+send "gg" 0.25
+assert_contains "VIM/gg-column" "item 30 of 230 · character 118 of 919"
+send "j" 0.20
+assert_contains "VIM/j-column"  "after item 59 of 230 · character 236 of 919"
+# VIM5: / finds and highlights, n goes round the end and says so, Esc drops the search.
+# The prompt edits as Vim's command line: Ctrl-w deletes a word, Ctrl-u clears, and
+# Backspace on an empty prompt leaves it; other keys with Ctrl are not typed.
+send "/1 24" 0.20
+rx send-key -s "$QA_SESSION" ctrl+w; sleep 0.20
+assert_contains     "VIM/prompt-ctrl-w"  "/1 _"
+rx send-key -s "$QA_SESSION" ctrl+u; sleep 0.20
+assert_contains     "VIM/prompt-ctrl-u"  " /_ "
+assert_not_contains "VIM/prompt-no-u"    "/1 uw"
+key BSpace 0.20
+assert_not_contains "VIM/prompt-bs-leaves" " /_ "
+send "/205" 0.25
+enter 0.25
+assert_contains "VIM/search"      "/205  match 1 of 1"
+assert_contains "VIM/search-pos"  "item 106 of 230 · character 421 of 919"
+send "n" 0.25
+assert_contains "VIM/search-wrap" "search hit BOTTOM, continuing at TOP"
+esc
+assert_not_contains "VIM/search-cleared" "/205"
+# VIM5b: a count of matches says "match" for one and "matches" for others.
+send "/19999" 0.25
+enter 0.25
+assert_contains     "VIM/no-matches"     "/19999  0 matches"
+assert_not_contains "VIM/no-matchs"      "matchs"
+esc
+# VIM5c: * finds the item under the cursor as a whole item, and says it went round.
+send "*" 0.25
+assert_contains "VIM/star"       '/\\<205\\>  match 1 of 1'
+assert_contains "VIM/star-wrap"  "search hit BOTTOM, continuing at TOP"
+send "#" 0.25
+assert_contains "VIM/hash"       '?\\<205\\>  match 1 of 1'
+esc
+# VIM6: v and two e select 205|206; y copies it and says how much.
+send "v2e" 0.25
+assert_contains "VIM/visual" "VISUAL --  7 characters · 2 items"
+drop_buffers
+send "y" 0.25
+assert_contains        "VIM/visual-y"    "Copied 7 characters · 2 items"
+assert_buffer_contains "VIM/visual-text" "205|206"
+# VIM7: a click places the cursor; a drag selects. The list starts at cell 17, row 10.
+mouse 0 22 10
+assert_contains "VIM/click" "item 2 of 230 · character 6 of 919"
+rx send -s "$QA_SESSION" -- "$(printf '\033[<0;22;10M\033[<32;29;10M\033[<0;29;10m')"; sleep 0.25
+assert_contains "VIM/drag" "VISUAL --  8 characters · 3 items"
+# VIM8: Esc leaves the selection first, then closes.
+esc
+assert_not_contains "VIM/esc-visual" "VISUAL"
+assert_contains     "VIM/esc-still-open" "product_ids · row 1"
+esc
+assert_not_contains "VIM/esc-closes" "product_ids · row 1"
+
+# VIM9: the sentence at 100×25: Ctrl-d and Ctrl-u move half the 18 lines; W by word,
+# f and ; and , by a character. The popup stays inside the table: the bars show.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "l" 0.20
+enter 0.35
+assert_contains "VIM/note-open" "item 1 of 280 · character 1 of 1,599"
+assert_contains "VIM/status-line-shows" "Value: note · row 1"
+rx send-key -s "$QA_SESSION" ctrl+d; sleep 0.25
+assert_contains "VIM/ctrl-d" "character 703 of 1,599"
+rx send-key -s "$QA_SESSION" ctrl+u; sleep 0.25
+assert_contains "VIM/ctrl-u" "item 1 of 280 · character 1 of 1,599"
+send "3W" 0.25
+assert_contains "VIM/W"         "item 4 of 280 · character 14 of 1,599"
+send "f." 0.25
+assert_contains "VIM/f"         "character 79 of 1,599"
+send ";" 0.20
+assert_contains "VIM/semicolon" "character 159 of 1,599"
+send "," 0.20
+assert_contains "VIM/comma"     "character 79 of 1,599"
+# VIM9b: v at 100×25 leaves the position line as it was; only the left part is short.
+POS="$(cap | grep -o 'item [0-9]* of 280 · character 79 of 1,599')"
+send "v" 0.25
+if [ -n "$POS" ] && cap | grep -qF "$POS"; then ok "VIM/v-keeps-position"; else bad "VIM/v-keeps-position" "'$POS' changed when v was pressed"; fi
+assert_contains "VIM/v-count"   "1 character · 1 item"
+esc
+esc
+
+# VIM10: an item runs to a separator: a price, a negative number, an id and a date are
+# one item each, for w, y and the count.
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "jjh" 0.20
+enter 0.35
+assert_contains "VIM/items-count" "item 1 of 5 · character 1 of 30"
+drop_buffers
+send "y" 0.25
+assert_contains        "VIM/item-decimal"      "Copied 6.34 — item 1 of 5"
+assert_buffer_contains "VIM/item-decimal-text" "6.34"
+send "2wy" 0.25
+assert_contains "VIM/item-negative" "Copied -3 — item 3 of 5"
+send "wy" 0.25
+assert_contains "VIM/item-id"       "Copied ord_12 — item 4 of 5"
+send "wy" 0.25
+assert_contains "VIM/item-date"     "Copied 2025-03-01 — item 5 of 5"
+esc
+
+# VIM11: characters two cells wide wrap by cells, so none is lost at the wrap: the 118
+# cells of a line hold 59, and the second line starts at character 60. The cursor
+# keeps its cell column for gj and gk; a g with a key that makes no motion does nothing.
+send "l" 0.20
+enter 0.35
+assert_contains "VIM/wide-wrap"  "│。東京の注文は遅れ"
+send "79l" 0.25
+assert_contains "VIM/wide-l"     "character 80 of 144"
+send "gj" 0.25
+assert_contains "VIM/wide-gj"    "character 139 of 144"
+send "gk" 0.25
+assert_contains "VIM/wide-gk"    "character 80 of 144"
+send "gx" 0.25
+assert_contains "VIM/g-unknown"  "character 80 of 144"
+send "ge" 0.25
+assert_contains "VIM/ge-start"   "character 1 of 144"
+esc
+
+# VIM12: v on an empty value selects nothing: the first Esc closes.
+send "jh" 0.20
+enter 0.35
+assert_contains     "VIM/empty-open"     "0 characters"
+send "v" 0.20
+assert_not_contains "VIM/empty-no-visual" "Leave selection"
+esc
+assert_not_contains "VIM/empty-esc-closes" "0 characters"
+quit
+
+# ── Suite QUIT: q backs out one level ─────────────────────────────────────────
+echo ""
+echo "=== Suite QUIT: q backs out one level ==="
+
+start_app "tests/fixtures/orders.csv"
+# QUIT1: over the table the first q only says what a second does; another key forgets it.
+# The key bar calls q "Back", which it is everywhere.
+assert_contains     "QUIT/key-bar-back" "q  Back"
+send "q" 0.25
+assert_contains     "QUIT/asks"       "q again quits"
+send "j" 0.20
+assert_not_contains "QUIT/forgotten"  "q again quits"
+send "q" 0.20
+assert_contains     "QUIT/asks-again" "q again quits"
+# QUIT2: the notice goes when a second q would no longer quit; a q then asks again.
+sleep 2.4
+assert_not_contains "QUIT/notice-goes" "q again quits"
+send "q" 0.20
+assert_contains     "QUIT/late-asks"   "q again quits"
+# QUIT3: in a popup or a chart q does what Esc does, and never quits from there.
+send "u" 0.30
+assert_contains     "QUIT/values-open"   "Values of"
+send "q" 0.25
+assert_not_contains "QUIT/values-closed" "Values of"
+assert_contains     "QUIT/table-again"   "Row 2/100"
+send "p" 0.40
+assert_not_contains "QUIT/chart-open"    "Row 2/100"
+send "q" 0.30
+assert_contains     "QUIT/chart-closed"  "Row 2/100"
+assert_not_contains "QUIT/chart-no-ask"  "q again"
+# QUIT4: on a grouped table q goes back to the table as it was before the group-by: the
+# sort, the row and the column where b was pressed, and the widths (region does not
+# keep the room its [K] mark took). U groups again.
+send "0lllllllll" 0.15
+send "s" 0.20
+send "jjjhhhhh" 0.20
+assert_contains     "QUIT/before-group" "Row 5/100 | Col 5/12 | Sort: total_amount▲"
+assert_contains     "QUIT/before-widths" "customer_name    region product        category"
+send "b" 0.15
+send "lllll" 0.15
+send "a" 0.15
+send "B" 0.40
+assert_not_contains "QUIT/grouped"   "order_id"
+send "q" 0.40
+assert_contains     "QUIT/ungrouped" "Row 5/100 | Col 5/12 | Sort: total_amount▲"
+assert_contains     "QUIT/ungrouped-widths" "customer_name    region product        category"
+assert_not_contains "QUIT/ungroup-no-ask" "q again"
+send "U" 0.40
+assert_contains     "QUIT/undo-regroups" "undid: ungroup"
+# QUIT5: q twice quits.
+send "B" 0.40
+send "q" 0.10
+send "q" 0.20
+assert_exited "QUIT/qq-quits"
+
 # ── Suite CTL: cuadro ctl ──────────────────────────────────────────────────
 echo ""
 echo "=== Suite CTL: cuadro ctl ==="
@@ -2896,7 +3133,11 @@ assert_contains "TAB4/prev" "Row 1/3"
 send "]" 0.20
 assert_contains "TAB4/next-keeps-cursor" "Row 2/100"
 
-# TAB5: q closes a tab that is not pinned, and refuses a pinned one.
+# TAB5: q twice closes a tab that is not pinned (the first only asks), and refuses a
+# pinned one.
+send "q" 0.20
+assert_contains "TAB5/q-asks" "q again closes this tab"
+assert_tab "TAB5/q-asked-only" '"title":"third"' tabs
 send "q" 0.20
 assert_tab "TAB5/q-closed-live" '"active":0,"tabs":[{"at":null,"file"' tabs
 send "q" 0.20

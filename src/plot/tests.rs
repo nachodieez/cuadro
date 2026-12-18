@@ -915,6 +915,30 @@ fn values_that_do_not_fit_share_one_line_named_other() {
 }
 
 #[test]
+fn q_steps_back_one_chart_as_esc_does_and_is_a_letter_while_typing() {
+    let mut app = store();
+    column_on(&mut app, "status");
+    keys(&mut app, "pv/amo");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.plot.chart.as_ref().unwrap().measure,
+        Measure::Sum("amount".into())
+    );
+    // Typed into the list of columns, q is a letter, not a step back.
+    keys(&mut app, "v/q");
+    assert_eq!(app.mode, Mode::Plot);
+    assert!(app.is_typing());
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    keys(&mut app, "q");
+    assert_eq!(app.mode, Mode::Plot);
+    assert_eq!(app.plot.chart.as_ref().unwrap().measure, Measure::Rows);
+    keys(&mut app, "q");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(!app.should_quit);
+}
+
+#[test]
 fn v_crosses_any_two_columns() {
     // Text and a number: the bars of the number's sum; Esc goes back.
     let mut app = store();

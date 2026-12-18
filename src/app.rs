@@ -156,6 +156,23 @@ pub struct GroupByState {
     pub saved_column_widths: Vec<u16>,
     /// The hidden and pinned columns of the raw table, put back when the grouping ends.
     pub saved_layout: ColumnLayout,
+    /// The widths columns had before `b` or `a` widened them for their mark.
+    pub unmarked_widths: HashMap<usize, u16>,
+    /// Where the cursor was when the first mark was made: where the group-by started.
+    pub marked_at: Option<Before>,
+    /// The table as it was before the grouping, for `q` to put back.
+    pub before: Option<Before>,
+}
+
+/// What `q` on a grouped table puts back besides the shape the history keeps: where the
+/// cursor and the screen were, and the widths of the columns before they were marked.
+pub struct Before {
+    /// The shape it goes with: used only when the history's shape is the same view.
+    shape: Shape,
+    row: Option<usize>,
+    column: Option<usize>,
+    viewport: (usize, usize),
+    widths: Vec<u16>,
 }
 
 #[derive(Default)]
@@ -2906,6 +2923,7 @@ impl App {
         if self.refuse_while_grouped() {
             return;
         }
+        self.note_first_mark();
         let col = self.state.selected_column().unwrap_or(0);
         if let Some(pos) = self.groupby.keys.iter().position(|&k| k == col) {
             self.groupby.keys.remove(pos);
@@ -2916,6 +2934,20 @@ impl App {
         self.widen_to_header(col);
     }
 
+    /// Where the table stands as the first mark of a group-by is made, so `q` on the
+    /// grouped table can put the cursor back where the group-by started.
+    fn note_first_mark(&mut self) {
+        if self.groupby.keys.is_empty() && self.groupby.aggs.is_empty() {
+            self.groupby.marked_at = Some(Before {
+                shape: self.shape(),
+                row: self.state.selected(),
+                column: self.state.selected_column(),
+                viewport: (self.viewport.row, self.viewport.col),
+                widths: self.column_widths.clone(),
+            });
+        }
+    }
+
     /// Widen a column so its header shows the mark just put on it: `a` cycles through
     /// seven summaries, and a mark cut at the edge would not say which one is on.
     fn widen_to_header(&mut self, col: usize) {
@@ -2924,6 +2956,7 @@ impl App {
         };
         let need = self.header_label(col).chars().count() as u16;
         if need > width {
+            self.groupby.unmarked_widths.entry(col).or_insert(width);
             self.column_widths[col] = need.min(self.max_column_width());
         }
     }
@@ -2932,6 +2965,7 @@ impl App {
         if self.refuse_while_grouped() {
             return;
         }
+        self.note_first_mark();
         let col = self.state.selected_column().unwrap_or(0);
         if self.groupby.keys.contains(&col) {
             return;
@@ -2955,6 +2989,22 @@ impl App {
         if self.groupby.keys.is_empty() || self.groupby.aggs.is_empty() {
             return;
         }
+
+        // The table as it is now, without the widening the marks needed, for `q`; the
+        // cursor as it was at the first mark, when the table has not changed since.
+        let mut widths = self.column_widths.clone();
+        for (&col, &width) in &self.groupby.unmarked_widths {
+            if let Some(w) = widths.get_mut(col) {
+                *w = width;
+            }
+        }
+        let now = Before {
+            shape: self.shape(),
+            row: self.state.selected(),
+            column: self.state.selected_column(),
+            viewport: (self.viewport.row, self.viewport.col),
+            widths,
+        };
 
         // Stash the raw schema first so `run_groupby_agg` can resolve keys/aggs.
         self.groupby.saved_headers = self.headers.clone();
@@ -2994,6 +3044,15 @@ impl App {
         self.search.results = Vec::new();
         self.search.cursor = 0;
         self.groupby.active = true;
+        self.groupby.before = Some(match self.groupby.marked_at.take() {
+            Some(at) if at.shape.same_view(&now.shape) => Before {
+                shape: now.shape,
+                widths: now.widths,
+                ..at
+            },
+            _ => now,
+        });
+        self.groupby.unmarked_widths.clear();
         self.state.select(Some(0));
         self.state.select_column(Some(0));
 
@@ -3308,6 +3367,42 @@ impl App {
         }
     }
 
+    /// `q` on a grouped table: back to the table as it was before the grouping. Its
+    /// filters, sorts and columns come from the last step the history keeps of it
+    /// ungrouped, and the cursor, the screen and the widths from what
+    /// [`App::apply_groupby`] kept when they go with that step. The marks go with the
+    /// grouping. One step for `U`, which groups again. With no such step (the history
+    /// is shorter than the session) it ends the grouping as `B` does.
+    pub fn leave_groupby(&mut self) {
+        if !self.groupby.active {
+            return;
+        }
+        let before = self.groupby.before.take();
+        let Some(mut shape) = self
+            .history
+            .undo
+            .iter()
+            .rev()
+            .find(|step| step.shape.group.is_none())
+            .map(|step| step.shape.clone())
+        else {
+            self.clear_groupby();
+            return;
+        };
+        shape.marks = Grouping::default();
+        self.restore(&shape);
+        let Some(before) = before.filter(|b| b.shape.same_view(&shape)) else {
+            return;
+        };
+        if before.widths.len() == self.column_widths.len() {
+            self.column_widths = before.widths;
+        }
+        let last = self.view.height().saturating_sub(1);
+        self.state.select(before.row.map(|row| row.min(last)));
+        self.state.select_column(before.column);
+        (self.viewport.row, self.viewport.col) = before.viewport;
+    }
+
     pub fn clear_groupby(&mut self) {
         if !self.groupby.active {
             return;
@@ -3320,6 +3415,9 @@ impl App {
         self.groupby.keys = Vec::new();
         self.groupby.aggs = HashMap::new();
         self.groupby.active = false;
+        self.groupby.before = None;
+        self.groupby.marked_at = None;
+        self.groupby.unmarked_widths.clear();
         self.sort.sorts.clear();
         self.search.results = Vec::new();
         self.search.cursor = 0;

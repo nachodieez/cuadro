@@ -27,7 +27,7 @@ with a `title`, or a rename); otherwise it shows the file.
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
 | <kbd>D</kbd> | [Compare](#compare-two-tabs) the column with another tab: the rows only here, or in both |
-| <kbd>q</kbd> | Close this tab. On the last tab: quit. A pinned tab stays |
+| <kbd>q</kbd> <kbd>q</kbd> | Close this tab. On the last tab: quit. A pinned tab stays |
 | <kbd>Q</kbd> | Quit, with every tab |
 
 A new table **replaces the newest tab that is not pinned**. So without pins the
@@ -38,8 +38,20 @@ A pinned tab never changes: the table is in memory, so the file it came from can
 overwritten or deleted. Run the same query again and the new result sits next to the
 pinned one, which is how you compare two runs.
 
+<kbd>q</kbd> goes back one step, so a stray press never closes anything:
+
+- In a popup, a list, a chart, the value of a cell or the row card, <kbd>q</kbd> does
+  what <kbd>Esc</kbd> does there: it closes it, or goes back to the chart before. While
+  you type in a prompt, <kbd>q</kbd> is a letter.
+- On a grouped table, <kbd>q</kbd> goes back to the table as it was before the
+  group-by: its sort, filters, columns and their widths, and the cursor where you
+  started the group-by. <kbd>U</kbd> groups it again.
+- On the plain table, the first <kbd>q</kbd> only says "q again closes this tab" ("q
+  again quits" on the last tab). A second <kbd>q</kbd> within two seconds does it. Any
+  other key forgets the first one.
+
 <kbd>q</kbd> does not close a pinned tab; it tells you so. Unpin it with
-<kbd>P</kbd> first, or leave everything with <kbd>Q</kbd>.
+<kbd>P</kbd> first, or leave everything with <kbd>Q</kbd>, which quits at once.
 
 ## Compare two tabs
 

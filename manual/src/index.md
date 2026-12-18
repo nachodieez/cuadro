@@ -19,7 +19,7 @@ Then:
 - <kbd>/</kbd> searches the current column.
 - <kbd>f</kbd> filters it, so typing `> 100` keeps the rows over 100.
 - <kbd>?</kbd> shows every key.
-- <kbd>q</kbd> quits.
+- <kbd>q</kbd> goes back one step; on the table, <kbd>q</kbd> twice quits.
 
 That covers the basics. Each chapter in the sidebar covers one thing you can do, and
 the [cheat sheet](cheat-sheet.md) lists every key on one page.

@@ -58,6 +58,10 @@ pub fn run_app(
             if !tabs.should_quit && tabs.app().columns_tick() {
                 draw(&mut tabs)?;
             }
+            // A first q's notice goes when a second q would no longer close.
+            if tabs.quit_tick() {
+                draw(&mut tabs)?;
+            }
         }
         if tabs.should_quit {
             break;
@@ -208,6 +212,13 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
         Kind::ScrollUp if mouse.modifiers.contains(event::KeyModifiers::SHIFT) => Kind::ScrollLeft,
         kind => kind,
     };
+    // In a plain value of the value viewer, a drag selects characters.
+    if app.mode == Mode::ValueView && matches!(kind, Kind::Drag(_) | Kind::Up(_)) {
+        let Some(view) = app.value_view.as_mut() else {
+            return false;
+        };
+        return view.handle_mouse(mouse).1;
+    }
     // Holding the left button and moving selects a block of cells.
     match kind {
         Kind::Drag(MouseButton::Left) => {
@@ -429,13 +440,17 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::PageUp => {
                 app.help_scroll = app.help_scroll.saturating_sub(config::PAGE_SCROLL_AMOUNT)
             }
-            event::KeyCode::Char('?') | event::KeyCode::Esc => {
+            event::KeyCode::Char('?') | event::KeyCode::Esc | event::KeyCode::Char('q') => {
                 app.show_help = false;
                 app.help_scroll = 0;
             }
             _ => {}
         },
         Mode::Normal => match key.code {
+            // q backs out one level: a grouping first, back to the table as it was
+            // before it (U groups again).
+            event::KeyCode::Char('q') if app.groupby.active => app.leave_groupby(),
+            // Over the plain table `Tabs::handle_key` asks for a second q first.
             event::KeyCode::Char('q') => app.should_quit = true,
             // Esc ends a search, as it ends a search highlight in the editor.
             event::KeyCode::Esc if !app.search.results.is_empty() => {
@@ -547,7 +562,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         app.picker = None;
                         app.mode = Mode::Normal;
                     }
-                    event::KeyCode::Esc => {
+                    event::KeyCode::Esc | event::KeyCode::Char('q') => {
                         app.theme = picker.original_theme();
                         app.picker = None;
                         app.mode = Mode::Normal;
@@ -563,11 +578,14 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Esc => from_search_to_normal_mode(app),
             _ => {}
         },
-        // As over the other views, q quits (with tabs: closes this one).
-        Mode::Plot if key.code == event::KeyCode::Char('q') && !app.is_typing() => {
-            app.should_quit = true
-        }
         Mode::Plot => {
+            // q does what Esc does: back to the chart before, then close.
+            let esc = event::KeyEvent::new(event::KeyCode::Esc, event::KeyModifiers::NONE);
+            let key = if key.code == event::KeyCode::Char('q') && !app.is_typing() {
+                &esc
+            } else {
+                key
+            };
             // What is an id, for `m` and `v` (never summed), by the kinds the info box uses.
             if matches!(
                 key.code,
@@ -605,7 +623,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 }
             } else {
                 match key.code {
-                    event::KeyCode::Esc => app.mode = Mode::Normal,
+                    event::KeyCode::Esc | event::KeyCode::Char('q') => app.mode = Mode::Normal,
                     event::KeyCode::Enter => apply_unique_value_filter(app),
                     event::KeyCode::Char(' ') | event::KeyCode::Tab => {
                         toggle_selected_unique_value(app)
@@ -632,7 +650,6 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         app.unique_values.searching = true;
                         app.filter_unique_values();
                     }
-                    event::KeyCode::Char('q') => app.should_quit = true,
                     _ => {}
                 }
             }
@@ -664,7 +681,9 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 }
             } else {
                 match key.code {
-                    event::KeyCode::Esc | event::KeyCode::Char('i') => app.mode = Mode::Normal,
+                    event::KeyCode::Esc | event::KeyCode::Char('i') | event::KeyCode::Char('q') => {
+                        app.mode = Mode::Normal
+                    }
                     event::KeyCode::Enter => jump_to_selected_column(app),
                     event::KeyCode::Char(' ') => {
                         if let Some(col) = inspected_column(app) {
@@ -699,7 +718,6 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         app.columns_view.searching = true;
                         app.filter_columns_profile();
                     }
-                    event::KeyCode::Char('q') => app.should_quit = true,
                     _ => {}
                 }
             }
@@ -2326,6 +2344,100 @@ mod tests {
         assert_eq!(app.cell_value(2, 0), None);
         let view = app.value_view.as_ref().unwrap();
         assert!(view.null && view.raw.is_empty());
+    }
+
+    #[test]
+    fn q_does_what_esc_does_in_every_popup_and_is_a_letter_in_prompts() {
+        let mut app = make_dept_app();
+        // Help.
+        type_keys(&mut app, "?q");
+        assert!(!app.show_help);
+        // Unique values: q closes; typed after /, it is a letter.
+        type_keys(&mut app, "uq");
+        assert_eq!(app.mode, Mode::Normal);
+        type_keys(&mut app, "u/q");
+        assert_eq!(app.unique_values.query, "q");
+        press(&mut app, KeyCode::Esc);
+        type_keys(&mut app, "q");
+        assert_eq!(app.mode, Mode::Normal);
+        // The column list.
+        type_keys(&mut app, "iq");
+        assert_eq!(app.mode, Mode::Normal);
+        // The theme picker puts the theme back, as Esc does.
+        let theme = app.theme.name;
+        type_keys(&mut app, "Tjq");
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.theme.name, theme);
+        // The info box.
+        type_keys(&mut app, "eq");
+        assert_eq!(app.mode, Mode::Normal);
+        // The filter and search prompts take q as a letter.
+        type_keys(&mut app, "fq");
+        assert_eq!(app.filter.query, "q");
+        press(&mut app, KeyCode::Esc);
+        type_keys(&mut app, "/q");
+        assert_eq!(app.search.query, "q");
+        press(&mut app, KeyCode::Esc);
+        // The row card gives the keys back to the table and stays open, as Esc does.
+        type_keys(&mut app, "K");
+        assert_eq!(app.mode, Mode::RowCard);
+        type_keys(&mut app, "q");
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.row_card.is_some());
+        // The value viewer: q leaves the selection, then closes.
+        press(&mut app, KeyCode::Enter);
+        type_keys(&mut app, "vq");
+        assert_eq!(app.mode, Mode::ValueView);
+        type_keys(&mut app, "q");
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn a_plain_value_moves_with_vim_keys_and_a_drag_selects_what_y_copies() {
+        let df = df!("ids" => ["12|75|3|48", "5"]).unwrap();
+        let mut app = App::new(df, "ids.csv".to_string(), crate::theme::default_theme());
+        app.state.select(Some(0));
+        app.state.select_column(Some(0));
+        press(&mut app, KeyCode::Enter);
+        draw(&mut app);
+        let screen = |app: &mut App| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|frame| crate::ui::ui(frame, app, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..24)
+                .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let shown = screen(&mut app);
+        assert!(shown.contains("Copy item"), "{shown}");
+        assert!(shown.contains("item 1 of 4 · character 1 of 10"), "{shown}");
+        // w goes from item to item, and y copies the one under the cursor.
+        type_keys(&mut app, "wy");
+        assert_eq!(app.status.as_deref(), Some(" ✓ Copied 75 — item 2 of 4 "));
+        // A drag across 75|3 selects it, and y copies the selection.
+        let popup = app.value_view.as_ref().unwrap().popup;
+        let (x, y) = (popup.x + 1, popup.y + 1);
+        click(&mut app, x + 3, y);
+        let drag = event::MouseEventKind::Drag(event::MouseButton::Left);
+        assert!(mouse(&mut app, drag, x + 6, y));
+        assert!(app.value_view.as_ref().unwrap().is_selecting());
+        let up = event::MouseEventKind::Up(event::MouseButton::Left);
+        assert!(!mouse(&mut app, up, x + 6, y));
+        let shown = screen(&mut app);
+        assert!(shown.contains("Copy selection"), "{shown}");
+        type_keys(&mut app, "y");
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ Copied 4 characters · 2 items ")
+        );
+        // Esc closes once nothing is selected or searched.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

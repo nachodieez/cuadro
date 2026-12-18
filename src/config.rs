@@ -21,6 +21,9 @@ pub const FIT_ALL_MAX_WIDTH: u16 = 40;
 pub const APPEARANCE_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 /// Two clicks on the same cell within this time are a double click.
 pub const DOUBLE_CLICK_MS: u128 = 400;
+/// A second `q` over the plain table within this time closes the tab (quits on the
+/// last one); after it the notice the first `q` gave goes away.
+pub const QUIT_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// Rows one notch of the mouse wheel moves.
 pub const MOUSE_SCROLL_ROWS: u16 = 3;
 pub const MAX_UNIQUE: usize = 500;

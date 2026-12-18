@@ -65,7 +65,13 @@ pub struct Tabs {
     pub should_quit: bool,
     /// The themes for the light and the dark screen, when cuadro follows the system.
     pub follow: Option<crate::theme::Follow>,
+    /// When `q` was pressed over the plain table: a second `q` within
+    /// [`crate::config::QUIT_AGAIN`] closes the tab, any other key forgets it.
+    quit_asked: Option<std::time::Instant>,
 }
+
+/// What `q` says on a pinned tab, which it never closes.
+const PINNED_NOTICE: &str = " This tab is pinned: P unpins it, Q closes every tab ";
 
 /// The name of a file without its folders, for a tab that was given no title.
 pub fn title_of(path: &str) -> String {
@@ -92,6 +98,7 @@ impl Tabs {
             compare: None,
             should_quit: false,
             follow: None,
+            quit_asked: None,
         }
     }
 
@@ -294,7 +301,7 @@ impl Tabs {
             return;
         };
         match key.code {
-            event::KeyCode::Esc => self.compare = None,
+            event::KeyCode::Esc | event::KeyCode::Char('q') => self.compare = None,
             event::KeyCode::Char(']') => self.compare = Some(self.other_tab(other, 1)),
             event::KeyCode::Char('[') => self.compare = Some(self.other_tab(other, -1)),
             event::KeyCode::Char(c @ ('o' | 'b')) => {
@@ -361,6 +368,12 @@ impl Tabs {
     /// The keys that belong to the tabs. They act only over the plain table, so every
     /// prompt, popup and picker keeps its own keys. Returns whether the key was one.
     pub fn handle_key(&mut self, key: &event::KeyEvent) -> bool {
+        // A `q` waits for the next key only: any other one forgets it and its notice.
+        let asked = self.quit_asked.take();
+        if asked.is_some() {
+            self.app().status = None;
+        }
+        let again = asked.is_some_and(|at| at.elapsed() < crate::config::QUIT_AGAIN);
         if self.rename.is_some() {
             self.rename_key(key);
             return true;
@@ -389,10 +402,44 @@ impl Tabs {
                 });
             }
             event::KeyCode::Char('Q') => self.should_quit = true,
+            // With a grouping on, q ends it (the table's own key); else it asks first.
+            event::KeyCode::Char('q') if !app.groupby.active => self.ask_to_close(again),
             event::KeyCode::Char('D') => self.open_compare(),
             _ => return false,
         }
         true
+    }
+
+    /// `q` over the plain table: the first one only says what a second one does, the
+    /// second (within [`crate::config::QUIT_AGAIN`]) closes the tab, or quits on the
+    /// last one. A pinned tab is never closed.
+    fn ask_to_close(&mut self, again: bool) {
+        if self.tabs[self.active].pinned {
+            self.app().status = Some(PINNED_NOTICE.to_string());
+        } else if again {
+            self.close(self.active);
+        } else {
+            self.quit_asked = Some(std::time::Instant::now());
+            let notice = if self.tabs.len() == 1 {
+                " q again quits "
+            } else {
+                " q again closes this tab "
+            };
+            self.app().status = Some(notice.to_string());
+        }
+    }
+
+    /// The notice of a first `q` goes away when a second one would no longer close.
+    /// Returns whether the screen changed.
+    pub fn quit_tick(&mut self) -> bool {
+        match self.quit_asked {
+            Some(at) if at.elapsed() >= crate::config::QUIT_AGAIN => {
+                self.quit_asked = None;
+                self.app().status = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// A key while the rename prompt is open: the prompt takes every key, as the
@@ -434,8 +481,7 @@ impl Tabs {
         }
         self.tabs[self.active].app.should_quit = false;
         if self.tabs[self.active].pinned {
-            self.tabs[self.active].app.status =
-                Some(" This tab is pinned: P unpins it, Q closes every tab ".to_string());
+            self.tabs[self.active].app.status = Some(PINNED_NOTICE.to_string());
         } else {
             self.close(self.active);
         }
@@ -645,6 +691,10 @@ mod tests {
         tabs.handle_key(&key('D'));
         assert!(tabs.comparing());
         assert!(tabs.is_typing());
+        // q closes the prompt as Esc does, and closes nothing else.
+        assert!(tabs.handle_key(&key('q')));
+        assert!(!tabs.comparing() && !tabs.should_quit && tabs.len() == 2);
+        tabs.handle_key(&key('D'));
         tabs.handle_key(&key('o'));
         assert!(!tabs.comparing());
         let app = tabs.app();
@@ -856,6 +906,102 @@ mod tests {
         tabs.app().should_quit = true;
         tabs.after_key();
         assert!(tabs.should_quit);
+    }
+
+    /// What the event loop does with a key: the tabs first, then the table.
+    fn press_through(tabs: &mut Tabs, c: char) {
+        if !tabs.handle_key(&key(c)) {
+            crate::events::dispatch_viewer_key(tabs.app(), &key(c));
+            tabs.after_key();
+        }
+        tabs.app().checkpoint();
+    }
+
+    #[test]
+    fn the_first_q_only_says_that_a_second_one_quits() {
+        let mut tabs = tabs();
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.should_quit);
+        assert_eq!(tabs.app().status.as_deref(), Some(" q again quits "));
+        press_through(&mut tabs, 'q');
+        assert!(tabs.should_quit);
+    }
+
+    #[test]
+    fn with_several_tabs_q_twice_closes_this_one() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        tabs.open(app("/tmp/b.csv"), "b".into(), None).unwrap();
+        press_through(&mut tabs, 'q');
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" q again closes this tab ")
+        );
+        assert_eq!(tabs.len(), 2);
+        press_through(&mut tabs, 'q');
+        assert_eq!(titles(&tabs), ["first"]);
+        assert!(!tabs.should_quit);
+    }
+
+    #[test]
+    fn another_key_between_the_two_q_forgets_the_first() {
+        let mut tabs = tabs();
+        press_through(&mut tabs, 'q');
+        press_through(&mut tabs, 'j');
+        assert_eq!(tabs.app().status, None);
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.should_quit);
+        assert_eq!(tabs.app().status.as_deref(), Some(" q again quits "));
+        // A tab key forgets it too.
+        press_through(&mut tabs, 'P');
+        press_through(&mut tabs, 'P');
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.should_quit);
+    }
+
+    #[test]
+    fn a_second_q_too_late_asks_again_and_the_notice_goes_away_by_itself() {
+        let mut tabs = tabs();
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.quit_tick());
+        let late = std::time::Instant::now() - crate::config::QUIT_AGAIN;
+        tabs.quit_asked = Some(late);
+        assert!(tabs.quit_tick());
+        assert_eq!(tabs.app().status, None);
+        tabs.quit_asked = Some(late);
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.should_quit);
+        assert_eq!(tabs.app().status.as_deref(), Some(" q again quits "));
+    }
+
+    #[test]
+    fn q_on_a_grouped_table_ungroups_and_capital_u_groups_again() {
+        let mut tabs = tabs();
+        tabs.app().state.select_column(Some(0));
+        tabs.app().toggle_groupby_key();
+        tabs.app().state.select_column(Some(1));
+        tabs.app().cycle_groupby_agg();
+        tabs.app().apply_groupby();
+        tabs.app().checkpoint();
+        assert!(tabs.app().groupby.active);
+        assert_eq!(tabs.app().view.height(), 2);
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.app().groupby.active);
+        assert_eq!(tabs.app().view.height(), 3);
+        assert!(!tabs.should_quit && tabs.app().status.is_none());
+        press_through(&mut tabs, 'U');
+        assert!(tabs.app().groupby.active);
+        assert_eq!(tabs.app().view.height(), 2);
+    }
+
+    #[test]
+    fn q_never_closes_a_pinned_tab_and_says_so_at_once() {
+        let mut tabs = tabs();
+        tabs.set_pinned(0, Some(true));
+        press_through(&mut tabs, 'q');
+        press_through(&mut tabs, 'q');
+        assert!(!tabs.should_quit);
+        assert_eq!(tabs.app().status.as_deref(), Some(PINNED_NOTICE));
     }
 
     #[test]

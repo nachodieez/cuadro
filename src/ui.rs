@@ -431,8 +431,9 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
         app.row_card = Some(card);
     }
 
+    // Over the table only: the status line and the key bar stay in view.
     if let Some(view) = app.value_view.as_mut() {
-        view.render(frame, theme, area);
+        view.render(frame, theme, chunks[0]);
     }
 
     if let Some(keys) = app.map_keys.as_mut() {
@@ -538,7 +539,7 @@ const NORMAL_KEYS: &[(&str, &str, u8)] = &[
     ("y", "Copy", 7),
     ("w", "Export", 5),
     ("?", "Help", 10),
-    ("q", "Quit", 10),
+    ("q", "Back", 10),
 ];
 
 /// A key bar of `(key, what it does, rank)`: when the pane is too narrow for all of
@@ -647,7 +648,38 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             &[][..],
         ),
         Mode::ValueView => match app.value_view.as_ref() {
+            Some(v) if v.searching && v.is_text() => {
+                (&[("Enter", "Search"), ("Esc", "Cancel")][..], &[][..])
+            }
             Some(v) if v.searching => (&[("Enter", "Keep"), ("Esc", "Clear")][..], &[][..]),
+            // A plain value moves with Vim's keys; left out from the least needed when
+            // the pane is narrow.
+            Some(v) if v.is_selecting() => {
+                let keys = [
+                    ("h j k l w b e", "Grow", 8),
+                    ("y", "Copy selection", 10),
+                    ("Y", "Copy all", 5),
+                    ("Esc", "Leave selection", 9),
+                ];
+                return ranked_bar(&keys, theme, width);
+            }
+            Some(v) if v.is_text() => {
+                let (n, esc) = if v.has_search() {
+                    (("n / N", "Next match", 8), ("Esc", "Clear search", 10))
+                } else {
+                    (("/", "Search", 8), ("Esc", "Close", 10))
+                };
+                let keys = [
+                    ("h j k l", "Move", 9),
+                    ("w b e", "Items", 5),
+                    n,
+                    ("v", "Select", 6),
+                    ("y", "Copy item", 7),
+                    ("Y", "Copy all", 4),
+                    esc,
+                ];
+                return ranked_bar(&keys, theme, width);
+            }
             Some(v) if v.map => (
                 &[
                     ("j / k", "Move"),
@@ -1267,6 +1299,36 @@ fn help_text(theme: &Theme) -> Text<'static> {
         ),
         key("Enter", "The whole value of this cell"),
         Line::raw(""),
+        section("The whole value (Enter), with Vim's keys"),
+        key("h j k l", "Character · wrapped line, keeping the column"),
+        key(
+            "w b e ge",
+            "Next item, its start, its end, end of the one before",
+        ),
+        key("", "  an item ends at blanks | , ; = brackets and quotes:"),
+        key("", "  on 12|7|305 w goes 12 → 7 → 305; 6.34 is one item"),
+        key("W B E gE", "The same by words between blanks"),
+        key(
+            "0 ^ $",
+            "Start, first letter, end of the line · g_ last letter",
+        ),
+        key("gg / G", "First / last line · 5G line 5 · gj gk as j k"),
+        key("Ctrl-d / u", "Half a page down / up"),
+        key("f t F T", "To a character (t: before it) · ; , again"),
+        key(
+            "/ ?  n N",
+            "Search forward / back, plain text · next / previous",
+        ),
+        key("* #", "Search the item under the cursor, forward / back"),
+        key("v", "Select with the same keys; y copies it"),
+        key(
+            "y / Y",
+            "Copy the item under the cursor (or the next one) / all",
+        ),
+        key("5l 3w", "A count before a key repeats it"),
+        key("Esc", "Leave the selection, then the search, then close"),
+        key("Click / drag", "Place the cursor / select"),
+        Line::raw(""),
         section("Maps (columns of key and value)"),
         key(
             "Enter",
@@ -1374,7 +1436,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "D",
             "Compare the column with another tab: o only here, b both",
         ),
-        key("q", "Close this tab (the last one quits); not a pinned tab"),
+        key(
+            "q q",
+            "Close this tab (the last one quits); not a pinned tab",
+        ),
+        key("", "  the first q only says what the second does"),
         key("Q", "Quit, with every tab"),
         key("", "  more tables arrive with `cuadro ctl open`"),
         Line::raw(""),
@@ -1388,6 +1454,12 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Right-click", "On a header: sort by that column"),
         Line::raw(""),
         section("Other"),
+        key("q", "Back one step: closes a popup, a chart, the value"),
+        key("", "  or the card as Esc does; on a grouped table, back to"),
+        key(
+            "",
+            "  the table as it was before the group-by (U groups again)",
+        ),
         key(
             "U / Ctrl-r",
             "Undo / redo the last change: filter, sort, columns",
@@ -1429,7 +1501,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("", "  h/l pick a value on a line of several; Tab a column"),
         key("", "  y copies a value, M the box; with a filter: all rows"),
         key("?", "Toggle this help"),
-        key("q", "Quit"),
+        key("q q / Q", "Quit: q twice (the first only asks), Q at once"),
         Line::raw(""),
     ]);
     Text::from(lines)

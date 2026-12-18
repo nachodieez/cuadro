@@ -46,7 +46,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>w</kbd> | Save the view as CSV (the columns that are shown) |
 | <kbd>T</kbd> | Change theme; <kbd>Enter</kbd> keeps it for light or dark mode, which cuadro follows |
 | <kbd>?</kbd> | Help |
-| <kbd>q</kbd> | Quit. With several tabs: close this tab |
+| <kbd>q</kbd> | Back one step: on a grouped table, back to the table as it was before the group-by (<kbd>U</kbd> groups again). On the plain table, <kbd>q</kbd> twice quits; with several tabs it closes this tab. In a popup, a chart or the value viewer: what <kbd>Esc</kbd> does |
 
 ## Tabs
 
@@ -57,7 +57,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>D</kbd> | Compare the column with another tab: <kbd>o</kbd> rows only here, <kbd>b</kbd> rows in both |
 | <kbd>]</kbd> / <kbd>[</kbd> | Next / previous tab |
 | Click a tab | Show it |
-| <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab |
+| <kbd>q</kbd> <kbd>q</kbd> | Close this tab; quits on the last one; not a pinned tab. The first <kbd>q</kbd> only says what the second does |
 | <kbd>Q</kbd> | Quit, with every tab |
 
 ## Unique values and column inspector
@@ -78,7 +78,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 
 | Key | Does |
 |---|---|
-| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move |
+| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move. A map in the value viewer takes <kbd>gg</kbd> for the top (as Vim, <kbd>g</kbd> waits for the next key), a count (<kbd>3</kbd><kbd>j</kbd>) and <kbd>Ctrl-d</kbd> / <kbd>Ctrl-u</kbd> |
 | <kbd>/</kbd> | Narrow: the keys of a map, the fields of the card, the keys of the list |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Value viewer: copy the value on this line / the whole value |
 | <kbd>c</kbd> | Value viewer and key list: make the key a column |
@@ -87,6 +87,23 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>Space</kbd>, <kbd>a</kbd> | Key list: tick the key, tick all or none |
 | <kbd>y</kbd> / <kbd>M</kbd> | Key list: copy the key / the keys as a Markdown table |
 | <kbd>Esc</kbd> | Close (the row card: back to the table) |
+
+## The whole value of a cell (Enter)
+
+| Key | Does |
+|---|---|
+| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> | Character; wrapped line, in the same column (<kbd>gj</kbd> <kbd>gk</kbd> too) |
+| <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> <kbd>ge</kbd> | Next item, its start, its end, the end of the one before. An item ends at blanks, `\|` `,` `;` `=`, brackets and quotes, so `6.34` and `ord_12` are one |
+| <kbd>W</kbd> <kbd>B</kbd> <kbd>E</kbd> <kbd>gE</kbd> | The same by words between blanks |
+| <kbd>0</kbd> <kbd>^</kbd> <kbd>$</kbd> <kbd>g_</kbd> | Start, first letter, end, last letter of the line |
+| <kbd>gg</kbd> / <kbd>G</kbd>, <kbd>Ctrl-d</kbd> / <kbd>Ctrl-u</kbd> | First / last line, half a page down / up |
+| <kbd>f</kbd> <kbd>t</kbd> <kbd>F</kbd> <kbd>T</kbd>, <kbd>;</kbd> <kbd>,</kbd> | To a character, and again |
+| <kbd>/</kbd> <kbd>?</kbd>, <kbd>n</kbd> / <kbd>N</kbd> | Search forward / back (plain text), next / previous match |
+| <kbd>*</kbd> <kbd>#</kbd> | Search the item under the cursor, forward / back |
+| <kbd>v</kbd>, then <kbd>y</kbd> | Select, copy the selection |
+| <kbd>y</kbd> / <kbd>Y</kbd> | Copy the item under the cursor (on a separator: the next one) / the whole value |
+| A number first | Repeat: <kbd>5</kbd><kbd>l</kbd>, <kbd>3</kbd><kbd>w</kbd> |
+| <kbd>Esc</kbd> | Leave the selection, then the search, then close |
 
 ## Mouse
 

@@ -479,8 +479,8 @@ impl KeyList {
                     return Outcome::AddColumns(keys);
                 }
             }
-            // Esc first undoes the narrowing, then closes.
-            KeyCode::Esc if !self.query.is_empty() => {
+            // Esc (and q) first undoes the narrowing, then closes.
+            KeyCode::Esc | KeyCode::Char('q') if !self.query.is_empty() => {
                 self.query.clear();
                 self.narrow();
             }
@@ -981,6 +981,12 @@ mod tests {
         key(&mut list, KeyCode::Enter);
         assert_eq!(key(&mut list, KeyCode::Esc), Outcome::Stay);
         assert_eq!(key(&mut list, KeyCode::Esc), Outcome::Close);
+        // q does what Esc does: the narrowing first, then close.
+        key(&mut list, KeyCode::Char('/'));
+        key(&mut list, KeyCode::Char('m'));
+        key(&mut list, KeyCode::Enter);
+        assert_eq!(key(&mut list, KeyCode::Char('q')), Outcome::Stay);
+        assert_eq!(key(&mut list, KeyCode::Char('q')), Outcome::Close);
     }
 
     #[test]

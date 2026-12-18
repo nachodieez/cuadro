@@ -115,12 +115,15 @@ impl RowCard {
             }
             KeyCode::Char('y') => return on(Outcome::Copy),
             // Esc first undoes the narrowing, then gives the keys back to the table.
-            KeyCode::Esc if !self.query.is_empty() => {
+            // q does what Esc does.
+            KeyCode::Esc | KeyCode::Char('q') if !self.query.is_empty() => {
                 self.query.clear();
                 self.cursor = 0;
             }
-            KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left => return Outcome::Leave,
-            KeyCode::Char('K') | KeyCode::Char('q') => return Outcome::Close,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::Left => {
+                return Outcome::Leave
+            }
+            KeyCode::Char('K') => return Outcome::Close,
             _ => {}
         }
         Outcome::Stay
@@ -434,6 +437,13 @@ mod tests {
         assert_eq!(key(&mut card, KeyCode::Esc), Outcome::Stay);
         assert!(card.query.is_empty());
         assert_eq!(key(&mut card, KeyCode::Esc), Outcome::Leave);
+        // q does the same, step by step.
+        key(&mut card, KeyCode::Char('/'));
+        key(&mut card, KeyCode::Char('a'));
+        key(&mut card, KeyCode::Enter);
+        assert_eq!(key(&mut card, KeyCode::Char('q')), Outcome::Stay);
+        assert!(card.query.is_empty());
+        assert_eq!(key(&mut card, KeyCode::Char('q')), Outcome::Leave);
         assert_eq!(key(&mut card, KeyCode::Char('K')), Outcome::Close);
     }
 

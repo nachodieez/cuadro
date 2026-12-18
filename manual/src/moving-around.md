@@ -174,6 +174,7 @@ It's the fastest way to get to know a file you've never seen.
 
 ## Help
 
-<kbd>?</kbd> shows every key without leaving the app. <kbd>q</kbd> quits.
+<kbd>?</kbd> shows every key without leaving the app. <kbd>q</kbd> closes it again.
+On the table, <kbd>q</kbd> twice quits.
 
 Empty cells show as `∅`.

@@ -47,4 +47,5 @@ Filters and sorts still apply once the rows are grouped. Press <kbd>B</kbd> agai
 go back to the full table. While the rows are grouped, <kbd>b</kbd> and <kbd>a</kbd>
 wait: they mark columns of the full table, so <kbd>B</kbd> goes back to it first.
 <kbd>U</kbd> takes back a group-by or its end, with the keys and summaries you had
-marked.
+marked. <kbd>q</kbd> also leaves the group-by, and puts the table back as it was before
+it: the sort, the filters, the column widths and the cursor where you started.

@@ -2243,6 +2243,90 @@ mod history_tests {
         assert_eq!(app.view.height(), 3);
     }
 
+    /// Everything that makes the view of a table on screen but the frame itself:
+    /// filters, sorts, cursor, scroll, widths, layout and the headers as drawn.
+    type ViewState = (
+        Vec<(String, String)>,
+        Vec<(usize, SortDirection)>,
+        (Option<usize>, Option<usize>),
+        (usize, usize),
+        Vec<u16>,
+        ColumnLayout,
+        Vec<String>,
+    );
+
+    fn view_state(app: &App) -> ViewState {
+        (
+            app.filter.filters.clone(),
+            app.sort.sorts.clone(),
+            (app.state.selected(), app.state.selected_column()),
+            (app.viewport.row, app.viewport.col),
+            app.column_widths.clone(),
+            app.layout.clone(),
+            (0..app.headers.len())
+                .map(|c| app.header_label(c))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn q_on_a_grouped_table_puts_back_the_view_from_before_the_grouping() {
+        let mut app = make_app();
+        // Columns fitted to their values, as a table opens; `city [K]` needs 8.
+        app.column_widths = vec![8, 6, 6];
+        // amount ▼ and amount > 10: 60 50 40 30 20. The cursor on the city of row 4,
+        // the screen scrolled one row.
+        app.state.select_column(Some(2));
+        app.sort_by_column();
+        app.sort_by_column();
+        app.checkpoint();
+        app.add_filter("amount", "> 10").unwrap();
+        app.checkpoint();
+        app.state.select(Some(3));
+        app.state.select_column(Some(1));
+        app.viewport.row = 1;
+        let before = view_state(&app);
+        let frame = app.view.clone();
+        assert_eq!(amounts(&app), [60, 50, 40, 30, 20]);
+        // Mark city as the key there (its column widens for `[K]`), move to amount and
+        // sum it, group, then sort the grouped table: a step of its own that q goes past.
+        app.toggle_groupby_key();
+        assert_ne!(app.column_widths, before.4, "the mark widens city");
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.checkpoint();
+        app.apply_groupby();
+        app.checkpoint();
+        app.state.select_column(Some(1));
+        app.sort_by_column();
+        app.checkpoint();
+        assert!(app.groupby.active);
+        app.leave_groupby();
+        app.checkpoint();
+        assert!(!app.groupby.active);
+        assert_eq!(view_state(&app), before);
+        assert!(app.view.equals_missing(&frame));
+        // U groups again, with the grouped table's sort.
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: ungroup "));
+        assert!(app.groupby.active);
+        assert_eq!(app.headers, ["city", "amount_sum"]);
+        assert_eq!(app.sort.sorts, [(1, SortDirection::Ascending)]);
+    }
+
+    #[test]
+    fn q_with_no_ungrouped_step_left_ends_the_grouping_as_b_does() {
+        let mut app = make_app();
+        app.toggle_groupby_key();
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        // No checkpoint: the history holds nothing of the table before.
+        app.leave_groupby();
+        assert!(!app.groupby.active);
+        assert_eq!(app.view.height(), 6);
+    }
+
     #[test]
     fn ungrouping_is_undone_back_into_the_grouped_view_with_its_filter_and_sort() {
         let mut app = make_app();

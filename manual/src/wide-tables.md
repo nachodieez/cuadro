@@ -82,13 +82,53 @@ reformatted: an id stays the plain full number.
 ## The whole value of a cell
 
 <kbd>Enter</kbd>, or a double click, opens the value of the cell in a window of its own,
-wrapped and scrollable.
+wrapped. A cursor moves in it with Vim's keys. A wrapped line counts as a line.
+
+An *item* is a run of characters between separators. The separators are blanks,
+`|`, `,`, `;`, `=`, brackets (`[]`, `()`, `{}`, `<>`) and quotes. In `12|7|305` the items
+are 12, 7 and 305, so <kbd>w</kbd> goes from one to the next and <kbd>y</kbd> copies
+one. A decimal, a negative number, an id or a date stays whole: `6.34`, `-3`, `ord_12`
+and `2025-03-01` are one item each. The line at the bottom says where the cursor is:
+`item 14 of 230 · character 52 of 1,040`.
 
 | Key | Does |
 |---|---|
-| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>PageDown</kbd> / <kbd>PageUp</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Scroll |
-| <kbd>y</kbd> | Copy the value |
-| <kbd>Esc</kbd> | Close |
+| <kbd>h</kbd> / <kbd>l</kbd> | One character left / right |
+| <kbd>j</kbd> / <kbd>k</kbd> | One wrapped line down / up, in the same column. <kbd>gj</kbd> / <kbd>gk</kbd> do the same |
+| <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | The next item / the start of the item / its end |
+| <kbd>ge</kbd> | The end of the item before |
+| <kbd>W</kbd> / <kbd>B</kbd> / <kbd>E</kbd> / <kbd>gE</kbd> | The same by words between blanks |
+| <kbd>0</kbd> / <kbd>^</kbd> / <kbd>$</kbd> | Start / first letter / end of the line. <kbd>2</kbd><kbd>$</kbd>: the end of the next line |
+| <kbd>g_</kbd> | The last letter of the line |
+| <kbd>g0</kbd> / <kbd>g^</kbd> / <kbd>g$</kbd> | Start / first letter / end of the wrapped line |
+| <kbd>gg</kbd> / <kbd>G</kbd> | First / last line, in the same column. <kbd>5G</kbd>: line 5 |
+| <kbd>Ctrl-d</kbd> / <kbd>Ctrl-u</kbd> | Half a page down / up |
+| <kbd>f</kbd> / <kbd>t</kbd> | To the next character you type / just before it. <kbd>F</kbd> and <kbd>T</kbd> go back |
+| <kbd>;</kbd> / <kbd>,</kbd> | The last <kbd>f</kbd> <kbd>t</kbd> <kbd>F</kbd> <kbd>T</kbd> again, the same way / the other way |
+| <kbd>/</kbd> / <kbd>?</kbd> | Search forward / back. The matches are highlighted |
+| <kbd>n</kbd> / <kbd>N</kbd> | The next / previous match, in the way of the search. Past the end, it goes round and says so |
+| <kbd>*</kbd> / <kbd>#</kbd> | Search the item under the cursor forward / back, as a whole item |
+| <kbd>v</kbd> | Select. The keys above grow the selection. <kbd>Enter</kbd> goes to the next line |
+| <kbd>y</kbd> | Copy the selection, or else the item under the cursor. On a separator, the item after it |
+| <kbd>Y</kbd> | Copy the whole value |
+| A number | Repeat the key: <kbd>5</kbd><kbd>l</kbd>, <kbd>3</kbd><kbd>w</kbd> |
+| Click / drag | Place the cursor / select |
+| <kbd>Esc</kbd> | Leave the selection, then the search, then close |
+
+The search is plain text, not a pattern: `.` finds a dot. It ignores case unless you
+type a capital letter. <kbd>*</kbd> and <kbd>#</kbd> find the item only where it stands
+whole, with its case, and the line at the bottom shows it as Vim does: `/\<205\>`.
+While you type the search, <kbd>Ctrl-u</kbd> clears it, <kbd>Ctrl-w</kbd> deletes the
+last word, and <kbd>Backspace</kbd> on an empty search leaves it.
+
+A line break in the value ends a line, as in Vim: <kbd>0</kbd>, <kbd>$</kbd> and
+<kbd>f</kbd> stay inside it, and <kbd>w</kbd> and <kbd>b</kbd> stop on an empty line.
+<kbd>g</kbd> waits for the next key, as in Vim; a key that makes no <kbd>g</kbd> motion
+does nothing.
+
+Wide characters (Chinese, Japanese, emoji) take two cells, and the value wraps by
+cells, so they show whole. An emoji made of several, or a letter with an accent
+written apart, counts as one character.
 
 A value that is a map or a list is shown one line per key. See [Maps](maps.md).
 
