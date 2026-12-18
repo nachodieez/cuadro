@@ -131,64 +131,175 @@ fn a_measure_counts_empty_zero_and_negative_apart() {
     assert_eq!(value(&f, "Different values"), "8");
 }
 
-#[test]
-fn a_measure_gives_real_values_at_nearest_rank() {
-    let f = facts(&amounts(), Kind::Measure);
-    // Nine numbers: p25 is the 3rd (ceil 2.25), the median the 5th, p75 the 7th, p90
-    // and p99 the 9th.
-    assert_eq!(value(&f, "Min"), "-10.0");
-    assert_eq!(value(&f, "p25"), "0.0");
-    assert_eq!(value(&f, "Median"), "20.0");
-    assert_eq!(value(&f, "p75"), "40.0");
-    assert_eq!(value(&f, "p90"), "800.0");
-    assert_eq!(value(&f, "p99"), "800.0");
-    assert_eq!(value(&f, "Max"), "800.0");
-    // Min and Max say their row and go there; a percentile keeps the rows at or above.
-    assert_eq!(fact(&f, "Max").note, "row 8");
-    assert_eq!(fact(&f, "Max").action, Action::GoToRow(7));
-    assert_eq!(fact(&f, "Min").action, Action::GoToRow(9));
-    assert_eq!(fact(&f, "p90").action, Action::Filter(">= 800.0".into()));
-    // 990 / 9 = 110, 5.5 times the median.
-    assert_eq!(value(&f, "Mean"), "110");
-    assert_eq!(fact(&f, "Mean").note, "5.5 × the median");
-    // A negative value: no share of the sum.
-    assert!(f.lines.iter().all(|l| !l.label.starts_with("Top")));
-    // 0 is the most common value, which the Zero line says; no other value repeats.
-    assert!(f.lines.iter().all(|l| !l.label.starts_with("Most common")));
-    // No sum line any more.
-    assert!(f.lines.iter().all(|l| l.label != "Sum"));
+/// The texts of a line's values, as the line writes them.
+fn parts(fact: &Fact) -> Vec<String> {
+    fact.parts.iter().map(Part::text).collect()
 }
 
 #[test]
-fn when_zero_is_the_most_common_the_last_line_gives_the_next() {
+fn a_measure_gives_real_values_at_nearest_rank() {
+    let f = facts(&amounts(), Kind::Measure);
+    // Nine numbers: the median is the 5th (ceil 4.5). Fewer than ten: no p10 and p90.
+    // A whole number is written without `.0`, as the chart writes it, in the filter
+    // and the copy too.
+    let median = fact(&f, "Median");
+    assert_eq!(parts(median), ["20"]);
+    assert_eq!(median.action, Action::Filter(">= 20".into()));
+    assert_eq!(median.copy, "20");
+    // 990 / 9 = 110, 5.5 times the median.
+    assert_eq!(value(&f, "Mean"), "110");
+    assert_eq!(fact(&f, "Mean").note, "5.5 × the median");
+    // Fewer than 1,000 rows: no p1 or p99, which would be the ends under other names.
+    assert!(f.lines.iter().all(|l| !l.label.ends_with(" end")));
+    // Zeros are 2 of 10 rows: the middle of the others too. -10 10 20 30 40 100 800:
+    // the 4th of 7. Enter keeps the rows other than 0 at or above it.
+    let without = fact(&f, "Without zeros");
+    assert_eq!(parts(without), ["30", "7 rows"]);
+    assert_eq!(
+        without.parts[0].action,
+        Action::Filters(vec!["!= 0".into(), ">= 30".into()])
+    );
+    assert_eq!(without.parts[1].action, Action::Filter("!= 0".into()));
+    // Fewer than ten rows: the values themselves, in order, with their rows when they
+    // have several; Enter goes to the first row holding one.
+    let values = fact(&f, "Values");
+    assert_eq!(
+        parts(values),
+        ["-10", "0 (2 rows)", "10", "20", "30", "40", "100", "800"]
+    );
+    assert_eq!(values.parts[0].action, Action::GoToRow(9));
+    assert_eq!(values.parts[7].action, Action::GoToRow(7));
+    assert!(f.lines.iter().all(|l| l.label != "Smallest"));
+    // A negative value: no share of the sum.
+    assert!(f.lines.iter().all(|l| !l.label.starts_with("Top")));
+    // 0 has its own line; no other value repeats.
+    assert!(f.lines.iter().all(|l| !l.label.starts_with("Most common")));
+    // No sum line, no quartiles: they are in the chart's table.
+    assert!(f
+        .lines
+        .iter()
+        .all(|l| !["Sum", "p25", "p75"].contains(&l.label.as_str())));
+}
+
+#[test]
+fn from_ten_rows_the_median_has_p10_and_p90_and_each_end_its_values() {
+    // 0 twice and 1 to 20: 22 values. The median is the 11th (9), p10 the 3rd (ceil
+    // 2.2: 1), p90 the 20th (ceil 19.8: 18).
+    let mut v: Vec<i64> = (1..=20).collect();
+    v.extend([0, 0]);
+    let f = facts(&Series::new("n".into(), v), Kind::Measure);
+    let median = fact(&f, "Median");
+    assert_eq!(parts(median), ["9", "p10 1", "p90 18"]);
+    assert_eq!(
+        (median.value.as_str(), median.note.as_str()),
+        ("9", "p10 1 · p90 18")
+    );
+    assert_eq!(median.parts[1].action, Action::Filter("<= 1".into()));
+    assert_eq!(median.parts[2].action, Action::Filter(">= 18".into()));
+    assert_eq!(median.compare_label, "Median · p10 · p90");
+    assert_eq!(
+        parts(fact(&f, "Smallest")),
+        ["0 (2 rows)", "1", "2", "3", "4"]
+    );
+    assert_eq!(parts(fact(&f, "Largest")), ["20", "19", "18", "17", "16"]);
+    // Zeros are 2 of 22 rows, under a fifth: no line without them, kept to compare.
+    assert!(f.lines.iter().all(|l| l.label != "Without zeros"));
+    assert!(f.spare.iter().any(|l| l.label == "Without zeros"));
+    // The sum is 210. Under 100 rows there is no top 1% (it would be one row of 22,
+    // 4.5% of them); the top 10% is three rows (20, 19, 18): 57, 27.1%.
+    assert!(f.lines.iter().all(|l| l.label != "Top 1% of rows hold"));
+    let top = fact(&f, "Top 10% of rows hold");
+    assert_eq!(
+        (top.value.as_str(), top.note.as_str()),
+        ("27.1%", "of the sum")
+    );
+    assert_eq!(top.compare_label, "Sum held by top 10%");
+}
+
+#[test]
+fn the_top_1_percent_is_shown_from_100_rows_and_the_top_10_from_ten() {
+    // 1 to 100, sum 5,050: the top 1% is one row (100), 2.0%; the top 10% ten rows
+    // (91 to 100, 955), 18.9%.
+    let f = facts(
+        &Series::new("n".into(), (1..=100i64).collect::<Vec<_>>()),
+        Kind::Measure,
+    );
+    let top = fact(&f, "Top 1% of rows hold");
+    assert_eq!(parts(top), ["2.0% of the sum", "top 10% hold 18.9%"]);
+    assert_eq!(top.compare_label, "Sum held by top 1% · 10%");
+    // 1 to 99 (sum 4,950): no top 1%; the top 10% is ten rows (90 to 99, 945), 19.1%.
+    let f = facts(
+        &Series::new("n".into(), (1..=99i64).collect::<Vec<_>>()),
+        Kind::Measure,
+    );
+    assert_eq!(
+        parts(fact(&f, "Top 10% of rows hold")),
+        ["19.1% of the sum"]
+    );
+    // Nine rows, 100 to 900 (sum 4,500): the largest row, 900, holds 20.0%.
+    let f = facts(
+        &Series::new("n".into(), (1..=9i64).map(|i| i * 100).collect::<Vec<_>>()),
+        Kind::Measure,
+    );
+    assert!(f.lines.iter().all(|l| !l.label.starts_with("Top")));
+    assert_eq!(parts(fact(&f, "Largest row holds")), ["20.0% of the sum"]);
+    // One row holds all of it: nothing to say.
+    let f = facts(&Series::new("n".into(), [5i64]), Kind::Measure);
+    assert!(f.lines.iter().all(|l| !l.label.contains("hold")));
+}
+
+#[test]
+fn the_ends_need_ten_rows_beyond_them() {
+    // 1 to 1,000: p1 is the 10th, p99 the 990th; no p0.1 or p99.9 under 10,000 rows.
+    let f = facts(
+        &Series::new("n".into(), (1..=1_000i64).collect::<Vec<_>>()),
+        Kind::Measure,
+    );
+    assert_eq!(parts(fact(&f, "Low end")), ["p1 10"]);
+    assert_eq!(parts(fact(&f, "High end")), ["p99 990"]);
+    assert_eq!(fact(&f, "Low end").action, Action::Filter("<= 10".into()));
+    assert_eq!(fact(&f, "High end").action, Action::Filter(">= 990".into()));
+    // 1 to 12,000: p0.1 is the 12th, p99.9 the 11,988th (as floats, 0.999 × 12,000 is
+    // a hair over 11,988, and must not round up to the next row).
+    let f = facts(
+        &Series::new("n".into(), (1..=12_000i64).collect::<Vec<_>>()),
+        Kind::Measure,
+    );
+    assert_eq!(parts(fact(&f, "Low end")), ["p1 120", "p0.1 12"]);
+    assert_eq!(parts(fact(&f, "High end")), ["p99 11,880", "p99.9 11,988"]);
+    assert_eq!(fact(&f, "High end").value, "p99 11,880");
+    assert_eq!(fact(&f, "High end").note, "p99.9 11,988");
+}
+
+#[test]
+fn zero_has_its_own_line_and_the_most_common_line_gives_the_others() {
     // 0 three times, 5 twice, 7 and -2 once: the Zero line says 0, the last line 5.
     let series = Series::new("n".into(), [0i64, 0, 0, 5, 5, 7, -2]);
     let f = facts(&series, Kind::Measure);
     assert!(f.lines.iter().all(|l| l.label != "Most common"));
     let next = fact(&f, "Most common, not 0");
-    assert_eq!((next.value.as_str(), next.pct), ("5", Some(200.0 / 7.0)));
+    assert_eq!(parts(next), ["5 28.6% of rows"]);
     assert_eq!(next.action, Action::Filter("= 5".into()));
-    // These rows against all rows: the same line in both columns. Rows without the
-    // -2 and the 7 still have 0 most common; all rows give 5 too.
+    // These rows against all rows: the same line in both columns, each with its
+    // share. 0 0 0 5 5 7: 5 is 2 of 6 rows; all rows 2 of 7.
     let mut app = app_of(df!("n" => [0i64, 0, 0, 5, 5, 7, -2]).unwrap());
     app.add_filter("n", ">= 0").unwrap();
     type_keys(&mut app, "e");
     let info = app.info.open.as_ref().unwrap();
     let last = line(&info.lines, "Most common, not 0");
     assert_eq!(
-        (last.fact.value.as_str(), last.all.as_deref()),
-        ("5", Some("5"))
+        (last.fact.compared(), last.all.as_deref()),
+        ("5 33.3%".to_string(), Some("5 28.6%"))
     );
-    // Rows where 5 is the most common, beside all rows where 0 is: all rows give
-    // their most common, 0, on the same line.
+    // Rows without zeros beside all rows with them: one line, whatever its label.
     let mut app = app_of(df!("n" => [0i64, 0, 0, 5, 5, 7, -2]).unwrap());
     app.add_filter("n", "> 0").unwrap();
     type_keys(&mut app, "e");
     let info = app.info.open.as_ref().unwrap();
     let last = line(&info.lines, "Most common");
     assert_eq!(
-        (last.fact.value.as_str(), last.all.as_deref()),
-        ("5", Some("0"))
+        (last.fact.compared(), last.all.as_deref()),
+        ("5 66.7%".to_string(), Some("5 28.6%"))
     );
 }
 
@@ -198,16 +309,16 @@ fn the_top_rows_hold_a_share_of_the_sum() {
     let mut values = vec![1i64; 19];
     values.push(81);
     let f = facts(&Series::new("n".into(), values), Kind::Measure);
-    // Top 1% of 20 rows is one row (81); top 10% is two (81 + 1).
-    assert_eq!(value(&f, "Top 1% of rows hold"), "81.0%");
-    assert_eq!(value(&f, "Top 10% of rows hold"), "82.0%");
-    assert_eq!(fact(&f, "Top 1% of rows hold").note, "of the sum");
+    // 20 rows: no top 1%; the top 10% is two rows (81 + 1).
+    let top = fact(&f, "Top 10% of rows hold");
+    assert_eq!(parts(top), ["82.0% of the sum"]);
+    assert_eq!(top.copy, "82.0");
     // Mean 5, median 1.
     assert_eq!(value(&f, "Mean"), "5");
     assert_eq!(fact(&f, "Mean").note, "5.0 × the median");
-    assert_eq!(value(&f, "Most common"), "1");
-    assert_eq!(fact(&f, "Most common").pct, Some(95.0));
-    assert_eq!(value(&f, "Max"), "81");
+    assert_eq!(parts(fact(&f, "Most common")), ["1 95.0% of rows"]);
+    // Two different values: one line of values, not the smallest and the largest.
+    assert_eq!(parts(fact(&f, "Values")), ["1 (19 rows)", "81"]);
 }
 
 #[test]
@@ -427,11 +538,19 @@ fn e_opens_the_box_titled_with_the_column_and_its_kind() {
     // a share of said once, on the first of them.
     assert_eq!(words(&text, "Empty"), ["Empty", "1", "12.5%", "of", "rows"]);
     assert_eq!(words(&text, "Zero"), ["Zero", "2", "25.0%"]);
-    assert_eq!(words(&text, "Max"), ["Max", "500", "row", "7"]);
+    // Seven numbers: the values themselves, each with its rows when it has several.
+    assert_eq!(
+        words(&text, "Values"),
+        ["Values", "0", "(2", "rows)", "·", "10", "·", "20", "·", "30", "·", "40", "·", "500"]
+    );
+    assert_eq!(
+        words(&text, "Without zeros"),
+        ["Without", "zeros", "30", "5", "rows"]
+    );
     // 0 is the most common value: the Zero line says so, and nothing says it again.
     assert!(!text.contains("Most common"), "{text}");
-    assert_eq!(end_of(&text, "Zero", "2"), end_of(&text, "Max", "500"));
-    assert_eq!(end_of(&text, "Mean", "85.71"), end_of(&text, "Max", "500"));
+    assert_eq!(end_of(&text, "Zero", "2"), end_of(&text, "Median", "20"));
+    assert_eq!(end_of(&text, "Mean", "85.7"), end_of(&text, "Median", "20"));
     // The key bar names the keys, Enter last with what it does here.
     assert!(text.contains("Kind"), "{text}");
     assert!(text.contains("Keep these rows"), "{text}");
@@ -444,10 +563,10 @@ fn e_opens_the_box_titled_with_the_column_and_its_kind() {
 fn j_and_k_move_over_the_lines_and_skip_the_blank_ones() {
     let mut app = app_of(orders());
     type_keys(&mut app, "e");
-    // Empty, Zero, Negative, Different values, (blank), Min.
+    // Empty, Zero, Negative, Different values, (blank), Median.
     type_keys(&mut app, "jjjj");
     let info = app.info.open.as_ref().unwrap();
-    assert_eq!(info.current().unwrap().label, "Min");
+    assert_eq!(info.current().unwrap().label, "Median");
     type_keys(&mut app, "k");
     assert_eq!(
         app.info.open.as_ref().unwrap().current().unwrap().label,
@@ -456,7 +575,7 @@ fn j_and_k_move_over_the_lines_and_skip_the_blank_ones() {
     type_keys(&mut app, "G");
     assert_eq!(
         app.info.open.as_ref().unwrap().current().unwrap().label,
-        "Top 10% of rows hold"
+        "Largest row holds"
     );
     type_keys(&mut app, "g");
     assert_eq!(app.info.open.as_ref().unwrap().cursor, 0);
@@ -477,19 +596,74 @@ fn cursor_to(app: &mut App, label: &str) {
 fn enter_on_a_percentile_keeps_the_rows_at_or_above_it() {
     let mut app = app_of(orders());
     type_keys(&mut app, "e");
-    // Seven numbers 0 0 10 20 30 40 500: p75 is the 6th, 40.
-    cursor_to(&mut app, "p75");
+    // Seven numbers 0 0 10 20 30 40 500: the median is the 4th, 20.
+    cursor_to(&mut app, "Median");
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.mode, Mode::Normal);
-    assert_eq!(app.filter.filters, [("amount".into(), ">= 40".into())]);
-    assert_eq!(app.view.height(), 2);
+    assert_eq!(app.filter.filters, [("amount".into(), ">= 20".into())]);
+    assert_eq!(app.view.height(), 4);
+}
+
+/// 30 rows: 1.5 to 30.5, a measure (fractions).
+fn thirty() -> DataFrame {
+    df!("amount" => (1..=30).map(|i| i as f64 + 0.5).collect::<Vec<_>>()).unwrap()
 }
 
 #[test]
-fn enter_on_max_goes_to_its_row() {
+fn h_and_l_pick_a_value_of_a_line_of_several_and_enter_keeps_its_rows() {
+    // p10 of 30 is the 3rd (3.5): Enter keeps the rows at or below it; p90 the 27th.
+    let mut app = app_of(thirty());
+    type_keys(&mut app, "e");
+    cursor_to(&mut app, "Median");
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!((info.picks(), info.part), (3, 0));
+    assert_eq!(key_bar(Some(info))[1], ("h / l", "Value", 6));
+    type_keys(&mut app, "l");
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!(info.part, 1);
+    assert_eq!(info.copy(), Some("3.5"));
+    assert_eq!(info.action(), Some(&Action::Filter("<= 3.5".into())));
+    // l stops at the last value, and does not move the box to another column.
+    type_keys(&mut app, "lll");
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!((info.name.as_str(), info.part), ("amount", 2));
+    assert_eq!(info.action(), Some(&Action::Filter(">= 27.5".into())));
+    type_keys(&mut app, "h");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.filters, [("amount".into(), "<= 3.5".into())]);
+    assert_eq!(app.view.height(), 3);
+    // A line of one value: h and l move the box, as before.
+    let mut app = app_of(df!("a" => [1i64, 2], "b" => [3i64, 4]).unwrap());
+    type_keys(&mut app, "ej");
+    assert_eq!(app.info.open.as_ref().unwrap().picks(), 0);
+    type_keys(&mut app, "l");
+    assert_eq!(app.info.open.as_ref().unwrap().name, "b");
+}
+
+#[test]
+fn the_value_picked_is_marked_in_the_line_and_moving_away_forgets_it() {
+    let mut app = app_of(thirty());
+    type_keys(&mut app, "e");
+    cursor_to(&mut app, "Median");
+    type_keys(&mut app, "ll");
+    let text = screen(&mut app, 100, 30);
+    // The line reads the same whatever is picked: nothing moves.
+    assert_eq!(
+        words(&text, "Median"),
+        ["Median", "15.5", "p10", "3.5", "·", "p90", "27.5"]
+    );
+    type_keys(&mut app, "jk");
+    assert_eq!(app.info.open.as_ref().unwrap().part, 0);
+}
+
+#[test]
+fn enter_on_the_largest_value_goes_to_its_row() {
     let mut app = app_of(orders());
     type_keys(&mut app, "e");
-    cursor_to(&mut app, "Max");
+    // The values: 0 (2 rows), 10, 20, 30, 40, 500; 500 is on row 7.
+    cursor_to(&mut app, "Values");
+    type_keys(&mut app, "lllll");
+    assert_eq!(app.info.open.as_ref().unwrap().copy(), Some("500"));
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.state.selected(), Some(6));
@@ -616,11 +790,8 @@ fn h_and_l_move_the_box_to_the_next_column() {
 fn y_copies_the_value_of_the_line_and_m_the_whole_box() {
     let mut app = app_of(orders());
     type_keys(&mut app, "e");
-    cursor_to(&mut app, "Max");
-    assert_eq!(
-        app.info.open.as_ref().unwrap().current().unwrap().copy,
-        "500"
-    );
+    cursor_to(&mut app, "Values");
+    type_keys(&mut app, "lllll");
     type_keys(&mut app, "y");
     assert!(app.status.as_deref().unwrap().contains("Copied 500"));
     assert_eq!(app.mode, Mode::Info);
@@ -631,7 +802,11 @@ fn y_copies_the_value_of_the_line_and_m_the_whole_box() {
     assert_eq!(lines[0], "| amount · measure | 8 rows |");
     assert_eq!(lines[1], "| --- | ---: |");
     assert!(lines.contains(&"| Zero | 2 · 25.0% of rows |"), "{md}");
-    assert!(lines.contains(&"| Max | 500 · row 7 |"), "{md}");
+    assert!(
+        lines.contains(&"| Values | 0 (2 rows) · 10 · 20 · 30 · 40 · 500 |"),
+        "{md}"
+    );
+    assert!(lines.contains(&"| Median | 20 |"), "{md}");
     assert!(lines.contains(&"| Negative | 0 |"), "{md}");
 }
 
@@ -769,7 +944,7 @@ fn a_tall_box_scrolls_with_its_cursor_in_a_short_pane() {
     assert!(text.contains("Empty"), "{text}");
     type_keys(&mut app, "G");
     let text = screen(&mut app, 100, 12);
-    assert!(text.contains("Top 10% of rows hold"), "{text}");
+    assert!(text.contains("Largest row holds"), "{text}");
     assert!(!text.contains("Empty "), "{text}");
 }
 
@@ -819,4 +994,131 @@ fn a_category_box_says_its_shares_are_of_rows_once() {
     );
     assert_eq!(words(&text, "open"), ["open", "3", "37.5%"]);
     assert_eq!(words(&text, "void"), ["void", "1", "12.5%"]);
+}
+
+#[test]
+fn nan_and_infinities_are_counted_apart_and_left_out_as_the_chart_leaves_them() {
+    // 1, 1.5, 2, 2.5, 3, 3.5, 4.5, 7, 8, 10, NaN and inf: ten numbers. The median is
+    // the 5th (3), p10 the 1st (1), p90 the 9th (8); the mean 43 / 10 = 4.3.
+    let s = Series::new(
+        "amount".into(),
+        [
+            1.5,
+            2.5,
+            3.5,
+            f64::NAN,
+            4.5,
+            10.0,
+            f64::INFINITY,
+            2.0,
+            3.0,
+            7.0,
+            8.0,
+            1.0,
+        ],
+    );
+    let f = facts(&s, Kind::Measure);
+    let odd = fact(&f, "NaN or infinite");
+    assert_eq!(
+        (odd.value.as_str(), odd.pct),
+        ("2", Some(2.0 * 100.0 / 12.0))
+    );
+    assert_eq!(parts(fact(&f, "Median")), ["3", "p10 1", "p90 8"]);
+    assert_eq!(value(&f, "Mean"), "4.3");
+    assert_eq!(parts(fact(&f, "Largest")), ["10", "8", "7", "4.5", "3.5"]);
+}
+
+#[test]
+fn a_value_is_written_as_the_chart_writes_it_and_the_mean_to_the_column() {
+    // Whole amounts held as floats: 100.0 three times, 480.0 to 489.0, 41.5 once.
+    let mut v: Vec<f64> = vec![100.0, 100.0, 100.0, 41.5];
+    v.extend((480..490).map(f64::from));
+    let f = facts(&Series::new("n".into(), v), Kind::Measure);
+    // 14 values; sorted 41.5 100 100 100 480 … 489: the median the 7th (482).
+    assert_eq!(parts(fact(&f, "Median")), ["482", "p10 100", "p90 488"]);
+    assert_eq!(parts(fact(&f, "Most common"))[0], "100 21.4% of rows");
+    assert_eq!(
+        fact(&f, "Most common").action,
+        Action::Filter("= 100.0".into())
+    );
+    // (300 + 41.5 + 4,845) / 14 = 370.46: one decimal, as the values have.
+    assert_eq!(value(&f, "Mean"), "370.5");
+}
+
+#[test]
+fn a_narrow_box_leaves_out_the_last_values_of_a_line_whole() {
+    // Twenty values 123,456.11 to 123,458.20: the lines of the smallest and the
+    // largest are 60 cells wide.
+    let v: Vec<f64> = (0..20).map(|i| 123_456.11 + f64::from(i) * 0.11).collect();
+    let mut app = app_of(df!("amount" => v).unwrap());
+    type_keys(&mut app, "e");
+    let text = screen(&mut app, 60, 30);
+    assert!(!text.contains('…'), "{text}");
+    let smallest = words(&text, "Smallest");
+    // Each value whole: the line ends on a value, not on a cut one.
+    assert_eq!(smallest[1], "123,456.11");
+    let last = smallest.last().unwrap();
+    assert!(
+        last.starts_with("123,456.") && last.len() == 10,
+        "{smallest:?}"
+    );
+    // l stops at the last value on screen: y copies it.
+    cursor_to(&mut app, "Smallest");
+    type_keys(&mut app, "lllll");
+    type_keys(&mut app, "y");
+    let copied = app.status.clone().unwrap_or_default();
+    assert!(
+        copied.contains(&format!("Copied {}", last.replace(',', ""))),
+        "{copied} {smallest:?}"
+    );
+}
+
+#[test]
+fn a_narrow_comparison_puts_the_units_in_the_labels_and_keeps_the_numbers() {
+    let mut app = app_of(orders());
+    app.add_filter("status", "= closed").unwrap();
+    type_keys(&mut app, "e");
+    // Wide: the unit in a column of its own.
+    let text = screen(&mut app, 100, 30);
+    assert_eq!(
+        words(&text, "Empty"),
+        ["Empty", "0.0%", "12.5%", "of", "rows"]
+    );
+    // 50 cells: the unit in the label, no column for it; the numbers whole.
+    let text = screen(&mut app, 50, 30);
+    let line_of = |label: &str| -> Vec<String> {
+        text.lines()
+            .find(|l| l.trim_start_matches('│').trim_start().starts_with(label))
+            .unwrap_or_else(|| panic!("{label}: {text}"))
+            .split(|c: char| c == '│' || c.is_whitespace())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(line_of("Empty"), ["Empty", "(of", "rows)", "0.0%", "12.5%"]);
+    assert_eq!(line_of("Median"), ["Median", "10", "20"]);
+}
+
+#[test]
+fn the_ends_of_all_rows_stay_beside_these_rows_without_them() {
+    // 1 to 1,000: all rows have p1 (10) and p99 (990); the 500 kept do not.
+    let mut app = app_of(df!("n" => (1..=1_000i64).collect::<Vec<_>>()).unwrap());
+    app.info.chosen.insert("n".to_string(), Kind::Measure);
+    app.add_filter("n", "<= 500").unwrap();
+    type_keys(&mut app, "e");
+    let info = app.info.open.as_ref().unwrap();
+    let labels: Vec<&str> = info.lines.iter().map(|l| l.fact.label.as_str()).collect();
+    let at = |label: &str| labels.iter().position(|l| *l == label).unwrap();
+    assert_eq!(
+        (at("Low end"), at("High end")),
+        (at("Mean") + 1, at("Mean") + 2)
+    );
+    let low = line(&info.lines, "Low end");
+    assert_eq!(
+        (low.fact.compared(), low.all.as_deref()),
+        ("—".to_string(), Some("10"))
+    );
+    let high = line(&info.lines, "High end");
+    assert_eq!(high.all.as_deref(), Some("990"));
+    assert_eq!(high.fact.action, Action::None);
 }

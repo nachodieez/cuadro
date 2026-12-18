@@ -73,8 +73,14 @@ fn p_on_a_number_column_draws_its_histogram_at_once() {
     assert!(lines.contains("total · 60 rows · 1 empty"), "{lines}");
     assert!(lines.contains("Histogram"));
     assert!(lines.contains('█'));
-    assert!(lines.contains("▲p50"));
-    assert!(lines.contains("at or above"));
+    // The strip under the axis: the median and the mean, the middle half of the rows.
+    assert!(lines.contains('│') && lines.contains('◆'), "{lines}");
+    assert!(lines.contains(" | median "), "{lines}");
+    // The readout: the bin, where it sits among the rows, what is at or above it.
+    assert!(
+        lines.contains(" · from p") && lines.contains("   ≥ "),
+        "{lines}"
+    );
     // Esc and p both close it.
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.mode, Mode::Normal);
@@ -203,14 +209,18 @@ fn the_cursor_stays_on_its_values_when_the_bins_change() {
 fn a_chart_opens_again_as_it_was_left() {
     let mut app = shop();
     column_on(&mut app, "total");
-    keys(&mut app, "pxy+");
+    // The totals' largest is far above their median: the chart opens on a log scale.
+    keys(&mut app, "p");
+    screen(&mut app, 100, 25);
+    assert!(app.plot.chart.as_ref().unwrap().log_x);
+    keys(&mut app, "xy+");
     let bins = app.plot.chart.as_mut().unwrap().bins().unwrap().len();
     keys(&mut app, "p");
     assert!(app.plot.chart.is_none());
     keys(&mut app, "p");
     screen(&mut app, 100, 25);
     let chart = app.plot.chart.as_mut().unwrap();
-    assert!(chart.log_x && chart.log_y);
+    assert!(!chart.log_x && chart.log_y);
     assert_eq!(chart.bins().unwrap().len(), bins);
 }
 
@@ -476,13 +486,15 @@ fn the_key_bar_lists_each_key_once() {
     for (w, h) in [(100, 25), (150, 30)] {
         let lines = screen(&mut app, w, h);
         let bar = &lines[h as usize - 1];
-        // Each key at most once; what opens another view or chart always.
-        for key in ["h l", "Enter", "> <", "x y", "Esc"] {
+        // Each key at most once; the keys of what is on screen (the bin, going to a
+        // row, a cutoff) and the next view always; v from 150 cells.
+        for key in ["h l", "Enter", "> <", "x y", "Esc", " v "] {
             assert!(bar.matches(key).count() <= 1, "{w}: {bar}");
         }
-        for key in [" v ", " Tab ", " Enter ", " Esc "] {
+        for key in [" h l ", " o ", " c ", " Tab ", " Enter ", " Esc "] {
             assert_eq!(bar.matches(key).count(), 1, "{w}: {bar}");
         }
+        assert_eq!(bar.contains(" v "), w == 150, "{w}: {bar}");
     }
 }
 
@@ -1279,11 +1291,29 @@ fn chart_key(app: &mut App, c: char) -> Outcome {
 }
 
 #[test]
-fn tab_in_a_histogram_draws_the_running_total_then_the_share_curve() {
+fn tab_in_a_histogram_draws_the_percentiles_the_share_curve_then_the_running_total() {
     let mut app = store();
     column_on(&mut app, "amount");
     keys(&mut app, "p");
     screen(&mut app, 100, 25);
+    // The table of percentiles first, then the share curve, as the key bar says.
+    assert!(bar_at_100(&mut app).contains(" Tab  Percentiles "));
+    press(&mut app, KeyCode::Tab);
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(
+        all.contains("amount · percentiles · 12 rows · 1 empty"),
+        "{all}"
+    );
+    assert!(bar_at_100(&mut app).contains(" Tab  Share curve "));
+    press(&mut app, KeyCode::Tab);
+    let all = screen(&mut app, 100, 25).join("\n");
+    assert!(
+        all.contains("amount · share of the sum, largest rows first · 12 rows · 1 empty"),
+        "{all}"
+    );
+    assert!(all.contains("Share curve | median 30"), "{all}");
+    assert!(all.contains("share of rows"), "{all}");
+    assert!(bar_at_100(&mut app).contains(" Tab  Running total "));
     press(&mut app, KeyCode::Tab);
     let all = screen(&mut app, 100, 25).join("\n");
     assert!(
@@ -1305,19 +1335,12 @@ fn tab_in_a_histogram_draws_the_running_total_then_the_share_curve() {
         line.contains(" of the rows with a value (") && line.contains(") are "),
         "{line}"
     );
+    assert!(bar_at_100(&mut app).contains(" Tab  Histogram "));
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.view.height(), n, "{line}");
     keys(&mut app, "F");
-    // Again, on to the share curve.
+    // Again, and Tab goes back to the histogram.
     keys(&mut app, "p");
-    press(&mut app, KeyCode::Tab);
-    let all = screen(&mut app, 100, 25).join("\n");
-    assert!(
-        all.contains("amount · share of the sum, largest rows first · 12 rows · 1 empty"),
-        "{all}"
-    );
-    assert!(all.contains("Share curve | p50"), "{all}");
-    assert!(all.contains("share of rows"), "{all}");
     press(&mut app, KeyCode::Tab);
     let all = screen(&mut app, 100, 25).join("\n");
     assert!(all.contains("Histogram · "), "back to the histogram: {all}");
@@ -1413,7 +1436,7 @@ fn the_share_curve_says_why_it_is_not_drawn() {
         for gone in ["1-9", "Enter", " o ", " h l ", "Y M"] {
             assert!(!bar.contains(gone), "{gone}: {bar}");
         }
-        for kept in [" Tab  Histogram ", " v  Versus ", " Esc "] {
+        for kept in [" Tab  Running total ", " v  Versus ", " Esc "] {
             assert!(bar.contains(kept), "{kept}: {bar}");
         }
         // Its keys do nothing, and Tab still goes on.
@@ -1431,11 +1454,18 @@ fn tab_keeps_the_value_between_the_bins_and_the_curve() {
     keys(&mut app, "p");
     screen(&mut app, 100, 25);
     let cursor = app.plot.chart.as_ref().unwrap().cursor();
-    press(&mut app, KeyCode::Tab);
+    // Through the percentiles and the curve to the running total and back: the bin.
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Tab);
+        screen(&mut app, 100, 25);
+    }
     assert_eq!(app.plot.chart.as_ref().unwrap().cursor(), cursor);
     press(&mut app, KeyCode::Tab);
-    // On the curve at 200; back on the bins, the bin holding 200 (the last).
+    press(&mut app, KeyCode::Tab);
+    // On the curve at 200; back on the bins (the running total, then the histogram),
+    // the bin holding 200 (the last).
     keys(&mut app, "g");
+    press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Tab);
     let all = screen(&mut app, 100, 25).join("\n");
     let chart = app.plot.chart.as_mut().unwrap();
@@ -1524,9 +1554,24 @@ fn m_copies_the_numbers_behind_each_chart() {
         text.contains("| closed | 6 | 2.5 | 10 | 30 | 70 | 90 | 90 |"),
         "{text}"
     );
-    // The share curve: the ladder of the digit keys.
+    // The table of percentiles: eleven rows support min, p10, the quartiles, p90 and
+    // max. p90 is the 10th, 100: two rows at or above it hold 300 of 579.5.
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Tab);
+    let Outcome::Copy { text, what } = chart_key(&mut app, 'M') else {
+        panic!("M copies");
+    };
+    assert_eq!(what, "7 percentiles as a Markdown table");
+    assert!(
+        text.starts_with(
+            "| amount | value | rows at or above | of rows with a value | of the sum |"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("| min | 2.5 | 11 | 100% | 100% |"), "{text}");
+    assert!(text.contains("| p90 | 100 | 2 | 18.2% | 51.8% |"), "{text}");
+    assert!(text.contains("| max | 200 | 1 | 9.1% | 34.5% |"), "{text}");
+    // The share curve: the ladder of the digit keys.
     press(&mut app, KeyCode::Tab);
     let Outcome::Copy { text, what } = chart_key(&mut app, 'M') else {
         panic!("M copies");
@@ -1755,10 +1800,10 @@ fn the_curve_is_cut_where_the_cursors_bin_starts() {
     // 12. The curve is cut at the start of the bin on screen, not at the 0 left over.
     let df = df! { "n" => [12.0f64, 13.0, 20.0, 50.0, 1_000.0, 5_000.0] }.unwrap();
     let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+    // 5,000 is 250 times the median (20): the chart opens on the log axis itself.
     keys(&mut app, "p");
     screen(&mut app, 100, 25);
-    keys(&mut app, "x");
-    screen(&mut app, 100, 25);
+    assert!(app.plot.chart.as_ref().unwrap().log_x);
     let chart = app.plot.chart.as_mut().unwrap();
     let edges = chart.bins().unwrap().edges.clone();
     let start = edges[chart.cursor()];
@@ -2743,12 +2788,18 @@ fn a_narrow_key_bar_keeps_the_keys_that_open_something() {
         }
     };
     let (v, tab, m, b) = (" v  Versus ", " Tab ", " m  Measure ", " b  ");
-    // Histogram, running total, share curve.
+    // Histogram, percentiles, share curve, running total: the keys of what is on
+    // screen and the next view stay; in the histogram and the running total v goes.
     let mut app = store();
     column_on(&mut app, "amount");
     keys(&mut app, "p");
-    for _ in 0..3 {
-        has(&bar_at_100(&mut app), &[v, tab]);
+    for (moving, next) in [
+        (" h l  Bin ", " Tab  Percentiles "),
+        (" j k  Line ", " Tab  Share curve "),
+        (" h l  Move ", " Tab  Running total "),
+        (" h l  Bin ", " Tab  Histogram "),
+    ] {
+        has(&bar_at_100(&mut app), &[moving, " o  Go to row ", next]);
         press(&mut app, KeyCode::Tab);
     }
     press(&mut app, KeyCode::Esc);
@@ -2793,4 +2844,466 @@ fn a_narrow_key_bar_keeps_the_keys_that_open_something() {
     keys(&mut app, "b/page");
     press(&mut app, KeyCode::Enter);
     has(&bar_at_100(&mut app), &[v, tab, b]);
+}
+
+/// The amounts of the store sorted: 2.5 5 7 10 15 30 50 70 90 100 200 (11 rows with a
+/// value of 12; the sum is 579.5).
+fn store_histogram() -> App {
+    let mut app = store();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    screen(&mut app, 100, 25);
+    app
+}
+
+#[test]
+fn the_status_line_gives_the_median_its_usual_range_and_the_mean() {
+    let mut app = store_histogram();
+    // The median is the 6th (30), p10 the 2nd (5), p90 the 10th (100); the mean
+    // 579.5 / 11 = 52.68.
+    let lines = screen(&mut app, 100, 25);
+    assert!(
+        line_with(&lines, "Histogram · ").ends_with("| median 30 (p10 5 · p90 100) · mean 52.7"),
+        "{lines:?}"
+    );
+    // Fewer than ten rows: no p10 and p90.
+    let df = df! { "n" => [1.5f64, 2.5, 4.0] }.unwrap();
+    let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+    keys(&mut app, "p");
+    let lines = screen(&mut app, 100, 25);
+    assert!(line_with(&lines, "Histogram · ").ends_with("| median 2.5 · mean 2.67"));
+}
+
+#[test]
+fn a_long_tail_opens_on_a_log_scale_and_says_why_until_x() {
+    // 5,000 is 250 times the median (20).
+    let df = df! { "n" => [12.0f64, 13.0, 20.0, 50.0, 1_000.0, 5_000.0] }.unwrap();
+    let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+    keys(&mut app, "p");
+    let lines = screen(&mut app, 100, 25);
+    assert!(line_with(&lines, "Histogram · ").contains(" · log X (max 250 × median) |"));
+    // Closed and opened again, it still says why.
+    keys(&mut app, "pp");
+    let lines = screen(&mut app, 100, 25);
+    assert!(line_with(&lines, "Histogram · ").contains(" · log X (max 250 × median) |"));
+    keys(&mut app, "x");
+    let lines = screen(&mut app, 100, 25);
+    assert!(!line_with(&lines, "Histogram · ").contains("log X"));
+    // A tail under fifty times the median opens linear.
+    let mut app = store_histogram();
+    assert!(!app.plot.chart.as_ref().unwrap().log_x);
+    let lines = screen(&mut app, 100, 25);
+    assert!(!line_with(&lines, "Histogram · ").contains("log X"));
+}
+
+#[test]
+fn c_draws_a_cutoff_and_reads_it_in_a_sentence() {
+    let mut app = store_histogram();
+    keys(&mut app, "c");
+    assert!(app.is_typing());
+    let bar = bar_at_100(&mut app);
+    assert!(bar.contains("Enter  Draw the cutoff"), "{bar}");
+    // Only a number is typed: q is no quit here, and letters are left out.
+    keys(&mut app, "q5x0");
+    assert_eq!(app.mode, Mode::Plot);
+    assert!(bottom_line(&mut app, 100, 25).starts_with("Cutoff, rows at or above: 50"));
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.is_typing());
+    // 50 70 90 100 200: 5 of 11, 6 below (p55), 510 of 579.5 of the sum.
+    let lines = screen(&mut app, 100, 25);
+    line_with(
+        &lines,
+        "≥ 50   5 of 11 rows with a value (45.5%) · p55 · hold 88.0% of the sum",
+    );
+    // The cutoff is picked: Enter keeps its rows.
+    let bar = bar_at_100(&mut app);
+    assert!(bar.contains("Enter  Filter"), "{bar}");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.filters, [("amount".into(), ">= 50".into())]);
+    assert_eq!(app.view.height(), 5);
+    assert_eq!(
+        app.status.as_deref(),
+        Some(" ✓ amount at or above 50: 5 rows ")
+    );
+    // It is kept with the chart, and Esc while typing gives up.
+    keys(&mut app, "F");
+    keys(&mut app, "p");
+    let lines = screen(&mut app, 100, 25);
+    line_with(&lines, "≥ 50   5 of 11");
+    keys(&mut app, "c7");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Plot);
+    assert_eq!(app.plot.chart.as_ref().unwrap().cutoffs, vec![50.0]);
+}
+
+#[test]
+fn several_cutoffs_make_a_table_j_and_k_pick_one_d_drops_it_and_m_copies_them() {
+    let mut app = store_histogram();
+    // Enter alone: a cutoff where the cursor's bin starts.
+    let start = {
+        let chart = app.plot.chart.as_mut().unwrap();
+        let c = chart.cursor();
+        chart.bins().unwrap().edges[c]
+    };
+    keys(&mut app, "c");
+    let line = bottom_line(&mut app, 100, 25);
+    assert!(
+        line.contains(&format!("Enter alone: {}", scale::exact_grouped(start))),
+        "{line}"
+    );
+    press(&mut app, KeyCode::Enter);
+    keys(&mut app, "c100");
+    press(&mut app, KeyCode::Enter);
+    keys(&mut app, "c7");
+    press(&mut app, KeyCode::Enter);
+    let chart = app.plot.chart.as_ref().unwrap();
+    let mut want = vec![start, 100.0, 7.0];
+    want.sort_by(f64::total_cmp);
+    want.dedup();
+    assert_eq!(chart.cutoffs, want);
+    let lines = screen(&mut app, 100, 25);
+    line_with(
+        &lines,
+        "cutoff   rows at or above   of rows with a value   percentile   of the sum",
+    );
+    // 7 10 15 30 50 70 90 100 200: 9 of 11, 2 below (p18), 579.5 - 7.5 = 572.
+    let words = |text: &str| -> Vec<String> {
+        line_with(&lines, text)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(words("≥ 7 ")[1..], ["≥", "7", "9", "81.8%", "p18", "98.7%"]);
+    // 100 200: 2 of 11, 9 below (p82), 300 of 579.5.
+    assert_eq!(
+        words("≥ 100 ")[1..],
+        ["≥", "100", "2", "18.2%", "p82", "51.8%"]
+    );
+    // M copies the list while a cutoff is picked.
+    let Outcome::Copy { text, what } = chart_key(&mut app, 'M') else {
+        panic!("M copies");
+    };
+    assert_eq!(what, format!("{} cutoffs as a Markdown table", want.len()));
+    assert!(
+        text.contains("| ≥ 100 | 2 | 18.2% | p82 | 51.8% |"),
+        "{text}"
+    );
+    // k picks the one before, d drops it; h or l gives Enter back to the bins.
+    keys(&mut app, "k");
+    let picked = app.plot.chart.as_ref().unwrap().cut_at;
+    keys(&mut app, "d");
+    assert_eq!(
+        app.plot.chart.as_ref().unwrap().cutoffs.len(),
+        want.len() - 1
+    );
+    assert!(picked.is_some());
+    keys(&mut app, "l");
+    assert_eq!(app.plot.chart.as_ref().unwrap().cut_at, None);
+    let Outcome::Copy { what, .. } = chart_key(&mut app, 'M') else {
+        panic!("M copies");
+    };
+    assert!(what.ends_with("bins as a Markdown table"), "{what}");
+    // Six at most: two are left, four more make six.
+    assert_eq!(app.plot.chart.as_ref().unwrap().cutoffs.len(), 2);
+    for v in ["1", "2", "3", "4"] {
+        keys(&mut app, &format!("c{v}"));
+        press(&mut app, KeyCode::Enter);
+    }
+    keys(&mut app, "c");
+    assert!(!app.is_typing());
+    assert!(app
+        .status
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Six cutoffs at most"));
+}
+
+#[test]
+fn the_table_of_percentiles_keeps_the_rows_of_a_line() {
+    let mut app = store_histogram();
+    press(&mut app, KeyCode::Tab);
+    let lines = screen(&mut app, 100, 25);
+    line_with(&lines, "amount · percentiles · 12 rows · 1 empty");
+    // Eleven rows: min, p10, p25, p50, p75, p90 and max; no p5 or p1.
+    assert!(line_with(&lines, "p25 ").contains("7"));
+    assert!(!lines.iter().any(|l| l.contains("p5 ") || l.contains("p1 ")));
+    // g: min; j: p10, the 2nd (5): ten rows at or above hold 577 of 579.5.
+    keys(&mut app, "gj");
+    assert_eq!(
+        bottom_line(&mut app, 100, 25),
+        "p10   ≥ 5   10 of 11 rows with a value (90.9%) · hold 99.6% of the sum"
+    );
+    // At 100 cells the keys of the table and the next view all stay.
+    let bar = bar_at_100(&mut app);
+    for key in [
+        " j k  Line ",
+        "Enter  Keep ≥",
+        "<  Keep ≤",
+        " o  Go to row ",
+        " Tab ",
+    ] {
+        assert!(bar.contains(key), "{key}: {bar}");
+    }
+    // o goes to the row holding 5; Enter keeps the rows at or above, < at or below.
+    let key = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE);
+    assert_eq!(
+        app.plot.handle_key(&key, &app.view, app.view_version),
+        Outcome::GoToRow(3)
+    );
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.filters, [("amount".into(), ">= 5".into())]);
+    assert_eq!(app.view.height(), 10);
+    keys(&mut app, "F");
+    keys(&mut app, "p<");
+    assert_eq!(app.filter.filters, [("amount".into(), "<= 5".into())]);
+    assert_eq!(app.view.height(), 2);
+}
+
+#[test]
+fn with_a_filter_on_the_histogram_reads_all_rows_beside_these() {
+    // Closed: 2.5 10 30 50 70 90 (sum 252.5).
+    let mut app = store();
+    app.add_filter("status", "= closed").unwrap();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    let lines = screen(&mut app, 100, 25);
+    // A second strip, of all rows, and the share of all rows in the cursor's bin.
+    assert!(lines.iter().any(|l| l.starts_with("│ all ")), "{lines:?}");
+    assert!(bottom_line(&mut app, 100, 25).contains(" · all rows "));
+    let chart = app.plot.chart.as_ref().unwrap();
+    assert!(chart
+        .all
+        .as_ref()
+        .is_some_and(|a| !a.own && a.sample.sorted.len() == 11));
+    // 50 70 90: 3 of 6, p50, 210 of 252.5; all rows 5 of 11.
+    keys(&mut app, "c50");
+    press(&mut app, KeyCode::Enter);
+    let lines = screen(&mut app, 150, 30);
+    line_with(
+        &lines,
+        "≥ 50   3 of 6 rows (50.0%) · p50 · hold 83.2% of the sum   all rows: 5 of 11 (45.5%)",
+    );
+    let Outcome::Copy { text, .. } = chart_key(&mut app, 'M') else {
+        panic!("M copies");
+    };
+    assert!(
+        text.contains("| ≥ 50 | 3 | 50.0% | p50 | 83.2% | 5 | 45.5% |"),
+        "{text}"
+    );
+    // A filter on the column itself: its rows are a slice of all rows, not drawn
+    // behind them.
+    let df = app.df.clone();
+    let chart = app.plot.chart.as_mut().unwrap();
+    chart.set_all(
+        Some(&df),
+        &["status".to_string(), "amount".to_string()],
+        "all rows",
+    );
+    assert!(chart.all.as_ref().is_some_and(|a| a.own));
+    press(&mut app, KeyCode::Esc);
+    // Without a filter, nothing of all rows.
+    keys(&mut app, "F");
+    keys(&mut app, "p");
+    screen(&mut app, 100, 25);
+    assert!(app.plot.chart.as_ref().unwrap().all.is_none());
+}
+
+#[test]
+fn all_rows_are_drawn_behind_the_filtered_ones_unless_the_filter_is_on_the_column() {
+    // Cells drawn in the colour of all rows behind the bars, on a frame of the app.
+    let behind = |app: &mut App| -> usize {
+        let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::ui(frame, app, frame.area()))
+            .unwrap();
+        let theme = crate::theme::default_theme();
+        let shade = draw::mix(theme.bg, theme.info, 0.28);
+        let buf = terminal.backend().buffer();
+        buf.content().iter().filter(|c| c.bg == shade).count()
+    };
+    let mut app = store();
+    // Read as a measure whatever few values a filter leaves: a histogram each time.
+    app.info
+        .chosen
+        .insert("amount".to_string(), crate::kind::Kind::Measure);
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    assert_eq!(behind(&mut app), 0, "no filter: nothing behind");
+    press(&mut app, KeyCode::Esc);
+    app.add_filter("status", "= closed").unwrap();
+    keys(&mut app, "p");
+    assert!(behind(&mut app) > 0, "all rows behind the closed ones");
+    // On the amount itself: these rows are a slice of all rows, nothing behind.
+    press(&mut app, KeyCode::Esc);
+    app.add_filter("amount", ">= 5").unwrap();
+    keys(&mut app, "p");
+    let drawn = behind(&mut app);
+    let chart = app.plot.chart.as_ref().unwrap();
+    assert!(
+        matches!(chart.kind, Kind::Histogram { .. }),
+        "{:?}",
+        chart.kind
+    );
+    assert!(chart.all.as_ref().is_some_and(|a| a.own));
+    assert_eq!(drawn, 0);
+}
+
+#[test]
+fn a_narrow_status_line_leaves_out_whole_parts_and_keeps_the_filter_and_the_cut() {
+    // The first 12 rows of a longer result, the closed ones: 2.5 10 30 50 70 90. The
+    // median is the 3rd (30), the mean 252.5 / 6 = 42.1 (the values have one decimal).
+    let mut app = store();
+    app.partial = true;
+    app.add_filter("status", "= closed").unwrap();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let lines = screen(&mut app, w, h);
+        let status = lines[h as usize - 2].trim_end().to_string();
+        assert!(status.ends_with(" | first 12 rows only"), "{w}: {status}");
+        assert!(status.contains(" | median 30"), "{w}: {status}");
+        assert!(status.contains("status: = closed"), "{w}: {status}");
+        assert!(!status.contains('…'), "{w}: {status}");
+        // At 80 cells the mean goes, whole (`ui::fit_status` has the whole order).
+        assert_eq!(status.contains(" · mean 42.1 |"), w > 80, "{w}: {status}");
+    }
+}
+
+#[test]
+fn a_cut_result_calls_its_rows_the_first_rows_not_all_rows() {
+    // Closed: 3 of 6 at or above 50; the first 12 rows, 11 with a value: 5.
+    let mut app = store();
+    app.partial = true;
+    app.add_filter("status", "= closed").unwrap();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    let lines = screen(&mut app, 150, 30);
+    assert!(
+        lines.iter().any(|l| l.starts_with("│first ")),
+        "{}",
+        lines.join("\n")
+    );
+    let readout = bottom_line(&mut app, 150, 30);
+    assert!(readout.contains(" · first 12 rows "), "{readout}");
+    assert!(!lines.join("\n").contains("all rows"));
+    keys(&mut app, "c50");
+    press(&mut app, KeyCode::Enter);
+    let lines = screen(&mut app, 150, 30);
+    line_with(
+        &lines,
+        "≥ 50   3 of 6 rows (50.0%) · p50 · hold 83.2% of the sum   first 12 rows: 5 of 11 (45.5%)",
+    );
+    keys(&mut app, "c70");
+    press(&mut app, KeyCode::Enter);
+    let lines = screen(&mut app, 150, 30);
+    let head = line_with(&lines, "cutoff ");
+    assert!(
+        head.contains("first 12 rows at or above") && head.ends_with("of first 12 rows"),
+        "{head}"
+    );
+}
+
+#[test]
+fn the_key_bar_keeps_the_keys_of_the_bins_and_the_cutoffs_in_a_narrow_pane() {
+    let mut app = store_histogram();
+    let bar = |app: &mut App, w: u16, h: u16| screen(app, w, h)[h as usize - 1].clone();
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let b = bar(&mut app, w, h);
+        for key in [
+            " h l  Bin ",
+            " Enter  Filter ",
+            " o  Go to row ",
+            " c  Cutoff ",
+            " Esc ",
+        ] {
+            assert!(b.contains(key), "{w}: {key}: {b}");
+        }
+        assert_eq!(b.contains(" Tab  Percentiles "), w >= 100, "{w}: {b}");
+    }
+    // Two cutoffs, the last picked: j k and d come before the other views; at 80
+    // cells, going to a row gives way.
+    keys(&mut app, "c20");
+    press(&mut app, KeyCode::Enter);
+    keys(&mut app, "c100");
+    press(&mut app, KeyCode::Enter);
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let b = bar(&mut app, w, h);
+        for key in [
+            " h l  Bin ",
+            " j k  Pick ",
+            " d  Drop ",
+            " Enter  Filter ",
+            " c  Cutoff ",
+            " Esc ",
+        ] {
+            assert!(b.contains(key), "{w}: {key}: {b}");
+        }
+        assert_eq!(b.contains(" o  Go to row "), w >= 100, "{w}: {b}");
+    }
+}
+
+#[test]
+fn the_bars_keep_their_height_while_cutoffs_come_and_go() {
+    let mut app = store_histogram();
+    let axis = |app: &mut App| {
+        screen(app, 100, 25)
+            .iter()
+            .position(|l| l.contains('└'))
+            .unwrap()
+    };
+    let none = axis(&mut app);
+    keys(&mut app, "c20");
+    press(&mut app, KeyCode::Enter);
+    let one = axis(&mut app);
+    // From the first cutoff on, the room of the longest list (six and a header).
+    assert_eq!(none - one, 7);
+    for v in ["50", "100", "7"] {
+        keys(&mut app, &format!("c{v}"));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(axis(&mut app), one, "{v}");
+    }
+    keys(&mut app, "dd");
+    assert_eq!(axis(&mut app), one);
+}
+
+#[test]
+fn d_without_a_cutoff_says_there_is_none() {
+    let mut app = store_histogram();
+    keys(&mut app, "d");
+    assert_eq!(
+        app.status.as_deref(),
+        Some(" No cutoff to drop: c adds one ")
+    );
+}
+
+#[test]
+fn the_percentile_table_drops_whole_columns_in_a_narrow_pane() {
+    // With a filter, the table has the columns of all rows too: at 80 cells, whole
+    // columns go and the last header is whole.
+    let mut app = store();
+    app.add_filter("status", "= closed").unwrap();
+    column_on(&mut app, "amount");
+    keys(&mut app, "p");
+    press(&mut app, KeyCode::Tab);
+    for (w, h) in [(150, 30), (100, 25), (80, 24), (60, 24)] {
+        let lines = screen(&mut app, w, h);
+        let head = line_with(&lines, " value ");
+        let last = head.rsplit("   ").next().unwrap().trim();
+        assert!(
+            [
+                "of the sum",
+                "of rows",
+                "of all rows",
+                "all rows at or above"
+            ]
+            .contains(&last),
+            "{w}: {head}"
+        );
+        assert_eq!(
+            head.contains("all rows at or above"),
+            w >= 100,
+            "{w}: {head}"
+        );
+        assert_eq!(head.contains("of all rows"), w >= 80, "{w}: {head}");
+    }
 }

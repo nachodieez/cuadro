@@ -23,7 +23,7 @@ answers "what is in here" at a glance:
 ```
 column        kind      empty  values  shape
 order_id      id           0%   1,240  all different
-amount        measure    2.3%     611  ▁▃█▆▃▁▁▁  median 24 · p99 890
+amount        measure    2.3%     611  ▁▃█▆▃▁▁▁  median 24 (3 to 120) · mean 61.4
 status        category     0%       4  closed 57% · active 31% · paused 11%
 created_at    date         0%   1,212  ▂▃▃▅▅▆██  2026-01-02 to 2026-07-31
 ```
@@ -34,7 +34,7 @@ on the kind:
 
 | Kind | Shape |
 |---|---|
-| measure | Eight bars: how the rows spread from the smallest value to the largest; then the median and the 99th percentile |
+| measure | Eight bars: how the rows spread from the smallest value to the largest; then the median with its usual range, p10 to p90 (from ten rows), and the mean. In a narrow pane the range goes first, then the mean; a value is never cut |
 | date | Eight bars: the rows over the span; then the first and the last day |
 | category, flag | The values with their share of the rows, the most rows first, as many as fit |
 | id | `all different`, or how many values appear again (`330 repeat`) |

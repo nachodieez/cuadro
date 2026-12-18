@@ -578,6 +578,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     chart.ids = ids;
                 }
             }
+            app.chart_all_rows();
             let outcome = app.plot.handle_key(key, &app.view, app.view_version);
             plot_outcome(app, outcome);
         }

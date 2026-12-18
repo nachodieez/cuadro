@@ -11,6 +11,10 @@
 //! significant digits. A bin holds `lo <= v < hi`; the last bin of a column of
 //! fractions also holds its top edge. A whole-number column's last edge is one past
 //! its largest value, so its bins are all half open.
+//!
+//! Zero apart: on a log axis a column of zeros and values above zero gets a bin for
+//! zero alone at the left, and the log bins start at the smallest value above zero, so
+//! the zeros never hide the small values in one first bin.
 
 use super::data::Sample;
 use super::scale::{self, Scale, Step};
@@ -45,6 +49,8 @@ pub struct Bins {
     pub scale: Scale,
     /// `+` cannot make the bins any narrower (whole numbers one wide, or no room).
     pub finest: bool,
+    /// The first bin holds zero alone (a log axis over zeros and values above zero).
+    pub zero: bool,
 }
 
 /// The value at quantile `q`, interpolated between the two nearest values.
@@ -62,11 +68,7 @@ pub fn quantile(sorted: &[f64], q: f64) -> f64 {
 
 /// The value at percentile `p` (0 to 100), by nearest rank: always a value of the data.
 pub fn percentile(sorted: &[f64], p: f64) -> f64 {
-    if sorted.is_empty() {
-        return f64::NAN;
-    }
-    let rank = (p / 100.0 * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
+    crate::app::nearest_rank(sorted.len(), p / 100.0).map_or(f64::NAN, |i| sorted[i])
 }
 
 /// The automatic number of bins (see the module notes).
@@ -116,15 +118,36 @@ fn build_bins(sample: &Sample, spec: Spec) -> Bins {
     }
     let auto = auto_count(sorted, c).min(room);
     if spec.log {
+        // Zero apart: its own bin, and the log bins from the smallest value above it.
+        let zero = lo == 0.0;
+        let from = if zero {
+            sorted[sorted.partition_point(|v| *v <= 0.0)]
+        } else {
+            lo
+        };
+        let room = if zero {
+            room.saturating_sub(1).max(1)
+        } else {
+            room
+        };
+        let edges_of = |k: usize| {
+            let mut edges = log_edges(from, hi, k, integer, scale);
+            if zero {
+                edges.insert(0, 0.0);
+            }
+            edges
+        };
         let wanted = (auto as f64 * LOG_ZOOM.powi(spec.zoom)).round().max(1.0) as usize;
         let mut k = wanted.min(room);
-        let mut edges = log_edges(lo, hi, k, integer, scale);
-        while edges.len() - 1 > room && k > 1 {
+        let mut edges = edges_of(k);
+        while edges.len() - 1 > room + usize::from(zero) && k > 1 {
             k -= 1;
-            edges = log_edges(lo, hi, k, integer, scale);
+            edges = edges_of(k);
         }
-        let finest = wanted >= room || log_edges(lo, hi, k + 1, integer, scale) == edges;
-        return finish(sorted, edges, integer, scale, finest);
+        let finest = wanted >= room || edges_of(k + 1) == edges;
+        let mut bins = finish(sorted, edges, integer, scale, finest);
+        bins.zero = zero;
+        return bins;
     }
     let mut step = Step::near((hi - lo) / auto as f64, integer);
     for _ in 0..spec.zoom.max(0) {
@@ -212,6 +235,7 @@ fn finish(sorted: &[f64], edges: Vec<f64>, integer: bool, scale: Scale, finest: 
         empty: 0,
         scale,
         finest,
+        zero: false,
     }
 }
 
@@ -227,23 +251,90 @@ pub struct Readout {
     pub above_share: String,
     /// What the shares are of: `rows`, or `rows with a value`.
     pub base: &'static str,
+    /// Where the bin sits among the rows: the percentiles at its start and its end.
+    pub ranks: (String, String),
+    /// The share of all rows in the bin, while a filter is on, after their name:
+    /// `all rows 12.1%`.
+    pub all_share: Option<String>,
+    /// The share of the sum the rows at or above the bin's start hold.
+    pub held: Option<String>,
 }
 
 impl Readout {
+    #[cfg(test)]
     pub fn text(&self) -> String {
-        format!(
-            "{}   {} {} · {} of {}   at or above {}: {} · {}",
+        self.fit(usize::MAX)
+    }
+
+    /// The readout in `room` cells at most: `at or above` is written `≥` first, then
+    /// what is least needed goes, the share of the sum, then the percentiles, then the
+    /// share of all rows, then what is at or above; the bin itself always stays.
+    #[cfg(test)]
+    pub fn fit(&self, room: usize) -> String {
+        self.at_level(self.level_for(room))
+    }
+
+    /// How short the readout must be to fit `room` cells: 0 is whole, [`LEVELS`] - 1
+    /// the bin alone. A chart reads every bin at the shortest level any of them needs,
+    /// so the wording does not change from one bin to the next.
+    pub fn level_for(&self, room: usize) -> usize {
+        (0..LEVELS)
+            .find(|l| self.at_level(*l).chars().count() <= room)
+            .unwrap_or(LEVELS - 1)
+    }
+
+    /// The readout at `level` (see [`Readout::level_for`]).
+    pub fn at_level(&self, level: usize) -> String {
+        let bin = format!(
+            "{}   {} {} · {} of {}",
             self.range,
             scale::count(self.count),
             if self.count == 1 { "row" } else { "rows" },
             self.share,
             self.base,
+        );
+        let all = self
+            .all_share
+            .as_ref()
+            .map(|s| format!(" · {s}"))
+            .unwrap_or_default();
+        let ranks = if self.ranks.0 == self.ranks.1 {
+            format!(" · at {}", self.ranks.0)
+        } else {
+            format!(" · from {} to {}", self.ranks.0, self.ranks.1)
+        };
+        let above = format!(
+            "   at or above {}: {} · {}",
             self.from,
             scale::count(self.above),
-            self.above_share,
-        )
+            self.above_share
+        );
+        let short = format!(
+            "   ≥ {}: {} · {}",
+            self.from,
+            scale::count(self.above),
+            self.above_share
+        );
+        let held = self
+            .held
+            .as_ref()
+            .map(|h| format!(" · hold {h} of the sum"))
+            .unwrap_or_default();
+        let none = String::new();
+        let parts = match level {
+            0 => [&all, &ranks, &above, &held],
+            1 => [&all, &ranks, &short, &held],
+            2 => [&all, &ranks, &short, &none],
+            3 => [&all, &none, &short, &none],
+            4 => [&none, &none, &short, &none],
+            _ => return bin,
+        };
+        format!("{bin}{}{}{}{}", parts[0], parts[1], parts[2], parts[3])
     }
 }
+
+/// The levels of [`Readout::at_level`], the bin alone the last.
+pub const LEVELS: usize = 6;
 
 impl Bins {
     pub fn len(&self) -> usize {
@@ -264,6 +355,9 @@ impl Bins {
     pub fn range_label(&self, i: usize) -> String {
         let (lo, hi) = (self.edges[i], self.edges[i + 1]);
         let g = scale::exact_grouped;
+        if self.zero && i == 0 {
+            return "0".to_string();
+        }
         if self.integer {
             let top = hi - 1.0;
             return if top <= lo {
@@ -286,6 +380,7 @@ impl Bins {
     pub fn readout(&self, i: usize) -> Readout {
         let count = self.counts[i];
         let above: usize = self.counts[i..].iter().sum();
+        let below = self.total - above;
         Readout {
             range: self.range_label(i),
             count,
@@ -294,6 +389,12 @@ impl Bins {
             above,
             above_share: scale::share(above, self.total),
             base: scale::rows_base(self.empty),
+            ranks: (
+                super::ladder::rank_label(below, self.total),
+                super::ladder::rank_label(below + count, self.total),
+            ),
+            all_share: None,
+            held: None,
         }
     }
 
@@ -307,6 +408,9 @@ impl Bins {
     pub fn below_text(&self, i: usize) -> String {
         let (lo, hi) = (self.edges[i], self.edges[i + 1]);
         let g = scale::exact_grouped;
+        if self.zero && i == 0 {
+            return "at or below 0".to_string();
+        }
         if self.integer {
             return format!("at or below {}", g((hi - 1.0).max(lo)));
         }
@@ -335,7 +439,7 @@ impl Bins {
     /// Whether bin `i` holds `v`, as its filters keep it.
     pub fn holds(&self, i: usize, v: f64) -> bool {
         let (lo, hi) = (self.edges[i], self.edges[i + 1]);
-        if lo == hi {
+        if lo == hi || (self.zero && i == 0) {
             return v == lo;
         }
         v >= lo && (v < hi || (self.closed_last && self.is_last(i) && v <= hi))
@@ -345,7 +449,7 @@ impl Bins {
     /// prompt takes one operator per filter.
     pub fn bin_filters(&self, i: usize) -> Vec<String> {
         let (lo, hi) = (self.edges[i], self.edges[i + 1]);
-        if lo == hi {
+        if lo == hi || (self.zero && i == 0) {
             return vec![format!("= {}", scale::exact(lo))];
         }
         vec![self.above_filter(i), self.below_filter(i)]
@@ -358,6 +462,9 @@ impl Bins {
 
     /// The rows below the end of bin `i`, the bin included.
     pub fn below_filter(&self, i: usize) -> String {
+        if self.zero && i == 0 {
+            return "<= 0".to_string();
+        }
         let op = if self.closed_last && self.is_last(i) {
             "<="
         } else {
@@ -371,7 +478,12 @@ impl Bins {
     pub fn position(&self, v: f64) -> f64 {
         let i = self.bin_of(v);
         let (lo, hi) = (self.edges[i], self.edges[i + 1]);
-        if hi <= lo {
+        // A value between 0 and the first bin above zero (a mean) is at the zero bar's
+        // right edge, inside it; 0 itself at its middle.
+        if self.zero && i == 0 && v > 0.0 {
+            return 1.0 - 1e-9;
+        }
+        if hi <= lo || (self.zero && i == 0) {
             return i as f64 + 0.5;
         }
         let f = if self.integer {
@@ -468,6 +580,7 @@ mod tests {
             empty: 0,
             scale: Scale::linear(),
             finest: false,
+            zero: false,
         };
         assert_eq!(whole.running(0), "60.0% of rows (6) are at or below 9");
         assert_eq!(whole.running(1), "90.0% of rows (9) are at or below 49");
@@ -499,7 +612,7 @@ mod tests {
         assert!(fractions
             .readout(0)
             .text()
-            .contains("6 rows · 60.0% of rows   "));
+            .contains("6 rows · 60.0% of rows · from p0 to p60   "));
     }
 
     #[test]
@@ -606,10 +719,30 @@ mod tests {
         assert_eq!(r.range, "2");
         assert_eq!((r.count, r.share.as_str()), (2, "40.0%"));
         assert_eq!((r.above, r.above_share.as_str()), (4, "80.0%"));
+        // One row of five is below 2, three are up to the bin's end: p20 to p60.
         assert_eq!(
             r.text(),
-            "2   2 rows · 40.0% of rows   at or above 2: 4 · 80.0%"
+            "2   2 rows · 40.0% of rows · from p20 to p60   at or above 2: 4 · 80.0%"
         );
+        // With all rows and the share of the sum, in less room: `≥` first, then the
+        // share of the sum goes, then the percentiles, then all rows.
+        let r = Readout {
+            all_share: Some("all rows 10.0%".into()),
+            held: Some("97.0%".into()),
+            ..r
+        };
+        let full = "2   2 rows · 40.0% of rows · all rows 10.0% · from p20 to p60   \
+                    at or above 2: 4 · 80.0% · hold 97.0% of the sum";
+        assert_eq!(r.fit(200), full);
+        assert_eq!(
+            r.fit(80),
+            "2   2 rows · 40.0% of rows · all rows 10.0% · from p20 to p60   ≥ 2: 4 · 80.0%"
+        );
+        assert_eq!(
+            r.fit(60),
+            "2   2 rows · 40.0% of rows · all rows 10.0%   ≥ 2: 4 · 80.0%"
+        );
+        assert_eq!(r.fit(10), "2   2 rows · 40.0% of rows");
         let f = build(&sample_of(&[0.5, 1.2, 2.6, 3.9], false), spec(false));
         let last = f.len() - 1;
         assert!(f.range_label(last).ends_with(']'));
@@ -626,6 +759,38 @@ mod tests {
         assert!(b.bin_filters(last)[1].starts_with("<= "));
         assert!(b.below_filter(last).starts_with("<= "));
         assert!(b.above_filter(last).starts_with(">= "));
+    }
+
+    #[test]
+    fn on_a_log_axis_zero_is_a_bin_of_its_own() {
+        // 40 zeros, then 0.3 to 300: zero alone at the left, the log bins from 0.3.
+        let mut values = vec![0.0; 40];
+        values.extend((1..=60).map(|i| 0.3 * 1.12f64.powi(i)));
+        let s = sample_of(&values, false);
+        let b = build(&s, spec(true));
+        check_counts(&s, &b);
+        assert!(b.zero);
+        assert_eq!(b.counts[0], 40);
+        assert_eq!(b.range_label(0), "0");
+        assert_eq!(b.bin_filters(0), vec!["= 0"]);
+        assert_eq!(b.below_filter(0), "<= 0");
+        assert_eq!(b.below_text(0), "at or below 0");
+        assert!(b.edges[1] > 0.0 && b.edges[1] <= s.sorted[40]);
+        assert!(b.holds(0, 0.0) && !b.holds(0, 0.1));
+        // 0 sits in the middle of its bar; a value between 0 and the first bin above
+        // zero (a mean, a cutoff) at the bar's right edge, not on top of 0.
+        assert_eq!(b.position(0.0), 0.5);
+        let edge = b.position(b.edges[1] / 2.0);
+        assert!(edge > 0.99 && edge < 1.0, "{edge}");
+        assert!(b.position(b.edges[1]) >= 1.0);
+        // Whole numbers too; and never on a linear axis or with a value below zero.
+        let mut whole = vec![0.0; 10];
+        whole.extend((3..200).map(f64::from));
+        let w = build(&sample_of(&whole, true), spec(true));
+        assert!(w.zero && w.counts[0] == 10 && w.range_label(0) == "0");
+        assert!(!build(&s, spec(false)).zero);
+        values.push(-5.0);
+        assert!(!build(&sample_of(&values, false), spec(true)).zero);
     }
 
     #[test]

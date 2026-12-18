@@ -933,6 +933,7 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Constraint::Length(1),
     ])
     .split(area);
+    app.chart_all_rows();
     let Some(mut chart) = app.plot.chart.take() else {
         return;
     };
@@ -944,34 +945,35 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         app.view_version,
     );
     let base = Style::default().bg(theme.bg_alt);
-    let mut spans = vec![Span::styled(chart.status(), base.fg(theme.fg_dim))];
-    if let Some(filters) = filters_text(app) {
-        spans.push(Span::styled(" | ", base.fg(theme.border_idle)));
-        spans.push(Span::styled(filters, base.fg(theme.info)));
+    let dim = base.fg(theme.fg_dim);
+    let mut parts: Vec<(Span, u8)> = chart
+        .status()
+        .into_iter()
+        .map(|(text, rank)| (Span::styled(text, dim), rank))
+        .collect();
+    let filters = filters_text(app);
+    if let Some(filters) = &filters {
+        let body = filters.strip_prefix("Filter ").unwrap_or(filters);
+        parts.push((Span::styled(" | ", base.fg(theme.border_idle)), 0));
+        parts.push((
+            Span::styled("Filter ", base.fg(theme.info)),
+            STATUS_FILTER_LABEL,
+        ));
+        parts.push((Span::styled(body.to_string(), base.fg(theme.info)), 0));
     }
-    // A cut result says so last, as on the table's status line, and is never cut away:
-    // the parts before it are shortened instead.
+    // A cut result says so last, as on the table's status line, and is never cut away.
     if app.partial {
         let rows = crate::app::group_digits(&app.df.height().to_string());
-        let cut = format!("first {rows} rows only");
-        let mut room =
-            (chunks[1].width as usize).saturating_sub(3 + Span::raw(cut.as_str()).width());
-        let mut kept = Vec::new();
-        for mut span in spans {
-            let w = span.width();
-            if w > room {
-                let keep = room.saturating_sub(1);
-                span.content = (span.content.chars().take(keep).collect::<String>() + "…").into();
-                kept.push(span);
-                break;
-            }
-            room -= w;
-            kept.push(span);
-        }
-        spans = kept;
-        spans.push(Span::styled(" | ", base.fg(theme.border_idle)));
-        spans.push(Span::styled(cut, base.fg(theme.warn)));
+        parts.push((Span::styled(" | ", base.fg(theme.border_idle)), 0));
+        parts.push((
+            Span::styled(format!("first {rows} rows only"), base.fg(theme.warn)),
+            0,
+        ));
     }
+    let filters_at = filters
+        .as_ref()
+        .map(|_| parts.len() - 1 - if app.partial { 2 } else { 0 });
+    let spans = fit_status(parts, filters_at, chunks[1].width as usize);
     // Styled like the table's status line, so it keeps its shape when the chart opens.
     frame.render_widget(Paragraph::new(Line::from(spans).style(base)), chunks[1]);
     app.plot.chart = Some(chart);
@@ -979,6 +981,39 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Paragraph::new(shortcut_bar(app, theme, chunks[2].width)),
         chunks[2],
     );
+}
+
+/// The rank of the `Filter ` label in a chart's status line: it goes after the mean
+/// and the range, before the count of bins.
+const STATUS_FILTER_LABEL: u8 = 4;
+
+/// The status line of a chart in `room` cells: the parts of the lowest rank are left
+/// out first, so no number is cut (rank 0 is never left out). Still too long, the
+/// filters (the part at `filters`) lose their end, and nothing else is cut.
+fn fit_status(
+    mut parts: Vec<(Span<'static>, u8)>,
+    mut filters: Option<usize>,
+    room: usize,
+) -> Vec<Span<'static>> {
+    let total = |parts: &[(Span, u8)]| parts.iter().map(|(s, _)| s.width()).sum::<usize>();
+    while total(&parts) > room {
+        let Some(lowest) = (0..parts.len())
+            .filter(|i| parts[*i].1 > 0)
+            .min_by_key(|i| parts[*i].1)
+        else {
+            break;
+        };
+        parts.remove(lowest);
+        // The filters are after the part left out: one place nearer the start.
+        filters = filters.map(|f| if f > lowest { f - 1 } else { f });
+    }
+    let over = total(&parts).saturating_sub(room);
+    if let Some(f) = filters.filter(|_| over > 0) {
+        let span = &mut parts[f].0;
+        let keep = span.width().saturating_sub(over + 1);
+        span.content = (span.content.chars().take(keep).collect::<String>() + "…").into();
+    }
+    parts.into_iter().map(|(s, _)| s).collect()
 }
 
 /// The column the filter being typed applies to.
@@ -1297,8 +1332,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Enter", "Keep the bin, bar, value, cell or time"),
         key("", "  scatter: go to the point's row"),
         key("o", "Go to a row of it"),
-        key("Tab", "Another view: histogram → running total"),
-        key("", "  → share curve · boxes → histograms"),
+        key("Tab", "Another view: histogram → percentiles"),
+        key("", "  → share curve → running total · boxes → histograms"),
         key("", "  · lines → shares · times → weekday × hour"),
         key("", "  · bars → values by rows · grid → shares"),
         key("", "  · scatter → the median in ranges"),
@@ -1309,6 +1344,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("m", "Bars, grid: rows, sum, mean, median"),
         key("s", "Bars: sort by the measure"),
         key("> / <", "Keep the rows from / up to the bin"),
+        key("c", "Histogram: add a cutoff (typed, or at the bin)"),
+        key("", "  it reads rows, percentile, share of the sum"),
+        key("j / k  d", "Histogram: pick a cutoff · drop it"),
+        key("", "  under the axis: the strip of p25–p75 █, p10–p90 ▒,"),
+        key("", "  p1–p99 ░, rows beyond ·, median │, mean ◆"),
         key("+ / -", "More / fewer bins · time: the step"),
         key("h j k l", "Scatter: the next point · grid: the next cell"),
         key("V", "Scatter: a box to keep, grown with h j k l"),
@@ -1386,6 +1426,7 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("e", "Info box: the facts of the column for its kind"),
         key("", "  id, measure, category, flag, date; t switches it"),
         key("", "  j/k a line, Enter acts on it (go to, keep rows)"),
+        key("", "  h/l pick a value on a line of several; Tab a column"),
         key("", "  y copies a value, M the box; with a filter: all rows"),
         key("?", "Toggle this help"),
         key("q", "Quit"),
@@ -2135,5 +2176,67 @@ mod cell_layout_tests {
         assert_eq!(fit_text("abcdefg", 6), "abcde…");
         assert_eq!(fit_text("añb", 2), "a…");
         assert_eq!(fit_text("abc", 0), "…");
+    }
+}
+
+#[cfg(test)]
+mod chart_status_tests {
+    use super::*;
+
+    fn fitted(parts: &[(&str, u8)], filters: Option<usize>, room: usize) -> String {
+        let parts = parts
+            .iter()
+            .map(|(t, r)| (Span::raw(t.to_string()), *r))
+            .collect();
+        fit_status(parts, filters, room)
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_chart_status_line_too_long_leaves_out_whole_parts_and_never_cuts_a_number() {
+        use crate::plot::measure::{
+            STATUS_BINS, STATUS_MEAN, STATUS_MEDIAN, STATUS_RANGE, STATUS_WHY_LOG,
+        };
+        let parts = [
+            (" Histogram", 0),
+            (" · 18 bins", STATUS_BINS),
+            (" · log X", 0),
+            (" (max 289 × median)", STATUS_WHY_LOG),
+            (" | median 5.07", STATUS_MEDIAN),
+            (" (p10 0 · p90 116.08)", STATUS_RANGE),
+            (" · mean 51.69", STATUS_MEAN),
+            (" | ", 0),
+            ("Filter ", STATUS_FILTER_LABEL),
+            ("status: = paid", 0),
+            (" | ", 0),
+            ("first 3,000 rows only", 0),
+        ];
+        let at = |room| fitted(&parts, Some(9), room);
+        // 143 cells: whole at 150.
+        assert_eq!(
+            at(150),
+            " Histogram · 18 bins · log X (max 289 × median) | median 5.07 (p10 0 · p90 \
+             116.08) · mean 51.69 | Filter status: = paid | first 3,000 rows only"
+        );
+        // 100: why the log, the range, then the mean go.
+        assert_eq!(
+            at(100),
+            " Histogram · 18 bins · log X | median 5.07 | Filter status: = paid | first 3,000 \
+             rows only"
+        );
+        // 80: the word Filter, then the count of bins.
+        assert_eq!(
+            at(80),
+            " Histogram · log X | median 5.07 | status: = paid | first 3,000 rows only"
+        );
+        // 60: the median too; the filters and the cut stay.
+        assert_eq!(
+            at(60),
+            " Histogram · log X | status: = paid | first 3,000 rows only"
+        );
+        // Last of all, the filters lose their end.
+        assert_eq!(at(50), " Histogram · log X | stat… | first 3,000 rows only");
     }
 }

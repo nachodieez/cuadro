@@ -77,13 +77,46 @@ values are spread: one bar per range of values (a bin), as tall as the rows in i
 
 - The title names the column, the rows, and how many cells are empty or zero. Empty
   cells are not drawn.
-- Under the bars, ▲ marks the median (p50), p90 and p99. The status line gives their
-  values.
+- Under the axis, a strip shows where the rows lie (see below). The status line names
+  its numbers: `median 6.53 (p10 0 · p90 100) · mean 54.93`. A value is written the same
+  way on every screen: a whole number without `.0`, and the mean with the decimals the
+  values have (none from 100 up on whole numbers).
+- In a narrow pane the status line leaves out whole parts, never a number cut: first
+  why the scale is a log scale, then p10 and p90, the mean, the word `Filter` and the
+  count of bins. The filters and `first N rows only` stay.
 - The bottom line of the chart reads the bin under the cursor: its range, its rows
-  and their share, and the rows at or above it.
+  and their share, where it sits among the rows (`from p86 to p90`), and the rows at or
+  above it with the share of the sum they hold. In a narrow pane, `at or above` becomes
+  `≥` first, then the share of the sum and the percentiles are left out.
+- When the largest value is fifty times the median or more, the chart opens on a log
+  scale and the status line says why: `log X (max 1,521 × median)`. <kbd>x</kbd> goes
+  back to a straight scale, and the chart opens again as you left it.
+- On a log scale a column of zeros and values above zero has a bar for 0 alone at the
+  left; the bins after it start at the smallest value above zero. A mean or a cutoff
+  between 0 and that value is drawn at the right edge of the bar of 0.
 - The shares of the histogram, its running total, its share curve and their tables
   are of the rows with a value. When some cells are empty, they say so:
   `74.0% of rows with a value`.
+
+### The strip
+
+```text
+         ███████████████████████│██████████████▒▒▒◆▒▒▒▒▒▒░░░░░░░░░░░░░░░░░········  · ·   ·     ·
+```
+
+One line under the axis labels, drawn on the same scale as the bars:
+
+| Mark | Is |
+|---|---|
+| `█` | The middle half of the rows: p25 to p75 |
+| `▒` | p10 to p90, from ten rows |
+| `░` | p1 to p99, from 1,000 rows |
+| `·` | A row beyond the outer band: odd values at either end show one by one |
+| `│` | The median |
+| `◆` | The mean |
+| `◂` `▸` | Rows go on past this end of the axis |
+
+It is a drawing, so nothing on it overlaps, and it shows both ends.
 
 | Key | Does |
 |---|---|
@@ -96,26 +129,102 @@ values are spread: one bar per range of values (a bin), as tall as the rows in i
 | <kbd>x</kbd> | Log scale along the bottom |
 | <kbd>y</kbd> | Log scale up the side |
 | <kbd>+</kbd> / <kbd>-</kbd> | More / fewer bins |
-| <kbd>Tab</kbd> | The running total, then the share curve, then back |
+| <kbd>c</kbd> | Add a cutoff (see below) |
+| <kbd>Tab</kbd> | The table of percentiles, then the share curve, then the running total, then back |
 
 A bin is two filters, such as `>= 100` and `< 200`.
 
-### Running total
+### Cutoffs
 
-<kbd>Tab</kbd> in a histogram draws the same bins as a running total: each bar is the
-share of rows at or below it, from 0% to 100%. The bottom line reads the bin under
-the cursor:
+<kbd>c</kbd> asks for a value; type it and press <kbd>Enter</kbd> (<kbd>Enter</kbd>
+alone takes the value where the cursor's bin starts). The chart draws a dashed line
+there and reads it under the strip:
 
 ```text
-92.0% of rows (11,408) are at or below 50
+≥ 500   50 of 2,937 rows with a value (1.7%) · p98.2 · hold 40.2% of the sum
 ```
 
-With empty cells in the column, it reads
-`88.6% of the rows with a value (2,521) are below 100`.
+`p98.2` is where the cutoff sits among the rows: 98.2% of them are below it. Press
+<kbd>c</kbd> again to add another, up to six. With two or more, the chart lists them,
+a sweep of cutoffs:
 
-A column of whole numbers reads "at or below 49"; a bin of fractions, which stops
-just before its end, reads "below 50". <kbd>Enter</kbd> keeps those rows (`< 50`).
-The other keys are the histogram's.
+```text
+cutoff   rows at or above   of rows with a value   percentile   of the sum
+≥ 20                  196                  33.5%          p66        96.3%
+≥ 100                  94                  16.1%          p84        84.8%
+≥ 500                  17                   2.9%          p97        54.1%
+```
+
+The cutoff just added is picked: its line is marked and <kbd>Enter</kbd> keeps its
+rows. <kbd>h</kbd> or <kbd>l</kbd> gives <kbd>Enter</kbd> back to the bins. From the
+first cutoff on, the cutoffs take the room of the longest list (six and a header) under
+the strip, so the bars keep their height while cutoffs come and go. <kbd>d</kbd> with no
+cutoff says there is none.
+
+| Key | Does |
+|---|---|
+| <kbd>c</kbd> | Add a cutoff; <kbd>Esc</kbd> gives up |
+| <kbd>j</kbd> / <kbd>k</kbd> | Pick the next / previous cutoff |
+| <kbd>Enter</kbd> or <kbd>&gt;</kbd> | Keep the rows at or above the cutoff picked (`>= 500`) |
+| <kbd>&lt;</kbd> | Keep the rows below it (`< 500`) |
+| <kbd>o</kbd> | Go to the first row at or above it |
+| <kbd>d</kbd> | Drop the cutoff picked |
+| <kbd>M</kbd> | Copy the list as a Markdown table |
+
+The cutoffs stay with the chart: close it, filter, and open it again to read the same
+cutoffs on other rows.
+
+### With a filter on
+
+While a filter leaves fewer rows than the table has, the histogram compares them with
+every row:
+
+- The bars of all rows are drawn behind, in a dim colour, each set of bars as a share of
+  its own rows, so a group that is 2% of the rows is not flat. The side then reads
+  shares. When the filter is on the drawn column itself, its rows are a slice of all
+  rows by their values, and only they are drawn.
+- A second strip, marked `all`, shows all rows, so the two medians can be compared at a
+  glance. On a result cut at a row limit, all rows are the first rows: the strip is
+  marked `first`, and the readout, the cutoffs and the tables say `first 3,000 rows`.
+- The bottom line gives the bin's share of all rows: `all rows 12.1%`.
+- Each cutoff reads all rows too: `≥ 500   17 of 585 rows (2.9%) · p97 · hold 54.1% of
+  the sum   all rows: 50 of 2,937 (1.7%)`, and the list of cutoffs gets two columns
+  for them.
+
+### Percentiles
+
+<kbd>Tab</kbd> in a histogram lists the percentiles of the column, with the rows at or above
+each and the share of the sum they hold:
+
+```text
+        value   rows at or above   of rows with a value   of the sum
+min         0              2,937                   100%         100%
+p1          0              2,937                   100%         100%
+p5          0              2,937                   100%         100%
+p10         0              2,937                   100%         100%
+p25         0              2,937                   100%         100%
+p50      6.53              1,469                  50.0%        99.1%
+p75     36.12                735                  25.0%        91.2%
+p90       100                410                  14.0%        78.8%
+p95    205.35                147                   5.0%        59.1%
+p99    770.71                 30                   1.0%        32.7%
+max   9,931.6                  1                  <0.1%         6.2%
+```
+
+A percentile at a tail is listed only when ten rows or more lie beyond it: p1 and p99
+from 1,000 rows, p0.1 and p99.9 from 10,000, p5 and p95 from 200, p10 and p90 from ten.
+With a filter on, two more columns give all rows at or above each value. In a narrow
+pane whole columns are left out, never a number cut: all rows at or above, then the
+share of all rows, then the share of the sum. The bottom line reads the line under the
+cursor in a sentence.
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Next / previous line, first / last |
+| <kbd>Enter</kbd> or <kbd>&gt;</kbd> | Keep the rows at or above the value |
+| <kbd>&lt;</kbd> | Keep the rows at or below it |
+| <kbd>o</kbd> | Go to a row that holds it |
+| <kbd>M</kbd> | Copy the table as Markdown |
 
 ### Share curve
 
@@ -140,8 +249,25 @@ than the one you asked for.
 | <kbd>o</kbd> | Go to the first row at or above the cut |
 
 The curve needs a sum above zero and no value below zero; otherwise it says so. Empty
-cells are left out, and the title says how many there are. <kbd>Tab</kbd> goes back to
-the histogram, on the bin that holds the cut.
+cells are left out, and the title says how many there are. <kbd>Tab</kbd> goes on to
+the running total, on the bin that holds the cut.
+
+### Running total
+
+<kbd>Tab</kbd> once more draws the same bins as a running total: each bar is the
+share of rows at or below it, from 0% to 100%. The bottom line reads the bin under
+the cursor:
+
+```text
+92.0% of rows (11,408) are at or below 50
+```
+
+With empty cells in the column, it reads
+`88.6% of the rows with a value (2,521) are below 100`.
+
+A column of whole numbers reads "at or below 49"; a bin of fractions, which stops
+just before its end, reads "below 50". <kbd>Enter</kbd> keeps those rows (`< 50`).
+The other keys are the histogram's. <kbd>Tab</kbd> goes back to the histogram.
 
 ### How the bins are chosen
 
@@ -436,7 +562,8 @@ code block in a note or a message.
 
 | Chart | The table |
 |---|---|
-| Histogram | Each bin with its rows and share of rows; the running total adds the rows and share so far |
+| Histogram | Each bin with its rows and share of rows; the running total adds the rows and share so far. With a cutoff picked, the list of cutoffs |
+| Percentiles | Each percentile with its value, the rows at or above it, their share and their share of the sum (and of all rows, with a filter on) |
 | Share curve | The shares of rows of the digit keys, each with its rows, its share, the cut and its share of the sum |
 | Bars | Each bar with its rows, share and measure (and share of the sum) |
 | Values by rows | Each line with its values, their share, their rows and the share of rows |

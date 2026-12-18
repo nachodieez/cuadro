@@ -100,11 +100,12 @@ fn a_long_tail_is_spread_over_the_log() {
 }
 
 #[test]
-fn a_measure_line_has_its_bars_its_median_and_its_p99() {
+fn a_measure_line_has_its_bars_its_median_and_its_mean() {
     let s = Series::new("amount".into(), &[5i64, 1200, 1200, 30, 7]);
     let g = glance(&s, Kind::Measure);
     assert_eq!(g.distinct, 4);
-    // Sorted 5 7 30 1200 1200: the median is the 3rd (rank ⌈2.5⌉), p99 the 5th (⌈4.95⌉).
+    // Sorted 5 7 30 1200 1200: the median is the 3rd (rank ⌈2.5⌉). Five rows are too
+    // few for p10 and p90. The mean is 2442 / 5 = 488.4.
     let Shape::Bars(bars, words) = &g.shape else {
         panic!("{:?}", g.shape)
     };
@@ -113,15 +114,56 @@ fn a_measure_line_has_its_bars_its_median_and_its_p99() {
         &vec![
             Part::Word("median ".to_string()),
             Part::Value("30".to_string()),
-            Part::Word(" · p99 ".to_string()),
-            Part::Value("1,200".to_string()),
+            Part::Spare(2),
+            Part::Word(" · mean ".to_string()),
+            // Whole numbers: the mean of three digits has no decimals.
+            Part::Value("488".to_string()),
         ]
     );
     // Over the values, 5, 7 and 30 fill the first range of 5..1200 and 1200 the last:
     // six bars empty. Over ln(1 + v) (1.79 to 7.09, ranges 0.66 wide): 5 and 7 in the
     // first, 30 (3.43) in the third, 1200 twice in the last: five empty, so the log.
     assert_eq!(bars, &[8, 0, 4, 0, 0, 0, 0, 8]);
-    assert_eq!(text(&fit(&g.shape, 40)), "█ ▄    █  median 30 · p99 1,200");
+    assert_eq!(text(&fit(&g.shape, 40)), "█ ▄    █  median 30 · mean 488");
+}
+
+#[test]
+fn from_ten_rows_a_measure_line_gives_the_usual_range_p10_to_p90() {
+    // 0 to 19: the median is the 10th (9), p10 the 2nd (1), p90 the 18th (17); the
+    // mean 190 / 20 = 9.5.
+    let s = Series::new("n".into(), (0..20i64).collect::<Vec<_>>());
+    let g = glance(&s, Kind::Measure);
+    assert_eq!(
+        text(&fit(&g.shape, 60))
+            .trim_start_matches(|c: char| c != ' ')
+            .trim(),
+        "median 9 (1 to 17) · mean 9.5"
+    );
+}
+
+#[test]
+fn a_narrow_measure_line_drops_the_range_then_the_mean_and_never_cuts_a_value() {
+    // 0.0, 0.5, … 9.5: median 4.5, p10 0.5, p90 8.5, mean 4.75.
+    let s = Series::new(
+        "n".into(),
+        (0..20).map(|i| f64::from(i) / 2.0).collect::<Vec<_>>(),
+    );
+    let g = glance(&s, Kind::Measure);
+    let words = |room: usize| {
+        text(&fit(&g.shape, room))
+            .trim_start_matches(|c: char| c != ' ')
+            .trim()
+            .to_string()
+    };
+    // The bars and two spaces take ten cells.
+    let full = "median 4.5 (0.5 to 8.5) · mean 4.75";
+    let need = full.chars().count();
+    assert_eq!(words(10 + need), full);
+    assert_eq!(words(10 + need - 1), "median 4.5 · mean 4.75");
+    assert_eq!(words(10 + 22), "median 4.5 · mean 4.75");
+    assert_eq!(words(10 + 21), "median 4.5");
+    assert_eq!(words(10 + 10), "median 4.5");
+    assert_eq!(words(10 + 9), "");
 }
 
 #[test]
@@ -211,7 +253,7 @@ fn a_map_line_counts_its_keys_and_other_says_nothing() {
 }
 
 #[test]
-fn bars_are_left_out_when_they_do_not_fit_and_words_are_cut() {
+fn bars_are_left_out_when_they_do_not_fit_and_their_words_are_never_cut() {
     let shape = Shape::Bars(
         [8; BARS],
         vec![
@@ -221,7 +263,9 @@ fn bars_are_left_out_when_they_do_not_fit_and_words_are_cut() {
     );
     assert!(fit(&shape, 7).is_empty());
     assert_eq!(text(&fit(&shape, 8)), "████████");
-    assert_eq!(text(&fit(&shape, 14)), "████████  med…");
+    // No room for `median 24` whole: the bars alone, never a cut word or value.
+    assert_eq!(text(&fit(&shape, 14)), "████████");
+    assert_eq!(text(&fit(&shape, 19)), "████████  median 24");
 }
 
 #[test]
@@ -305,12 +349,12 @@ fn an_unread_line_says_so_and_the_shape_keeps_its_widest_room() {
     let s = screen(&mut app, 140, 20);
     assert!(s.contains("order_id            …        "), "{s}");
     // The widest shape is kept while lines are unread, so the box does not grow later:
-    // 1 + 8 (order_id) + 10 (room for a mark) + 2 + 8 + 2 + 5 + 2 + 6 + 2 + 48 + 1 = 95
+    // 1 + 8 (order_id) + 10 (room for a mark) + 2 + 8 + 2 + 5 + 2 + 6 + 2 + 64 + 1 = 111
     // inside the borders.
     let top = s.lines().find(|l| l.contains("Columns · 4 rows")).unwrap();
     let from = top.chars().position(|c| c == '╭').unwrap();
     let to = top.chars().position(|c| c == '╮').unwrap();
-    assert_eq!(to - from + 1, 97, "{top}");
+    assert_eq!(to - from + 1, 113, "{top}");
 }
 
 #[test]

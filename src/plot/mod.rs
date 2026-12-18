@@ -27,6 +27,8 @@ pub mod data;
 pub mod draw;
 pub mod grid;
 pub mod hist;
+pub mod ladder;
+pub(crate) mod measure;
 pub mod scale;
 pub mod scatter;
 pub mod table;
@@ -216,6 +218,13 @@ pub struct Kept {
     /// The kind of the column when `p` opened the chart: a chart left under another
     /// kind (before `t`) does not come back in its place.
     pub as_kind: Option<crate::kind::Kind>,
+    /// The histogram's cutoffs (`c`), smallest first.
+    pub cutoffs: Vec<f64>,
+    /// The line of the table of percentiles the cursor was on.
+    pub rung: Option<usize>,
+    /// The histogram chose the log scale itself (how many times the median the largest
+    /// value is): said in the status line until `x`, also when it opens again.
+    pub auto_log: Option<f64>,
 }
 
 /// The open chart and how every chart was last left. Lives in `App::plot`.
@@ -468,7 +477,43 @@ pub struct Chart {
     /// The box being drawn over the scatter: the cell it started at and the cell it
     /// has grown to.
     boxsel: Option<((u16, u16), (u16, u16))>,
+    /// The histogram's cutoffs (`c`), smallest first, and the one `j` / `k` picked.
+    cutoffs: Vec<f64>,
+    cut_at: Option<usize>,
+    /// The value of a cutoff being typed after `c`.
+    asking: Option<String>,
+    /// The line of the table of percentiles under the cursor: an index into
+    /// [`ladder::RUNGS`].
+    rung: usize,
+    /// The running sums of the sample, for shares of the sum (`None` inside: none).
+    sums: Option<Option<Vec<f64>>>,
+    /// Every row of the table while a filter leaves fewer, set by the caller.
+    all: Option<AllRows>,
+    /// The chart chose the log scale itself, for a long tail: the status line says so.
+    auto_log: Option<f64>,
 }
+
+/// The histogram's column over every row of the table, beside the filtered rows.
+pub struct AllRows {
+    pub col: String,
+    pub sample: data::Sample,
+    pub sums: Option<Vec<f64>>,
+    /// A filter is on this column itself: its rows are a slice of all rows by their
+    /// values, so the histogram does not draw all rows behind them.
+    pub own: bool,
+    /// What they are called: `all rows`, or `first 3,000 rows` of a cut result.
+    pub name: String,
+}
+
+/// The most cutoffs a histogram lists.
+const MAX_CUTOFFS: usize = 6;
+/// The lines the cutoffs take under a histogram: the longest list and its header.
+const CUTOFF_LINES: u16 = MAX_CUTOFFS as u16 + 1;
+/// The fewest lines of bars a histogram keeps beside its cutoffs.
+const MIN_BARS: u16 = 6;
+/// The largest value from this many times the median up opens the histogram on a log
+/// scale.
+const LONG_TAIL: f64 = 50.0;
 
 /// The smallest and the largest of some values.
 type Span = (f64, f64);
@@ -543,6 +588,13 @@ impl Chart {
             rank: None,
             boxsel: None,
             ids: Vec::new(),
+            cutoffs: kept.cutoffs,
+            cut_at: None,
+            asking: None,
+            rung: kept.rung.unwrap_or(6),
+            sums: None,
+            all: None,
+            auto_log: kept.auto_log,
         }
     }
 
@@ -563,6 +615,9 @@ impl Chart {
             seen: true,
             by: self.asked_by.clone(),
             as_kind: self.as_kind,
+            cutoffs: self.cutoffs.clone(),
+            rung: Some(self.rung),
+            auto_log: self.auto_log,
         }
     }
 
@@ -588,7 +643,7 @@ impl Chart {
                 "Share of the column",
                 "Share of all",
             ],
-            Kind::Histogram { .. } => &["Histogram", "Running total", "Share curve"],
+            Kind::Histogram { .. } => &["Histogram", "Percentiles", "Share curve", "Running total"],
             Kind::Timeline {
                 value: None,
                 by: Some(_),
@@ -617,7 +672,7 @@ impl Chart {
 
     /// The list `v` or `m` opened has the keys and is being typed into.
     pub fn is_typing(&self) -> bool {
-        self.picker.as_ref().is_some_and(|p| p.typing)
+        self.picker.as_ref().is_some_and(|p| p.typing) || self.asking.is_some()
     }
 
     /// Read the view again if it changed since the data was taken.
@@ -634,6 +689,7 @@ impl Chart {
         self.ranges = None;
         self.rank = None;
         self.boxsel = None;
+        self.sums = None;
         self.data = Some(match &self.kind {
             Kind::Histogram { col } => data::sample(view, col).map(Data::Sample),
             Kind::Scatter { x, y } => data::points(view, x, y).map(Data::Points),
@@ -654,6 +710,13 @@ impl Chart {
         {
             if bars::once_share(&b.counts) >= ONCE_SHARE {
                 self.view = 1;
+            }
+        }
+        // A histogram opened for the first time on a long tail opens on a log scale.
+        if let (false, Some(Ok(Data::Sample(s)))) = (self.seen, &self.data) {
+            if let Some(times) = long_tail(&s.sorted) {
+                self.log_x = true;
+                self.auto_log = Some(times);
             }
         }
         self.seen = true;
@@ -774,6 +837,18 @@ impl Chart {
                     self.anchor = edge;
                 }
             }
+            // The table opens on the first percentile at or above the cursor's bin.
+            Kind::Histogram { .. } if self.on("Percentiles") => {
+                let from = self.anchor.unwrap_or(f64::NEG_INFINITY);
+                let rungs = self.rungs();
+                let first = rungs
+                    .iter()
+                    .copied()
+                    .find(|r| self.rung_value_at(*r).is_some_and(|v| v >= from));
+                if let Some(r) = first.or(rungs.last().copied()) {
+                    self.rung = r;
+                }
+            }
             Kind::Histogram { .. } if !self.on("Share curve") => {
                 if let Some(anchor) = self.anchor {
                     if let Some(at) = self.bins().map(|b| b.bin_of(anchor)) {
@@ -888,6 +963,9 @@ impl Chart {
         if self.boxsel.is_some() {
             return self.box_key(key);
         }
+        if self.asking.is_some() {
+            return self.ask_key(key);
+        }
         match key.code {
             KeyCode::Esc if self.back.is_some() => {
                 self.request = Some(Request::Back);
@@ -912,13 +990,15 @@ impl Chart {
                 if matches!(
                     self.kind,
                     Kind::Timeline { .. } | Kind::Bars { .. } | Kind::Grid { .. }
-                ) || self.on("Share curve") =>
+                ) || self.on("Share curve")
+                    || self.on("Percentiles") =>
             {
                 Outcome::Stay
             }
             KeyCode::Char('x') => {
                 self.log_x = !self.log_x;
                 self.zoom = 0;
+                self.auto_log = None;
                 Outcome::Stay
             }
             // Bars and boxes have no scale up the side; shares and the grid neither.
@@ -928,6 +1008,7 @@ impl Chart {
                     Kind::Bars { .. } | Kind::Boxes { .. } | Kind::Grid { .. }
                 ) || self.on("Running total")
                     || self.on("Share curve")
+                    || self.on("Percentiles")
                     || self.on("Share of the period")
                     || self.on("Weekday by hour") =>
             {
@@ -1092,6 +1173,12 @@ impl Chart {
         if self.on("Share curve") {
             return self.curve_key(key, col, view);
         }
+        if self.on("Percentiles") {
+            return self.percentiles_key(key, col, view);
+        }
+        if let Some(outcome) = self.cutoff_key(key, col, view) {
+            return outcome;
+        }
         let running = self.on("Running total");
         let cursor = self.cursor;
         let Some(bins) = self.bins() else {
@@ -1109,6 +1196,8 @@ impl Chart {
         if let Some(to) = to {
             self.anchor = Some(bins.edges[to]);
             self.cursor = to;
+            // The bin has the keys again: Enter keeps it, not the cutoff picked.
+            self.cut_at = None;
             return Outcome::Stay;
         }
         match key.code {
@@ -1936,6 +2025,23 @@ impl Chart {
                     named(curve::LADDER.len(), "share of rows", "shares of rows"),
                 ))
             }
+            Kind::Histogram { col } if self.on("Percentiles") => {
+                let (mut header, lines) = self.percentile_table();
+                if lines.is_empty() {
+                    return Err(none());
+                }
+                header[0] = col;
+                let right = (0..header.len()).map(|i| i > 0).collect();
+                let what = named(lines.len(), "percentile", "percentiles");
+                Ok((header, right, lines, what))
+            }
+            // A cutoff picked: the list of cutoffs, a sweep of cutoffs.
+            Kind::Histogram { .. } if self.cut_at.is_some() => {
+                let (header, lines) = self.cutoff_table();
+                let right = (0..header.len()).map(|i| i > 0).collect();
+                let what = named(lines.len(), "cutoff", "cutoffs");
+                Ok((header, right, lines, what))
+            }
             Kind::Histogram { col } => {
                 let running = self.on("Running total");
                 let bins = self.bins().cloned().ok_or_else(none)?;
@@ -2247,7 +2353,7 @@ impl Chart {
                 keys.push(("m", "Measure", 8));
             }
             if refused_curve {
-                keys.push(("Tab", "Histogram", 8));
+                keys.push(("Tab", "Running total", 8));
             } else if refused_grid {
                 keys.push(("Tab", "Next view", 8));
             }
@@ -2263,36 +2369,63 @@ impl Chart {
         // The rank: what opens another chart or view (v, Tab, m, b) stays in a narrow
         // pane; moving, going to a row, the order and copying go first.
         let mut keys = match self.kind {
+            Kind::Histogram { .. } if self.asking.is_some() => {
+                return vec![
+                    ("type", "A value", 8),
+                    ("Enter", "Draw the cutoff", 10),
+                    ("Esc", "Cancel", 10),
+                ]
+            }
+            // The keys of what is on screen (the bin, the line, the cutoffs, going to a
+            // row) stay in a narrow pane before the other views.
+            Kind::Histogram { .. } if self.on("Percentiles") => vec![
+                ("j k", "Line", 9),
+                ("Enter", "Keep ≥", 10),
+                ("<", "Keep ≤", 8),
+                ("o", "Go to row", 8),
+                ("Tab", "Share curve", 7),
+                ("v", "Versus", 6),
+            ],
             Kind::Histogram { .. } if self.on("Share curve") => vec![
-                ("h l", "Move", 1),
+                ("h l", "Move", 9),
                 ("1-9", "Top 0.1% to 50%", 5),
                 ("Enter", "Filter", 10),
-                ("o", "Go to row", 2),
-                ("Tab", "Histogram", 8),
-                ("v", "Versus", 8),
+                ("o", "Go to row", 8),
+                ("Tab", "Running total", 7),
+                ("v", "Versus", 6),
             ],
-            Kind::Histogram { .. } => vec![
-                ("h l", "Bin", 1),
-                ("Enter", "Filter", 10),
-                ("o", "Go to row", 2),
-                ("> <", "Tail", 5),
-                if self.on("Running total") {
-                    ("x", "Log X", 6)
-                } else {
-                    ("x y", "Log X/Y", 6)
-                },
-                ("+ -", "Bins", 4),
-                (
-                    "Tab",
+            Kind::Histogram { .. } => {
+                let mut keys = vec![("h l", "Bin", 9)];
+                if self.cut_at.is_some() {
+                    keys.push(("j k", "Pick", 9));
+                    keys.push(("d", "Drop", 9));
+                } else if !self.cutoffs.is_empty() {
+                    keys.push(("j k", "Pick", 9));
+                }
+                keys.extend([
+                    ("Enter", "Filter", 10),
+                    ("o", "Go to row", 8),
+                    ("> <", "Tail", 5),
+                    ("c", "Cutoff", 8),
                     if self.on("Running total") {
-                        "Share curve"
+                        ("x", "Log X", 4)
                     } else {
-                        "Running total"
+                        ("x y", "Log X/Y", 4)
                     },
-                    8,
-                ),
-                ("v", "Versus", 8),
-            ],
+                    ("+ -", "Bins", 2),
+                    (
+                        "Tab",
+                        if self.on("Running total") {
+                            "Histogram"
+                        } else {
+                            "Percentiles"
+                        },
+                        7,
+                    ),
+                    ("v", "Versus", 6),
+                ]);
+                keys
+            }
             Kind::Scatter { .. } if self.boxsel.is_some() => {
                 return vec![
                     ("h j k l", "Grow the box", 9),
@@ -2409,8 +2542,55 @@ impl Chart {
         keys
     }
 
-    /// The chart's part of the status line: what is drawn and how.
-    pub fn status(&mut self) -> String {
+    /// The chart's part of the status line, in parts with their ranks: in a narrow pane
+    /// the lowest rank is left out first, and 0 never (see `ui::fit_status`).
+    pub fn status(&mut self) -> Vec<(String, u8)> {
+        match self.kind {
+            Kind::Histogram { .. } => self.histogram_status(),
+            _ => vec![(self.status_text(), 0)],
+        }
+    }
+
+    /// ` Histogram · 18 bins · log X (max 289 × median) | median 6.53 (p10 0 · p90 100)
+    /// · mean 54.93`: what is drawn, and the middle of the rows.
+    fn histogram_status(&mut self) -> Vec<(String, u8)> {
+        if self.on("Share curve") || self.on("Percentiles") {
+            let name = self.view_name().unwrap_or_default();
+            let mut parts = vec![(format!(" {name}"), 0)];
+            parts.extend(self.middle_parts());
+            return parts;
+        }
+        let name = self.view_name().unwrap_or("Histogram");
+        let Some(n) = self.bins().map(|b| b.len()) else {
+            return vec![(format!(" {name}"), 0)];
+        };
+        let mut parts = vec![
+            (format!(" {name}"), 0),
+            (
+                format!(" · {n} {}", if n == 1 { "bin" } else { "bins" }),
+                measure::STATUS_BINS,
+            ),
+        ];
+        let running = self.on("Running total");
+        if self.log_x {
+            parts.push((" · log X".to_string(), 0));
+            // The scale the chart chose itself says why, until x changes it.
+            if let Some(times) = self.auto_log {
+                parts.push((
+                    format!(" (max {} × median)", scale::count(times.round() as usize)),
+                    measure::STATUS_WHY_LOG,
+                ));
+            }
+        }
+        if self.log_y && !running {
+            parts.push((" · log Y".to_string(), 0));
+        }
+        parts.extend(self.middle_parts());
+        parts
+    }
+
+    /// The status line of a chart other than a histogram: what is drawn and how.
+    fn status_text(&mut self) -> String {
         let logs = match (self.log_x, self.log_y) {
             (true, true) => " · log X · log Y",
             (true, false) => " · log X",
@@ -2418,40 +2598,7 @@ impl Chart {
             (false, false) => "",
         };
         match self.kind.clone() {
-            Kind::Histogram { .. } if self.on("Share curve") => {
-                let marks = self.sample().map_or(String::new(), |s| {
-                    let p = |q| scale::exact_grouped(hist::percentile(&s.sorted, q));
-                    format!(" | p50 {} · p90 {} · p99 {}", p(50.0), p(90.0), p(99.0))
-                });
-                format!(" Share curve{marks}")
-            }
-            Kind::Histogram { .. } => {
-                let name = self.view_name().unwrap_or("Histogram");
-                let logs = if self.on("Running total") {
-                    if self.log_x {
-                        " · log X"
-                    } else {
-                        ""
-                    }
-                } else {
-                    logs
-                };
-                let Some(bins) = self.bins() else {
-                    return format!(" {name}");
-                };
-                let n = bins.len();
-                let marks = self.sample().map_or(String::new(), |s| {
-                    let p = |q| scale::exact_grouped(hist::percentile(&s.sorted, q));
-                    format!(" | p50 {} · p90 {} · p99 {}", p(50.0), p(90.0), p(99.0))
-                });
-                format!(
-                    " {name} · {} {}{}{}",
-                    n,
-                    if n == 1 { "bin" } else { "bins" },
-                    logs,
-                    marks
-                )
-            }
+            Kind::Histogram { .. } => String::new(),
             Kind::Scatter { .. } if self.on("Median in ranges") => {
                 let least = self
                     .points()
@@ -2540,6 +2687,9 @@ impl Chart {
             Kind::Histogram { .. } if self.on("Share curve") => {
                 self.render_curve(buf, inner, theme)
             }
+            Kind::Histogram { .. } if self.on("Percentiles") => {
+                self.render_percentiles(buf, inner, theme)
+            }
             Kind::Histogram { .. } => self.render_histogram(buf, inner, theme),
             Kind::Scatter { .. } => self.render_scatter(buf, inner, theme),
             Kind::Timeline { .. } if self.on("Weekday by hour") => {
@@ -2565,6 +2715,7 @@ impl Chart {
                 parts.push(col.clone());
                 match self.view_name() {
                     Some("Running total") => parts.push("share of rows at or below".to_string()),
+                    Some("Percentiles") => parts.push("percentiles".to_string()),
                     Some("Share curve") => {
                         parts.push("share of the sum, largest rows first".to_string())
                     }
@@ -2686,36 +2837,69 @@ impl Chart {
         // `100%` of the running total, so the bins stay the same in both views.
         let gutter = draw::width(&scale::count(total)).max(4) + 1;
         let running = self.on("Running total");
-        if inner.height < 7 || inner.width < gutter + 14 {
+        // Under the bars: the axis, its labels, the strip (and the strip of all rows
+        // while a filter is on), the cutoffs, and the readout.
+        let strips: u16 = 1 + u16::from(self.all.is_some());
+        let under = 3 + strips;
+        if inner.height < under + 3 || inner.width < gutter + 14 {
             say(buf, inner, theme, "Pane too small for a chart");
             return;
         }
+        // The cutoffs take the room of the longest list from the first one on, so the
+        // bars keep their height while cutoffs come and go; in a low pane, one line.
+        let cut_lines: u16 = match self.cutoffs.len() {
+            0 => 0,
+            _ if inner.height >= under + CUTOFF_LINES + MIN_BARS => CUTOFF_LINES,
+            _ => u16::from(inner.height >= under + 4),
+        };
         let axis_x = inner.x + gutter;
         let x0 = axis_x + 1;
         self.room = (inner.right() - x0 - 1) as usize;
         let log_y = self.log_y;
-        let marks: Vec<(f64, &str)> = {
-            let s = self.sample().map(|s| s.sorted.clone()).unwrap_or_default();
-            [(50.0, "p50"), (90.0, "p90"), (99.0, "p99")]
-                .iter()
-                .map(|(q, name)| (hist::percentile(&s, *q), *name))
-                .collect()
-        };
         let Some(bins) = self.bins().cloned() else {
             return;
         };
         let cursor = self.cursor;
         let n = bins.len();
         let cpb = (self.room / n).max(1) as u16;
-        let bars_h = inner.height - 4;
+        let bars_h = inner.height - under - cut_lines;
         let top = inner.y;
         let axis_y = top + bars_h;
+        // Every row of the table in the same bins, while a filter is on. They are
+        // drawn behind these rows, each as a share of its own rows (a group that is 2%
+        // of the rows would be flat otherwise), unless the filter is on this column:
+        // then these rows are a slice of all rows by their values.
+        let all_counts = self
+            .all
+            .as_ref()
+            .map(|a| measure::counts_in(&bins, &a.sample.sorted));
+        let all_total = self
+            .all
+            .as_ref()
+            .map_or(0, |a| a.sample.sorted.len())
+            .max(1);
+        let behind = match (&self.all, &all_counts) {
+            (Some(a), Some(c)) if !running && !a.own => Some(c.clone()),
+            _ => None,
+        };
         let max = bins.counts.iter().copied().max().unwrap_or(0).max(1);
-        let frac = |c: usize| -> f64 {
-            if log_y {
-                (c as f64).ln_1p() / (max as f64).ln_1p()
+        let these_total = bins.total.max(1);
+        let top_share = match &behind {
+            Some(b) => {
+                let all = b.iter().copied().max().unwrap_or(0) as f64 / all_total as f64;
+                (max as f64 / these_total as f64).max(all)
+            }
+            None => max as f64 / these_total as f64,
+        };
+        // How high a share of rows stands, from 0 to 1.
+        let level = |share: f64| -> f64 {
+            if running {
+                share
+            } else if log_y {
+                let k = these_total as f64;
+                (share * k).ln_1p() / (top_share * k).ln_1p()
             } else {
-                c as f64 / max as f64
+                share / top_share
             }
         };
         // What each bar shows: its rows, or in the running total the share of rows up
@@ -2725,22 +2909,22 @@ impl Chart {
         } else {
             bins.counts.clone()
         };
-        let height = |c: usize| -> f64 {
-            if running {
-                c as f64 / bins.total.max(1) as f64
-            } else {
-                frac(c)
-            }
-        };
         let dim = Style::default().fg(theme.fg_dim);
         let line = Style::default().fg(theme.border_idle);
 
         // The count axis: marks at round counts, `0` on the axis line; for the running
-        // total, quarters of the rows.
+        // total, quarters of the rows; beside all rows, shares of each one's rows.
         let ticks: Vec<(f64, String)> = if running {
             [0.0, 0.25, 0.5, 0.75, 1.0]
                 .iter()
                 .map(|f| (*f, format!("{}%", f * 100.0)))
+                .collect()
+        } else if behind.is_some() {
+            let (marks, step) =
+                scale::ticks(0.0, top_share * 100.0, (bars_h as usize / 3).max(2), false);
+            marks
+                .iter()
+                .map(|t| (level(t / 100.0), format!("{}%", scale::axis_text(*t, step))))
                 .collect()
         } else {
             let ticks = if log_y {
@@ -2750,7 +2934,10 @@ impl Chart {
             };
             ticks
                 .iter()
-                .map(|t| (frac(*t as usize), scale::count(*t as usize)))
+                .map(|t| {
+                    let share = (*t as usize) as f64 / these_total as f64;
+                    (level(share), scale::count(*t as usize))
+                })
                 .collect()
         };
         for y in top..axis_y {
@@ -2776,13 +2963,39 @@ impl Chart {
                 }
             }
         }
+        // All rows, behind: whole cells in a colour between the background and the
+        // dim text.
+        if let Some(behind) = &behind {
+            let shade = Style::default().bg(draw::mix(theme.bg, theme.info, 0.28));
+            for (i, &count) in behind.iter().enumerate() {
+                if count == 0 {
+                    continue;
+                }
+                let cells = ((level(count as f64 / all_total as f64) * bars_h as f64).round()
+                    as u16)
+                    .max(1);
+                for r in 0..cells.min(bars_h) {
+                    for dx in 0..cpb {
+                        let x = x0 + i as u16 * cpb + dx;
+                        if let Some(cell) = buf
+                            .cell_mut((x, axis_y - 1 - r))
+                            .filter(|_| x < inner.right())
+                        {
+                            cell.set_style(shade);
+                        }
+                    }
+                }
+            }
+        }
         // The bars, in eighths of a cell. A bin that holds anything shows at least one
         // eighth, so a lone outlier is never invisible.
         for (i, &count) in shown.iter().enumerate() {
             if count == 0 {
                 continue;
             }
-            let eighths = ((height(count) * bars_h as f64 * 8.0).round() as usize).max(1);
+            let eighths = ((level(count as f64 / these_total as f64) * bars_h as f64 * 8.0).round()
+                as usize)
+                .max(1);
             let style = Style::default().fg(if i == cursor {
                 theme.accent
             } else {
@@ -2830,36 +3043,119 @@ impl Chart {
             free = draw::put(buf, inner, x, axis_y + 1, label, dim) + 1;
         }
 
-        // p50, p90 and p99 under the labels; marks too close together share one.
-        let mut groups: Vec<(u16, String)> = Vec::new();
-        for (v, name) in marks {
-            let x = x0
-                + (bins.position(v) * cpb as f64)
-                    .floor()
-                    .min((bars_w - 1) as f64) as u16;
-            match groups.last_mut() {
-                Some((gx, text)) if x < *gx + draw::width(text) + 1 => {
-                    text.push(',');
-                    text.push_str(name);
-                }
-                _ => groups.push((x, format!("▲{name}"))),
-            }
-        }
-        let mark = Style::default().fg(theme.warn);
-        for (x, text) in groups {
-            let w = draw::width(&text);
-            if x + w <= inner.right() {
-                draw::put(buf, inner, x, axis_y + 2, &text, mark);
+        // The cutoffs: a dashed line up from the axis through the empty cells.
+        let room_w = bars_w.min(inner.right().saturating_sub(x0));
+        for (k, v) in self.cutoffs.iter().enumerate() {
+            let Some(dx) = measure::cutoff_cell(&bins, *v, cpb, room_w) else {
+                continue;
+            };
+            let style = if Some(k) == self.cut_at {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
             } else {
-                // No room after the mark: the names go before it, ▲ still on its value.
-                let names = text.trim_start_matches('▲');
-                let start = (x + 1).saturating_sub(w);
-                draw::put(buf, inner, start, axis_y + 2, &format!("{names}▲"), mark);
+                Style::default().fg(theme.warn)
+            };
+            for y in top..axis_y {
+                if buf.cell((x0 + dx, y)).is_some_and(|c| c.symbol() == " ") {
+                    draw::set(buf, inner, x0 + dx, y, "┊", style);
+                }
+            }
+            draw::set(buf, inner, x0 + dx, axis_y, "┴", style);
+        }
+
+        // The strip: where the middle half, p10 to p90 and p1 to p99 of the rows lie,
+        // each row beyond as a dot, the median and the mean; then all rows.
+        let mut strip_rows = Vec::new();
+        if let Some(s) = self.sample() {
+            strip_rows.push((s.sorted.clone(), false));
+        }
+        if let Some(a) = &self.all {
+            strip_rows.push((a.sample.sorted.clone(), true));
+        }
+        for (k, (sorted, all)) in strip_rows.iter().enumerate() {
+            let y = axis_y + 2 + k as u16;
+            let cells = measure::strip(&bins, sorted, cpb, room_w);
+            let (body, mark) = if *all {
+                // `all`, or `first` for the first rows of a cut result.
+                let tag = self
+                    .all
+                    .as_ref()
+                    .map_or("all", |a| a.name.split(' ').next().unwrap_or("all"));
+                let x = axis_x.saturating_sub(draw::width(tag) + 1).max(inner.x);
+                draw::put(buf, inner, x, y, tag, dim);
+                (dim, dim.add_modifier(Modifier::BOLD))
+            } else {
+                (
+                    Style::default().fg(theme.info),
+                    Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
+                )
+            };
+            for (dx, c) in cells.iter().enumerate() {
+                let style = match *c {
+                    measure::MEDIAN | measure::MEAN => mark,
+                    measure::PAST_LEFT | measure::PAST_RIGHT => dim,
+                    _ => body,
+                };
+                if *c != ' ' {
+                    draw::set(buf, inner, x0 + dx as u16, y, &c.to_string(), style);
+                }
             }
         }
 
-        // The readout of the cursor's bin; in the running total, the rows up to it.
+        // The cutoffs read: one in a sentence, several as a table.
+        let cut_y = axis_y + 2 + strips;
+        let text_w = inner.width.saturating_sub(2) as usize;
+        if cut_lines == 1 || (cut_lines > 1 && self.cutoffs.len() == 1) {
+            let at = self.cut_at.unwrap_or(self.cutoffs.len() - 1);
+            let v = self.cutoffs[at];
+            let sentence = self.cutoff_sentence(v, text_w, true);
+            let style = if self.cut_at.is_some() {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.fg)
+            };
+            draw::put(buf, inner, inner.x + 1, cut_y, &sentence, style);
+        } else if cut_lines > 1 {
+            let (header, lines) = self.cutoff_table();
+            measure::draw_table(
+                buf,
+                inner,
+                (inner.x + 1, cut_y),
+                &header,
+                &lines,
+                self.cut_at,
+                theme,
+            );
+        }
+
+        // The bottom line: the cutoff being typed, or the readout of the cursor's bin;
+        // in the running total, the rows up to it.
         let y = inner.bottom() - 1;
+        if let Some(typed) = &self.asking {
+            let bold = Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD);
+            let x = draw::put(
+                buf,
+                inner,
+                inner.x + 1,
+                y,
+                "Cutoff, rows at or above: ",
+                dim,
+            );
+            let x = draw::put(buf, inner, x, y, &format!("{typed}▏"), bold);
+            if typed.is_empty() {
+                let hint = format!(
+                    "   Enter alone: {}, where the bin starts",
+                    scale::exact_grouped(bins.edges[cursor])
+                );
+                draw::put(buf, inner, x, y, &hint, dim);
+            }
+            return;
+        }
         if running {
             let sentence = bins.running(cursor);
             let (share, rest) = sentence.split_once(" of ").unwrap_or((&sentence, ""));
@@ -2871,7 +3167,27 @@ impl Chart {
             draw::put(buf, inner, x, y, &rest, Style::default().fg(theme.fg));
             return;
         }
-        let readout = bins.readout(cursor);
+        // Every bin is read at the shortest wording any of them needs in this pane, so
+        // moving the cursor changes the numbers and nothing else.
+        let mut readouts = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut r = bins.readout(i);
+            r.held = self
+                .read_value(bins.edges[i])
+                .and_then(|(read, _)| read.held_text())
+                .filter(|_| !(bins.zero && i == 0));
+            r.all_share = all_counts
+                .as_ref()
+                .zip(self.all.as_ref())
+                .map(|(c, a)| format!("{} {}", a.name, scale::share(c[i], all_total)));
+            readouts.push(r);
+        }
+        let level = readouts
+            .iter()
+            .map(|r| r.level_for(text_w))
+            .max()
+            .unwrap_or(0);
+        let readout = readouts.swap_remove(cursor);
         let x = draw::put(
             buf,
             inner,
@@ -2882,7 +3198,8 @@ impl Chart {
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         );
-        let rest = readout.text()[readout.range.len()..].to_string();
+        let text = readout.at_level(level);
+        let rest = text[readout.range.len()..].to_string();
         draw::put(buf, inner, x, y, &rest, Style::default().fg(theme.fg));
     }
 
@@ -4370,6 +4687,20 @@ fn axis_marks(
             (t, text)
         }
     }
+}
+
+/// How many times the median the largest value is, when that is [`LONG_TAIL`] or
+/// more: the histogram then opens on a log scale. A median of 0 (half the rows or more
+/// are zero) is read as the median of the values above zero.
+fn long_tail(sorted: &[f64]) -> Option<f64> {
+    let max = *sorted.last()?;
+    let mut median = ladder::value(sorted, 0.5)?;
+    if median <= 0.0 {
+        let above = &sorted[sorted.partition_point(|v| *v <= 0.0)..];
+        median = ladder::value(above, 0.5)?;
+    }
+    let times = max / median;
+    (median > 0.0 && times >= LONG_TAIL).then_some(times)
 }
 
 /// `12 rows`, `1 row`.

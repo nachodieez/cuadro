@@ -110,12 +110,15 @@ impl AggFunc {
 }
 
 /// Where the value at quantile `q` sits among `len` sorted values (nearest rank): one
-/// of the values, never one between two of them.
+/// of the values, never one between two of them. The rank is `ceil(q · len)`, read a hair
+/// under so that `0.999 · 12,000`, which floats hold as 11,988.000000000002, is 11,988.
+/// Every percentile on screen (info box, column list, charts) goes through here.
 pub(crate) fn nearest_rank(len: usize, q: f64) -> Option<usize> {
     if len == 0 {
         return None;
     }
-    let rank = (q * len as f64).ceil() as usize;
+    let at = q * len as f64;
+    let rank = (at - at.abs() * 1e-12).ceil() as usize;
     Some(rank.clamp(1, len) - 1)
 }
 

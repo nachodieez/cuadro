@@ -13,6 +13,7 @@
 
 use crate::app::{group_digits, nearest_rank, value_list_query, App, Mode};
 use crate::kind::{self, Kind, LIST_LINES};
+use crate::plot::ladder;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use polars::prelude::*;
@@ -29,7 +30,17 @@ use std::collections::HashMap;
 pub const MAX_LIST: usize = 1_000;
 /// A value longer than this is cut in the box (copied whole with `y`).
 const MAX_LABEL: usize = 32;
+/// The narrowest the labels are cut to when the box is too wide for the pane.
+const LABEL_MIN: usize = 12;
+/// Values listed at each end of a measure (Smallest, Largest).
+const VALUES_AT_AN_END: usize = 5;
+/// Values of a list (Smallest, Largest, Most common) set beside all rows: two, so the
+/// box of a comparison fits a pane of 100 columns.
+const COMPARED: usize = 2;
 const THESE: &str = "these rows";
+/// The lines of a measure's ends: they need 1,000 rows, so a filter can leave them to
+/// all rows alone.
+const ENDS: [&str; 2] = ["Low end", "High end"];
 const ALL: &str = "all rows";
 
 /// What `Enter` on a line does.
@@ -77,6 +88,62 @@ pub struct Fact {
     pub copy: String,
     /// A count of none: its share (0%) is left out, but for comparing.
     none: bool,
+    /// The values of a line that holds several (`Median 12  p10 0 · p90 120`), each
+    /// with its own `Enter` and `y`; `h` and `l` pick one. Empty for a line of one.
+    pub parts: Vec<Part>,
+    /// The label beside all rows, where the parts are named (`Median · p10 · p90`).
+    pub compare_label: String,
+    /// How many parts are compared with all rows.
+    compare_parts: usize,
+}
+
+/// One value of a line that holds several.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Finds the same part among all rows (`p10`, or the place in a list).
+    pub key: String,
+    /// Written before the value (`p10`), or nothing.
+    pub name: String,
+    pub value: String,
+    /// Written after it: `(20,130 rows)`, `33.0%`.
+    pub after: String,
+    pub copy: String,
+    pub action: Action,
+}
+
+impl Part {
+    fn new(key: &str, name: &str, value: String, copy: String, action: Action) -> Self {
+        Part {
+            key: key.to_string(),
+            name: name.to_string(),
+            value,
+            after: String::new(),
+            copy,
+            action,
+        }
+    }
+
+    fn after(mut self, after: String) -> Self {
+        self.after = after;
+        self
+    }
+
+    /// The part as the line writes it: `p10 0`, `1 (85 rows)`.
+    fn text(&self) -> String {
+        [self.name.as_str(), self.value.as_str(), self.after.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The part beside all rows: the value, with its share when it has one.
+    fn compared(&self) -> String {
+        match self.after.split(' ').next() {
+            Some(share) if share.ends_with('%') => format!("{} {share}", self.value),
+            _ => self.value.clone(),
+        }
+    }
 }
 
 impl Fact {
@@ -92,7 +159,88 @@ impl Fact {
             compare: Compare::Value,
             action: Action::None,
             none: false,
+            parts: Vec::new(),
+            compare_label: String::new(),
+            compare_parts: 0,
         }
+    }
+
+    /// A line of several values: the first in the column of values, the others after
+    /// it. `compared` of them are set beside all rows, under `compare_label`.
+    fn of_parts(label: &str, parts: Vec<Part>, compare_label: String, compared: usize) -> Self {
+        let first = &parts[0];
+        let value = [first.name.as_str(), first.value.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut fact = Fact {
+            copy: first.copy.clone(),
+            action: first.action.clone(),
+            compare_label,
+            compare_parts: compared.min(parts.len()),
+            parts,
+            ..Fact::new(label, value)
+        };
+        fact.note = fact.note_of(fact.parts.len());
+        fact
+    }
+
+    /// The note of a line of several values with its first `k` values: what follows
+    /// the first, then the others.
+    fn note_of(&self, k: usize) -> String {
+        let Some(first) = self.parts.first() else {
+            return self.note.clone();
+        };
+        std::iter::once(first.after.clone())
+            .chain(self.parts[1..k.max(1)].iter().map(Part::text))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// The parts `h` and `l` pick from, of the first `shown`: a line of one value has
+    /// none to pick.
+    pub fn picks(&self, compare: bool, shown: usize) -> usize {
+        let n = if compare {
+            self.compare_parts
+        } else {
+            self.parts.len()
+        }
+        .min(shown);
+        if self.parts[..n]
+            .iter()
+            .filter(|p| p.action != Action::None)
+            .count()
+            >= 2
+        {
+            n
+        } else {
+            0
+        }
+    }
+
+    /// The label of the line, beside all rows or alone.
+    fn shown_label(&self, compare: bool) -> &str {
+        if compare && !self.compare_label.is_empty() {
+            &self.compare_label
+        } else {
+            &self.label
+        }
+    }
+
+    /// The compared parts of this line, each read from `from` by its key (`—` where
+    /// it has none).
+    fn compared_parts(&self, from: &Fact) -> Vec<String> {
+        self.parts[..self.compare_parts]
+            .iter()
+            .map(|p| {
+                from.parts
+                    .iter()
+                    .find(|q| q.key == p.key)
+                    .map_or_else(|| "—".to_string(), Part::compared)
+            })
+            .collect()
     }
 
     /// A blank line between groups.
@@ -133,6 +281,9 @@ impl Fact {
 
     /// The text of this line in a column of the comparison.
     fn compared(&self) -> String {
+        if !self.parts.is_empty() {
+            return self.compared_parts(self).join(" · ");
+        }
         match (self.compare, self.pct) {
             (Compare::Share, Some(p)) => share(p),
             _ => self.value.clone(),
@@ -177,13 +328,6 @@ fn pct(part: usize, whole: usize) -> f64 {
 
 fn share(p: f64) -> String {
     format!("{p:.1}%")
-}
-
-/// A number computed, not read from the table (a mean, a ratio): two decimals at most.
-fn decimal(x: f64) -> String {
-    let text = format!("{x:.2}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    group_digits(text)
 }
 
 /// The filter that keeps the rows holding `value` (`None` for the empty cell).
@@ -314,6 +458,11 @@ fn measure_facts(series: &Series) -> Facts {
         .unwrap_or_default();
     let zero = floats.iter().filter(|v| **v == Some(0.0)).count();
     let negative = floats.iter().filter(|v| v.is_some_and(|v| v < 0.0)).count();
+    // NaN and infinities are not drawn by the chart, so they are not read here either.
+    let odd = floats
+        .iter()
+        .filter(|v| v.is_some_and(|v| !v.is_finite()))
+        .count();
     let distinct = distinct(series);
     let with_action = |fact: Fact, n: usize, query: &str| {
         if n > 0 {
@@ -329,6 +478,9 @@ fn measure_facts(series: &Series) -> Facts {
         with_action(Fact::count("Negative", negative, rows), negative, "< 0"),
         Fact::new("Different values", count(distinct)),
     ];
+    if odd > 0 {
+        lines.insert(3, Fact::count("NaN or infinite", odd, rows));
+    }
 
     let sorted = series
         .drop_nulls()
@@ -336,95 +488,234 @@ fn measure_facts(series: &Series) -> Facts {
         .unwrap_or_else(|_| series.clear());
     let sorted_text = sorted.cast(&DataType::String).ok();
     let sorted_text = sorted_text.as_ref().and_then(|s| s.str().ok());
-    let mut numbers: Vec<f64> = floats.iter().flatten().copied().collect();
+    let mut numbers: Vec<f64> = floats
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
     numbers.sort_by(f64::total_cmp);
     let n = numbers.len();
-    // The value at a rank as the table writes it, digits grouped.
+    // The value at a rank as the table writes it, without the `.0` of a whole number
+    // (as the chart writes it); with NaN or infinities among the values, from the number.
     let at = |i: usize| -> String {
-        sorted_text
-            .and_then(|t| t.get(i))
-            .unwrap_or_default()
-            .to_string()
+        match sorted_text.filter(|_| odd == 0) {
+            Some(t) => ladder::plain(t.get(i).unwrap_or_default()).to_string(),
+            None => crate::plot::scale::exact(numbers[i]),
+        }
     };
     let row_of = |target: f64| floats.iter().position(|v| *v == Some(target));
     if n > 0 {
         lines.push(Fact::gap());
-        let ends = |label: &str, i: usize| {
+        // A percentile as a part of a line: its value as the table writes it, and the
+        // rows `Enter` keeps: at or above it, or at or below it under the median; of a
+        // line without zeros, the rows other than 0 too.
+        let part = |key: &str, name: &str, i: usize, below: bool, not_zero: bool| {
             let raw = at(i);
-            let mut fact = Fact::new(label, group_digits(&raw));
-            fact.copy = raw;
-            if let Some(row) = row_of(numbers[i]) {
-                fact.note = format!("row {}", count(row + 1));
-                fact.action = Action::GoToRow(row);
-            }
-            fact
-        };
-        lines.push(ends("Min", 0));
-        for (label, q) in [
-            ("p25", 0.25),
-            ("Median", 0.5),
-            ("p75", 0.75),
-            ("p90", 0.9),
-            ("p99", 0.99),
-        ] {
-            let Some(i) = nearest_rank(n, q) else {
-                continue;
+            let query = format!("{} {raw}", if below { "<=" } else { ">=" });
+            let action = if not_zero {
+                Action::Filters(vec!["!= 0".to_string(), query])
+            } else {
+                Action::Filter(query)
             };
-            let raw = at(i);
-            let mut fact = Fact::new(label, group_digits(&raw));
-            fact.action = Action::Filter(format!(">= {raw}"));
-            fact.copy = raw;
-            lines.push(fact);
-        }
-        lines.push(ends("Max", n - 1));
+            Part::new(key, name, group_digits(&raw), raw, action)
+        };
+        let keys = |parts: &[Part]| {
+            parts
+                .iter()
+                .map(|p| p.key.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        let rank = |q: f64| nearest_rank(n, q).unwrap_or(0);
+        let shown = |q: f64| ladder::supported(n, q);
 
-        lines.push(Fact::gap());
+        // The middle, with its usual range: p10 to p90.
+        let mut middle = vec![part("Median", "", rank(0.5), false, false)];
+        if shown(0.1) {
+            middle.push(part("p10", "p10", rank(0.1), true, false));
+            middle.push(part("p90", "p90", rank(0.9), false, false));
+        }
+        let label = keys(&middle);
+        lines.push(Fact::of_parts("Median", middle, label, 3));
+
         let sum: f64 = numbers.iter().sum();
         let mean = sum / n as f64;
-        let median = numbers[nearest_rank(n, 0.5).unwrap_or(0)];
-        let mut fact = Fact::new("Mean", decimal(mean));
+        let median = numbers[rank(0.5)];
+        let mut fact = Fact::new("Mean", ladder::mean_text(mean, &numbers));
         fact.copy = mean.to_string();
         if median > 0.0 && mean.is_finite() {
             fact.note = format!("{:.1} × the median", mean / median);
         }
         lines.push(fact);
-        if numbers[0] >= 0.0 && sum > 0.0 {
-            for (label, p) in [("Top 1% of rows hold", 0.01), ("Top 10% of rows hold", 0.1)] {
-                let k = ((n as f64 * p).ceil() as usize).clamp(1, n);
-                let top: f64 = numbers[n - k..].iter().sum();
-                let held = top * 100.0 / sum;
-                let mut fact = Fact::new(label, share(held)).note("of the sum".to_string());
-                fact.unit = "of the sum";
-                fact.copy = format!("{held:.1}");
-                lines.push(fact);
+
+        // Each end, from the middle out, as far as the rows support it.
+        for (label, rungs, below) in [
+            ("Low end", [("p1", 0.01), ("p0.1", 0.001)], true),
+            ("High end", [("p99", 0.99), ("p99.9", 0.999)], false),
+        ] {
+            let parts: Vec<Part> = rungs
+                .iter()
+                .filter(|(_, q)| shown(*q))
+                .map(|(name, q)| part(name, name, rank(*q), below, false))
+                .collect();
+            if !parts.is_empty() {
+                let compare_label = keys(&parts);
+                lines.push(Fact::of_parts(label, parts, compare_label, 2));
             }
         }
-        // The most common value, and the most common other than 0: when 0 is the most
-        // common, the Zero line says it already, so the last line gives the other.
-        let counts = value_counts(series);
-        let is_zero = |v: &str| v.parse::<f64>().is_ok_and(|x| x == 0.0);
-        let line = |label: &str, zero: bool| {
-            let (value, most) = counts
-                .iter()
-                .find(|(v, _)| v.as_deref().is_some_and(|v| zero || !is_zero(v)))
-                .cloned()?;
-            let value = value?;
-            (most > 1).then(|| {
-                let mut fact = Fact::new(label, group_digits(&value));
-                fact.pct = Some(pct(most, rows));
-                fact.unit = "of rows";
-                fact.copy = value.clone();
-                fact.action = Action::Filter(keep_value(Some(&value)));
-                fact
-            })
+
+        // The middle of the rows that are not 0, when zeros are many.
+        let not_zero: Vec<usize> = (0..n).filter(|i| numbers[*i] != 0.0).collect();
+        let m = not_zero.len();
+        if m > 0 && zero > 0 {
+            let r = |q: f64| not_zero[nearest_rank(m, q).unwrap_or(0)];
+            let mut parts = vec![part("median", "", r(0.5), false, true)];
+            if ladder::supported(m, 0.1) {
+                parts.push(part("p10", "p10", r(0.1), true, true));
+                parts.push(part("p90", "p90", r(0.9), false, true));
+            }
+            let compared = parts.len();
+            let compare_label = format!("Not 0: {}", keys(&parts));
+            parts.push(
+                Part::new(
+                    "rows",
+                    "",
+                    count(m),
+                    m.to_string(),
+                    Action::Filter("!= 0".to_string()),
+                )
+                .after(if m == 1 { "row" } else { "rows" }.to_string()),
+            );
+            let fact = Fact::of_parts("Without zeros", parts, compare_label, compared);
+            if zero * 5 >= rows {
+                lines.push(fact);
+            } else {
+                spare.push(fact);
+            }
+        }
+
+        // The values themselves at each end, each with its rows when it has several.
+        lines.push(Fact::gap());
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..n {
+            match runs.last_mut() {
+                Some((_, k)) if numbers[i] == numbers[i - 1] => *k += 1,
+                _ => runs.push((i, 1)),
+            }
+        }
+        let value_part = |place: usize, &(i, k): &(usize, usize)| {
+            let raw = at(i);
+            let action = row_of(numbers[i]).map_or(Action::None, Action::GoToRow);
+            let part = Part::new(&place.to_string(), "", group_digits(&raw), raw, action);
+            if k > 1 {
+                part.after(format!("({})", count(k)))
+            } else {
+                part
+            }
         };
-        let (any, not_zero) = (line("Most common", true), line("Most common, not 0", false));
-        if any.as_ref().is_some_and(|f| is_zero(&f.copy)) {
-            lines.extend(not_zero);
-            spare.extend(any);
+        // The first count of a line says what it counts: `0 (1,488 rows) · 1 (1,713)`.
+        let say_rows = |mut parts: Vec<Part>| {
+            if let Some(p) = parts.iter_mut().find(|p| !p.after.is_empty()) {
+                p.after = p.after.replace(')', " rows)");
+            }
+            parts
+        };
+        if n < 10 || runs.len() <= VALUES_AT_AN_END {
+            let parts = say_rows(
+                runs.iter()
+                    .enumerate()
+                    .map(|(k, r)| value_part(k, r))
+                    .collect(),
+            );
+            lines.push(Fact::of_parts(
+                "Values",
+                parts,
+                "Values".to_string(),
+                COMPARED,
+            ));
         } else {
-            lines.extend(any);
-            spare.extend(not_zero);
+            for (label, ends) in [
+                (
+                    "Smallest",
+                    runs.iter().take(VALUES_AT_AN_END).collect::<Vec<_>>(),
+                ),
+                (
+                    "Largest",
+                    runs.iter().rev().take(VALUES_AT_AN_END).collect(),
+                ),
+            ] {
+                let parts = say_rows(
+                    ends.iter()
+                        .enumerate()
+                        .map(|(k, r)| value_part(k, r))
+                        .collect(),
+                );
+                lines.push(Fact::of_parts(label, parts, label.to_string(), COMPARED));
+            }
+        }
+
+        // Spikes at exact values: the values that repeat most, 0 left to its own line.
+        let is_zero = |v: &str| v.parse::<f64>().is_ok_and(|x| x == 0.0);
+        let common: Vec<Part> = value_counts(series)
+            .into_iter()
+            .filter_map(|(v, k)| Some((v?, k)))
+            .filter(|(v, k)| *k > 1 && !is_zero(v) && v.parse::<f64>().is_ok_and(f64::is_finite))
+            .take(3)
+            .enumerate()
+            .map(|(i, (v, k))| {
+                let unit = if i == 0 { " of rows" } else { "" };
+                Part::new(
+                    &i.to_string(),
+                    "",
+                    group_digits(ladder::plain(&v)),
+                    ladder::plain(&v).to_string(),
+                    Action::Filter(keep_value(Some(&v))),
+                )
+                .after(format!("{}{unit}", share(pct(k, rows))))
+            })
+            .collect();
+        if !common.is_empty() {
+            let label = if zero > 0 {
+                "Most common, not 0"
+            } else {
+                "Most common"
+            };
+            let mut fact = Fact::of_parts(label, common, label.to_string(), COMPARED);
+            fact.key = "Most common".to_string();
+            lines.push(fact);
+        }
+
+        // Whether a few rows hold most of the total: the top 1% from 100 rows, the top
+        // 10% from ten (each then at least one row), else the largest row.
+        if numbers[0] >= 0.0 && sum > 0.0 && n >= 2 {
+            let held = |k: usize| numbers[n - k..].iter().sum::<f64>() * 100.0 / sum;
+            let top = |p: f64| ((n as f64 * p).ceil() as usize).clamp(1, n);
+            let part = |key: &str, name: &str, h: f64| {
+                Part::new(key, name, share(h), format!("{h:.1}"), Action::None)
+            };
+            // Beside all rows the label says what the shares are of.
+            let (label, compare_label, mut parts) = if n >= 100 {
+                (
+                    "Top 1% of rows hold",
+                    "Sum held by top 1% · 10%",
+                    vec![
+                        part("1%", "", held(top(0.01))),
+                        part("10%", "top 10% hold", held(top(0.1))),
+                    ],
+                )
+            } else if n >= 10 {
+                let p = vec![part("10%", "", held(top(0.1)))];
+                ("Top 10% of rows hold", "Sum held by top 10%", p)
+            } else {
+                let p = vec![part("largest", "", held(1))];
+                ("Largest row holds", "Sum held by largest row", p)
+            };
+            parts[0].after = "of the sum".to_string();
+            let compared = parts.len();
+            let mut fact = Fact::of_parts(label, parts, compare_label.to_string(), compared);
+            fact.key = "Top".to_string();
+            lines.push(fact);
         }
     }
     Facts {
@@ -702,7 +993,23 @@ pub fn compose(these: &Facts, rows: usize, all: Option<(&Facts, usize)>) -> Vec<
             all: Some(count(all.distinct)),
         });
     }
+    // A line all rows support and these rows do not (a measure's ends, from 1,000
+    // rows) stays in its place, `—` for these rows: the two columns go line for line.
+    let have = |key: &str| these.lines.iter().any(|f| f.key == key);
+    let mut theirs = all.lines.iter().peekable();
     for fact in &these.lines {
+        if ENDS.contains(&fact.key.as_str()) || !fact.parts.is_empty() || fact.is_gap() {
+            while let Some(a) = theirs.next_if(|a| a.key != fact.key) {
+                if ENDS.contains(&a.key.as_str()) && !have(&a.key) {
+                    let mut missing = Fact::new(&a.label, "—".to_string());
+                    missing.compare_label = a.compare_label.clone();
+                    lines.push(BoxLine {
+                        fact: missing,
+                        all: Some(a.compared()),
+                    });
+                }
+            }
+        }
         let other = if fact.is_gap() || fact.key == "more" {
             String::new()
         } else if let Some(p) = all.shares.get(&fact.key) {
@@ -711,11 +1018,18 @@ pub fn compose(these: &Facts, rows: usize, all: Option<(&Facts, usize)>) -> Vec<
             share(0.0)
         } else {
             // Not given over all rows (no share of the sum with values below zero).
+            // The parts of a line of several are found by their names.
             all.lines
                 .iter()
                 .chain(&all.spare)
                 .find(|f| f.key == fact.key)
-                .map_or_else(|| "—".to_string(), Fact::compared)
+                .map_or_else(
+                    || "—".to_string(),
+                    |a| match fact.parts.is_empty() {
+                        true => a.compared(),
+                        false => fact.compared_parts(a).join(" · "),
+                    },
+                )
         };
         lines.push(BoxLine {
             fact: fact.clone(),
@@ -753,6 +1067,11 @@ pub struct InfoBox {
     pub distinct: usize,
     pub lines: Vec<BoxLine>,
     pub cursor: usize,
+    /// Which value of a line of several `Enter` and `y` act on (`h` and `l`).
+    pub part: usize,
+    /// How many values of each line are drawn: in a narrow pane the last values of a
+    /// line are left out whole, and `h` / `l` do not pick them. Empty before a draw.
+    shown: Vec<usize>,
     scroll: usize,
     /// The view version the facts were read at.
     pub version: u64,
@@ -790,7 +1109,51 @@ impl InfoBox {
                 _ => return,
             }
         }
+        if at != self.cursor {
+            self.part = 0;
+        }
         self.cursor = at;
+    }
+
+    /// How many values of the line under the cursor `h` and `l` pick from (none on a
+    /// line of one).
+    pub fn picks(&self) -> usize {
+        let shown = self.shown.get(self.cursor).copied().unwrap_or(usize::MAX);
+        self.current()
+            .map_or(0, |f| f.picks(self.all_rows.is_some(), shown))
+    }
+
+    /// What `Enter` does on the line, or on the value picked on a line of several.
+    pub fn action(&self) -> Option<&Action> {
+        let fact = self.current()?;
+        Some(match self.picks() {
+            0 => &fact.action,
+            _ => &fact.parts[self.part].action,
+        })
+    }
+
+    /// What `y` copies on the line, or on the value picked.
+    pub fn copy(&self) -> Option<&str> {
+        let fact = self.current()?;
+        Some(match self.picks() {
+            0 => &fact.copy,
+            _ => &fact.parts[self.part].copy,
+        })
+    }
+
+    /// `h` / `l` on a line of several values: the one before or after, never past the
+    /// ends. Returns false on a line of one, where they move the box to another column.
+    fn pick(&mut self, forward: bool) -> bool {
+        let n = self.picks();
+        if n == 0 {
+            return false;
+        }
+        self.part = if forward {
+            (self.part + 1).min(n - 1)
+        } else {
+            self.part.saturating_sub(1)
+        };
+        true
     }
 
     fn title(&self) -> String {
@@ -834,13 +1197,21 @@ impl InfoBox {
             match &line.all {
                 Some(all) => {
                     let label = match fact.compared_unit() {
-                        "" => clean(&fact.label),
-                        unit => format!("{} ({unit})", clean(&fact.label)),
+                        "" => clean(fact.shown_label(true)),
+                        unit => format!("{} ({unit})", clean(fact.shown_label(true))),
                     };
                     out.push(format!(
                         "| {label} | {} | {} |",
                         clean(&fact.compared()),
                         clean(all)
+                    ));
+                }
+                None if !fact.parts.is_empty() => {
+                    let values: Vec<String> = fact.parts.iter().map(Part::text).collect();
+                    out.push(format!(
+                        "| {} | {} |",
+                        clean(&fact.label),
+                        clean(&values.join(" · "))
                     ));
                 }
                 None => {
@@ -860,18 +1231,86 @@ impl InfoBox {
         out.join("\n")
     }
 
+    /// The cursor's line of several values, with the one `h` and `l` picked marked: the
+    /// same text as the line drawn otherwise, so nothing moves.
+    fn picked_spans(
+        &self,
+        label: &str,
+        c: &[String; 3],
+        (label_w, w0, w1, w2): (usize, usize, usize, usize),
+        theme: &Theme,
+    ) -> Vec<Span<'static>> {
+        let dim = Style::default().fg(theme.fg_dim);
+        let plain = Style::default().fg(theme.fg);
+        let picked = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        let fact = &self.lines[self.cursor].fact;
+        let segments =
+            |spans: &mut Vec<Span<'static>>, segs: &[String], at: Option<usize>, base| {
+                for (k, seg) in segs.iter().enumerate() {
+                    if k > 0 {
+                        spans.push(Span::styled(" · ", base));
+                    }
+                    let style = if Some(k) == at { picked } else { base };
+                    spans.push(Span::styled(seg.clone(), style));
+                }
+            };
+        let mut spans = vec![Span::styled(format!(" {label:<label_w$}  "), dim)];
+        if self.all_rows.is_some() {
+            let segs = fact.compared_parts(fact);
+            let used = width(&segs.join(" · "));
+            spans.push(Span::raw(" ".repeat(w0.saturating_sub(used))));
+            segments(&mut spans, &segs, Some(self.part), plain);
+            if w1 > 0 {
+                spans.push(Span::styled(format!("  {:>w1$}", c[1]), plain));
+            }
+            if w2 > 0 {
+                spans.push(Span::styled(format!("  {:<w2$}", c[2]), dim));
+            }
+            return spans;
+        }
+        let first = if self.part == 0 { picked } else { plain };
+        spans.push(Span::raw(" ".repeat(w0.saturating_sub(width(&c[0])))));
+        spans.push(Span::styled(c[0].clone(), first));
+        // The rest as the note writes it: what follows the first value, then the others.
+        let mut segs = Vec::new();
+        let mut at = None;
+        if !fact.parts[0].after.is_empty() {
+            segs.push(fact.parts[0].after.clone());
+        }
+        let shown = self.shown.get(self.cursor).copied().unwrap_or(usize::MAX);
+        for (k, part) in fact
+            .parts
+            .iter()
+            .enumerate()
+            .skip(1)
+            .take(shown.saturating_sub(1))
+        {
+            if k == self.part {
+                at = Some(segs.len());
+            }
+            segs.push(part.text());
+        }
+        if w2 > 0 {
+            spans.push(Span::raw("  "));
+            segments(&mut spans, &segs, at, dim);
+        }
+        spans
+    }
+
     /// Draw the box over `area`, sized to what it holds, numbers at the right.
     pub fn render(&mut self, frame: &mut Frame, theme: &Theme, area: Rect) {
         let compare = self.all_rows.is_some();
-        let labels: Vec<String> = self
+        let mut labels: Vec<String> = self
             .lines
             .iter()
-            .map(|l| cut(&l.fact.label, MAX_LABEL))
+            .map(|l| cut(l.fact.shown_label(compare), MAX_LABEL))
             .collect();
-        let label_w = labels.iter().map(|l| width(l)).max().unwrap_or(0);
+        let mut label_w = labels.iter().map(|l| width(l)).max().unwrap_or(0);
         // Single: label, value, then a share (right-aligned) and its unit, or a note.
         // Compare: label, these rows, all rows, unit.
-        let (cells, header): (Vec<[String; 3]>, Option<[String; 3]>) = if compare {
+        let (mut cells, header): (Vec<[String; 3]>, Option<[String; 3]>) = if compare {
             let mut last_unit = "";
             let cells = self
                 .lines
@@ -948,8 +1387,64 @@ impl InfoBox {
                 .max()
                 .unwrap_or(0)
         };
-        let (w0, w1, w2) = (col_w(0), col_w(1), col_w(2));
+        let (w0, w1, mut w2) = (col_w(0), col_w(1), col_w(2));
         let gap = |w: usize| if w > 0 { w + 2 } else { 0 };
+        let over_by = |label_w: usize, w2: usize| {
+            (1 + label_w + 2 + w0 + gap(w1) + gap(w2) + 1 + 2).saturating_sub(area.width as usize)
+        };
+        // Too wide for the pane, no number is cut. Alone, the last values of a line go
+        // whole (other notes are cut). Beside all rows, the units go into the labels
+        // (`Empty (of rows)`), then the labels are cut.
+        self.shown = self
+            .lines
+            .iter()
+            .map(|l| match compare {
+                true => l.fact.compare_parts,
+                false => l.fact.parts.len(),
+            })
+            .collect();
+        let over = over_by(label_w, w2);
+        if over > 0 && compare {
+            for (label, c) in labels.iter_mut().zip(cells.iter_mut()) {
+                if !c[2].is_empty() {
+                    *label = format!("{label} ({})", c[2]);
+                    c[2].clear();
+                }
+            }
+            w2 = 0;
+            label_w = labels.iter().map(|l| width(l)).max().unwrap_or(0);
+            let over = over_by(label_w, w2);
+            label_w = label_w.saturating_sub(over).max(LABEL_MIN.min(label_w));
+        } else if over > 0 {
+            let room = w2.saturating_sub(over).max(LABEL_MIN.min(w2));
+            for (i, c) in cells.iter_mut().enumerate() {
+                let fact = &self.lines[i].fact;
+                if width(&c[2]) <= room {
+                    continue;
+                }
+                if fact.parts.is_empty() {
+                    c[2] = cut(&c[2], room);
+                    continue;
+                }
+                let mut k = fact.parts.len();
+                while k > 1 && width(&fact.note_of(k)) > room {
+                    k -= 1;
+                }
+                let note = fact.note_of(k);
+                c[2] = if width(&note) <= room {
+                    note
+                } else {
+                    String::new()
+                };
+                self.shown[i] = k;
+            }
+            w2 = cells.iter().map(|c| width(&c[2])).max().unwrap_or(0);
+        }
+        // A value left out cannot stay picked.
+        if let Some(last) = self.picks().checked_sub(1) {
+            self.part = self.part.min(last);
+        }
+        let labels: Vec<String> = labels.iter().map(|l| cut(l, label_w)).collect();
         let inner = 1 + label_w + 2 + w0 + gap(w1) + gap(w2) + 1;
         let title = self.title();
         let width_needed = (inner.max(width(&title) + 4) + 2) as u16;
@@ -1004,6 +1499,9 @@ impl InfoBox {
             .take(page)
         {
             let mut line = row(label, c, dim, plain);
+            if i == self.cursor && self.picks() > 0 {
+                line = Line::from(self.picked_spans(label, c, (label_w, w0, w1, w2), theme));
+            }
             if i == self.cursor {
                 let used: usize = line.spans.iter().map(|s| width(&s.content)).sum();
                 line.spans
@@ -1044,15 +1542,21 @@ fn cut(text: &str, max: usize) -> String {
 /// The keys of the open box, for the key bar: `Enter` comes last and says what it does
 /// on the line under the cursor, so the others never move.
 pub fn key_bar(info: Option<&InfoBox>) -> Vec<(&'static str, &'static str, u8)> {
+    // On a line of several values, h and l pick one; Tab still moves the box.
+    let picks = info.is_some_and(|i| i.picks() > 0);
     let mut keys = vec![
         ("j / k", "Move", 9),
-        ("h / l", "Column", 6),
+        if picks {
+            ("h / l", "Value", 6)
+        } else {
+            ("h / l", "Column", 6)
+        },
         ("y", "Copy", 7),
         ("M", "Copy box", 5),
         ("t", "Kind", 8),
         ("Esc", "Close", 10),
     ];
-    let enter = match info.and_then(InfoBox::current).map(|f| &f.action) {
+    let enter = match info.and_then(InfoBox::action) {
         Some(Action::GoToRow(_)) => Some("Go to the row"),
         Some(Action::Filter(_) | Action::Filters(_) | Action::Say(_)) => Some("Keep these rows"),
         Some(Action::OpenValues) => Some("List them"),
@@ -1084,6 +1588,21 @@ impl App {
             }
         }
         ids
+    }
+
+    /// Gives the open chart every row of the table while a filter leaves fewer (not
+    /// on a grouped table, whose rows are groups), and the columns filtered.
+    pub fn chart_all_rows(&mut self) {
+        let compare = !self.groupby.active && self.view.height() < self.df.height();
+        let filtered: Vec<String> = self.filter.filters.iter().map(|(c, _)| c.clone()).collect();
+        // A cut result's rows are its first rows, as the info box heads them.
+        let name = match self.partial {
+            true => format!("first {} rows", count(self.df.height())),
+            false => ALL.to_string(),
+        };
+        if let Some(chart) = self.plot.chart.as_mut() {
+            chart.set_all(compare.then_some(&self.df), &filtered, &name);
+        }
     }
 
     pub fn column_kind(&mut self, col: usize) -> Kind {
@@ -1157,6 +1676,8 @@ impl App {
             distinct: these.distinct,
             lines,
             cursor: 0,
+            part: 0,
+            shown: Vec::new(),
             scroll: 0,
             version: self.view_version,
             popup: Rect::default(),
@@ -1198,6 +1719,8 @@ impl App {
                 info.cursor = key
                     .and_then(|k| info.lines.iter().position(|l| l.fact.key == k))
                     .unwrap_or(0);
+                // On the same value of a line of several, when the new line has it.
+                info.part = old.part.min(info.picks().saturating_sub(1));
                 info.from_list = old.from_list;
                 self.info.open = Some(info);
             }
@@ -1270,7 +1793,7 @@ impl App {
             return;
         };
         let (col, name) = (info.col, info.name.clone());
-        let Some(action) = info.current().map(|f| f.action.clone()) else {
+        let Some(action) = info.action().cloned() else {
             return;
         };
         match action {
@@ -1318,13 +1841,13 @@ impl App {
     }
 
     fn copy_info_line(&mut self) {
-        let Some(fact) = self.info.open.as_ref().and_then(InfoBox::current) else {
+        let Some(copy) = self.info.open.as_ref().and_then(InfoBox::copy) else {
             return;
         };
-        if fact.copy.is_empty() {
+        if copy.is_empty() {
             return;
         }
-        let text = fact.copy.clone();
+        let text = copy.to_string();
         self.status = Some(match crate::clipboard::copy(&text) {
             Ok(()) => format!(" ✓ Copied {} ", cut(&text, 40)),
             Err(e) => format!(" ✗ Clipboard copy failed: {e} "),
@@ -1389,6 +1912,8 @@ pub fn handle_key(app: &mut App, key: &KeyEvent) {
             info.cursor = 0;
         }
         KeyCode::Char('G') | KeyCode::End => info.move_by(isize::MAX / 2),
+        KeyCode::Char('h') | KeyCode::Left if info.pick(false) => {}
+        KeyCode::Char('l') | KeyCode::Right if info.pick(true) => {}
         KeyCode::Char('h') | KeyCode::Left | KeyCode::BackTab => app.info_column(false),
         KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => app.info_column(true),
         KeyCode::Char('t') => app.cycle_kind(),

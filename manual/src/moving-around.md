@@ -68,7 +68,7 @@ kind.
 | Kind | What it is | What the box says |
 |---|---|---|
 | id | Almost every row has a value of its own (`order_id`) | Empty, different values, how many appear once (and their share of the values), how many appear again (and the rows they hold), the most rows for one value and which |
-| measure | Numbers that repeat or have decimals: amounts, counts | Empty, zero and negative, each with its share of the rows; different values; min, p25, median, p75, p90, p99, max; the mean, and how many times the median it is; how much of the sum the top 1% and 10% of rows hold (left out when a value is below zero; beside all rows, `—` where all rows have one below zero); the most common value, or the most common other than 0 when 0 is the most common (the Zero line says that one) |
+| measure | Numbers that repeat or have decimals: amounts, counts | Empty, zero and negative, each with its share of the rows; different values; the middle, both ends and the spikes (see [A measure](#a-measure)) |
 | category | Text, or codes such as a year, with values that repeat | Every value with its rows and share; past 12, the first ones and how many more there are (<kbd>u</kbd> lists them) |
 | flag | true and false, or only 0 and 1 | The same as a category |
 | date | A date, or a date and time (also written as text) | First, last, the span in days, days with rows and days without, rows per day (median), the busiest day and, with times, the busiest hour of the day (over every day) |
@@ -76,8 +76,56 @@ kind.
 | other | Anything else, such as free notes | Empty and different values |
 
 A percentile is always a value that is in the column: p90 is the value 90% of the rows
-are at or below. There is no sum: the [selection line](copy-and-export.md#copy-a-block-of-cells)
-has one for whoever needs a total.
+are at or below (the nearest rank). The box, the column list and the charts all use this
+one rule, so they show the same p90. There is no sum: the
+[selection line](copy-and-export.md#copy-a-block-of-cells) has one for whoever needs a
+total.
+
+### A measure
+
+Amounts and counts are often long-tailed: most values small, a few huge, many zeros. The
+box says where the middle is, how wide the usual range is, what sits at each end, and
+whether a few rows hold most of the total:
+
+```text
+amount · measure · 3,000 rows
+Empty                   63   2.1% of rows
+Zero                 1,011  33.7%
+Negative                 0
+Different values     1,560
+
+Median                6.53  p10 0 · p90 100
+Mean                 54.93  8.4 × the median
+Low end               p1 0
+High end        p99 770.71
+Without zeros        21.47  p10 2.71 · p90 150.09 · 1,926 rows
+
+Smallest                 0  (1,011 rows) · 0.17 · 0.22 (2) · 0.23 · 0.24
+Largest            9,931.6  4,755.6 · 3,093.39 · 2,395.14 · 1,856.51
+Most common, not 0     100  4.0% of rows · 1.78 0.2% · 3.18 0.2%
+Top 1% of rows hold  32.7%  of the sum · top 10% hold 71.6%
+```
+
+| Line | Says |
+|---|---|
+| Median | The middle value, with its usual range: p10 and p90 (from ten rows) |
+| Mean | The mean, and how many times the median it is. It has the decimals the values have, or more for three digits (`61.4` of whole numbers); none from 100 up on whole numbers |
+| Low end, High end | p1 and p99 from 1,000 rows, p0.1 and p99.9 from 10,000 |
+| Without zeros | When zeros are a fifth of the rows or more: the median, p10 and p90 of the other rows, and how many they are |
+| Smallest, Largest | The five smallest and largest values, each with its rows when it has several. With fewer than ten rows, or five values or fewer, one line, Values, lists them all |
+| Most common | Up to three values that repeat, with their share of the rows: a spike at an exact value shows here. 0 is left to its own line |
+| Top 1% of rows hold | How much of the sum the top 1% and 10% of rows hold, from 100 rows. From ten rows the line gives the top 10% alone, and under ten how much the largest row holds. Left out when a value is below zero |
+| NaN or infinite | Values that are not numbers, or infinite, when there are any. They are left out of every other line, as the chart leaves them out |
+
+A value is written the same way in the box, the column list and the charts: a whole
+number without `.0` (`100`, not `100.0`).
+
+A percentile at a tail is shown only when ten rows or more lie beyond it: p99 of 56 rows
+is the largest value under another name, and the Largest line says it better. In a pane
+too narrow for a line, its last values are left out whole, never cut, and
+<kbd>h</kbd> / <kbd>l</kbd> pick only those on screen. The
+quartiles and the full ladder of percentiles are in the chart's
+[table of percentiles](plots.md#percentiles).
 
 When cuadro guessed the kind wrong (a year read as a category is right, a rating read as
 a measure may not be), <kbd>t</kbd> switches it to the next kind the column's type
@@ -90,11 +138,12 @@ The box has a cursor, and a line can act:
 | Key | Does |
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd> | Move over the lines |
-| <kbd>Enter</kbd> | Do what the line is about, close the box and show it: Min or Max goes to that row; a percentile keeps the rows at or above it; Empty, Zero or Negative keeps those rows; "Appear again" keeps the rows of the values that repeat; a value of a category keeps its rows; the busiest day keeps that day. The key bar says what <kbd>Enter</kbd> does on the line, and leaves it out on a line that only says something |
-| <kbd>y</kbd> | Copy the value of the line |
+| <kbd>h</kbd> / <kbd>l</kbd> | On a line of several values (Median, the ends, Smallest, Largest, Most common): pick one, marked in the line. On any other line: the box of the column before or after |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | The box of the column after or before, on any line |
+| <kbd>Enter</kbd> | Do what the line, or the value picked, is about, close the box and show it: the median, p90, p99 or p99.9 keeps the rows at or above it; p10, p1 or p0.1 the rows at or below it; a value of Smallest or Largest goes to its first row; a value of Most common keeps its rows; Empty, Zero or Negative keeps those rows; "Without zeros" keeps the rows other than 0 (with its median or percentile, those at or above or below it too); "Appear again" keeps the rows of the values that repeat; a value of a category keeps its rows; the busiest day keeps that day. The key bar says what <kbd>Enter</kbd> does on the line, and leaves it out on a line that only says something |
+| <kbd>y</kbd> | Copy the value of the line, or the value picked |
 | <kbd>M</kbd> | Copy the whole box as a Markdown table |
 | <kbd>t</kbd> | Switch the kind |
-| <kbd>h</kbd> / <kbd>l</kbd> | The box of the column before or after |
 | <kbd>e</kbd> or <kbd>Esc</kbd> | Close |
 
 What <kbd>Enter</kbd> keeps is an ordinary filter: the status line shows it and
@@ -104,8 +153,13 @@ instead of making a filter that long.
 **These rows against all rows.** While a filter is on, the box has two columns of
 numbers: the same lines for the rows the filters leave and for every row of the table.
 Counts become shares, so the two can be compared: is the group I filtered different from
-everyone else? Without a filter, and on a grouped table (which it describes as it is),
-the box has one column.
+everyone else? A line of several values names them in its label (`Median · p10 · p90`)
+and gives each column's values in that order; the lists (Smallest, Largest, Most common)
+give their first two. A line all rows have and these rows do not, such as High end when
+the filter leaves fewer than 1,000 rows, stays in its place with `—` for these rows. In
+a narrow pane what the shares are of goes into the label (`Empty (of rows)`), so the
+numbers stay whole. Without a filter, and on a grouped table (which it describes as it
+is), the box has one column.
 
 ## Every column at once
 

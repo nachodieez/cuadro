@@ -598,46 +598,54 @@ start_app "tests/fixtures/orders.csv"
 send "lllllllll"   # total_amount col
 send "e" 0.25
 assert_contains     "G/measure-title"   "╭ total_amount · measure · 100 rows "
-assert_contains     "G/measure-p90"     "p90  *950.0 "
-assert_contains     "G/measure-mean"    "Mean  *350.51  2.2 × the median"
-assert_contains     "G/measure-top"     "Top 10% of rows hold  *32.1%"
-assert_contains     "G/measure-max-row" "Max  *1,200.0  row 1 "
+# A whole value has no `.0`; the mean has the one decimal the amounts have (37.5).
+assert_contains     "G/measure-median"  "Median  *160  p10 35 · p90 950 "
+assert_contains     "G/measure-mean"    "Mean  *350.5  2.2 × the median"
+assert_contains     "G/measure-top"     "Top 1% of rows hold  *3.4%  of the sum · top 10% hold 32.1%"
+assert_contains     "G/measure-largest" "Largest  *1,200  (7 rows) · 950 (4) · 900 (5)"
+assert_contains     "G/measure-common"  "Most common  *1,200  7.0% of rows · 120 6.0%"
 assert_not_contains "G/measure-no-sum"  "│ Sum "
+assert_not_contains "G/measure-no-p25"  "│ p25 "
+assert_not_contains "G/measure-no-p99"  "High end"
 assert_contains     "G/keys"            "t  Kind"
 send "e" 0.25
 assert_not_contains "G/e-closes" "p90 "
 
-# The cursor: Enter on p90 keeps the rows at or above it, as an ordinary filter.
+# The cursor: on the Median line, l picks p90 and Enter keeps the rows at or above it,
+# as an ordinary filter.
 send "e" 0.25
-send "jjjjjjjj" 0.25    # Zero Negative Different (the blank is skipped) Min p25 Median p75 p90
+send "jjjj" 0.25        # Zero Negative Different (the blank is skipped) Median
+assert_contains "G/h-l-value" "h / l  Value"
+send "ll" 0.25          # p10, p90
 assert_contains "G/enter-says-what" "Enter  Keep these rows"
 drop_buffers
 send "y" 0.25
-assert_buffer_contains "G/y-copies-the-value" "950.0"
+assert_buffer_contains "G/y-copies-the-value" "950"
 enter 0.30
-assert_contains     "G/enter-filters"   "Filter total_amount: >= 950.0"
+assert_contains     "G/enter-filters"   "Filter total_amount: >= 950 "
 assert_contains     "G/enter-keeps"     "Row 1/11 "
 assert_not_contains "G/enter-closes"    "p90 "
 send "F" 0.20
-# Enter on Min goes to its row, without a filter.
+# Enter on the smallest value goes to its row, without a filter.
 send "e" 0.25
-send "jjjj" 0.20        # the blank line is skipped: Min
+send "jjjjjj" 0.20      # the blank lines are skipped: Smallest
 assert_contains "G/enter-says-go" "Enter  Go to the row"
 enter 0.30
 assert_contains     "G/min-goes-to-row" "Row 37/100 "
 assert_not_contains "G/min-no-filter"   "Filter total_amount"
 # Mean has nothing to do: Enter is not offered and does nothing.
 send "e" 0.25
-send "Gkkk" 0.20
+send "jjjjj" 0.20
 assert_not_contains "G/mean-no-enter" "Enter "
 enter 0.25
-assert_contains "G/mean-stays" "Mean  *350.51"
+assert_contains "G/mean-stays" "Mean  *350.5 "
 # M copies the whole box as a Markdown table.
 drop_buffers
 send "M" 0.25
 assert_buffer_contains "G/M-copies-the-box" "| total_amount · measure | 100 rows |"
-assert_buffer_contains "G/M-has-a-line"     "| p90 | 950.0 |"
-# h and l take the box to the next column: payment_method is a category.
+assert_buffer_contains "G/M-has-a-line"     "| Median | 160 · p10 35 · p90 950 |"
+# h and l take the box to the next column on a line of one value: payment_method is a
+# category.
 send "l" 0.30
 assert_contains "G/l-next-column" "╭ payment_method · category · 100 rows · 5 values "
 esc
@@ -659,9 +667,10 @@ send "f" 0.15; send "= North" 0.20; enter 0.30
 send "lllll" 0.20       # total_amount
 send "e" 0.30
 assert_contains "G/compare-title" "╭ total_amount · measure ─"
-assert_contains "G/compare-heads" "these rows  all rows"
+assert_contains "G/compare-heads" "these rows  *all rows"
 assert_contains "G/compare-rows"  "Rows  *25  *100 "
-assert_contains "G/compare-mean"  "Mean  *419.2  *350.51 "
+# The North amounts are whole: their mean has no decimals.
+assert_contains "G/compare-mean"  "Mean  *419  *350.5 "
 assert_contains "G/compare-share" "Empty  *0.0%  *0.0%  of rows"
 esc
 send "F" 0.20
@@ -749,8 +758,9 @@ for size in "100 25" "150 30"; do
   esc
   send "f" 0.15; send "> 5" 0.20; enter 0.30
   send "e" 0.30
-  assert_contains "G/$1x$2-compare" "these rows  all rows"
-  assert_contains "G/$1x$2-cmp-top" "Top 10% of rows hold"
+  assert_contains "G/$1x$2-compare" "these rows  *all rows"
+  assert_contains "G/$1x$2-cmp-top" "Sum held by top 1% · 10%"
+  assert_not_contains "G/$1x$2-cmp-whole" "…  "
   esc
   # The selection line fits the pane: the keys go first when it is too long.
   send "vjj" 0.25
@@ -760,6 +770,154 @@ for size in "100 25" "150 30"; do
   fi
   quit
 done
+
+# ── Suite G2: a measure's lines ──────────────────────────────────────────────
+echo ""
+echo "=== Suite G2: a measure's lines ==="
+
+# Three made-up results (computed by hand with nearest-rank percentiles, the numbers
+# below were checked against numpy's inverted_cdf):
+# tail.csv: 3,000 orders, 31 amounts empty, 990 zero, a spike of 50 at 100.
+# orders56.csv: 56 orders near 480 in quarters, four odd small ones near 40 and one at 215.
+# visits12k.csv: 12,000 orders, whole numbers, 3,774 zero, 13 far out.
+awk 'BEGIN {
+  print "order_id,plan,city,amount"
+  split("basic plus pro team trial", plan, " ")
+  for (i = 0; i < 3000; i++) {
+    u = ((i * 7919) % 3000 + 0.5) / 3000
+    if (i % 3 == 0) a = "0"
+    else if (i % 41 == 5) a = "100.00"
+    else a = sprintf("%.2f", exp(u * 9.5) / 20)
+    if (i % 97 == 13) a = ""
+    printf "%d,%s,City %03d,%s\n", 58100000 + i, plan[1 + (i * 7) % 5], (i * 37) % 260, a
+  }
+}' > "$QA_TMP/tail.csv"
+awk 'BEGIN {
+  print "order_id,plan,amount"
+  split("38.5 41 43.25 46 215", odd, " ")
+  for (i = 0; i < 56; i++) {
+    a = (i % 11 == 6 && k < 5) ? odd[++k] : 452 + (i * 37) % 61 + ((i * 7) % 4) * 0.25
+    printf "%d,%s,%.2f\n", 700000 + i, (i % 2 ? "plus" : "basic"), a
+  }
+}' > "$QA_TMP/orders56.csv"
+awk 'BEGIN {
+  print "order_id,status,visits"
+  for (i = 0; i < 12000; i++) {
+    u = ((i * 7919) % 12000 + 0.5) / 12000
+    v = int(exp(u * u * 7)) - 1
+    if (i % 997 == 3) v = 5000 + i * 7
+    printf "%d,%s,%d\n", 900000 + i, (i % 3 == 0 ? "paid" : "open"), v
+  }
+}' > "$QA_TMP/visits12k.csv"
+
+for size in "100 25" "150 30"; do
+  set -- $size
+  start_app "$QA_TMP/tail.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  send "lll" 0.15
+  send "e" 0.30
+  # The middle and its usual range, the mean, both ends, the middle without zeros.
+  assert_contains "G2/$1x$2-median"  "Median  *0.57  p10 0 · p90 155.9"
+  assert_contains "G2/$1x$2-mean"    "Mean  *47.63  83.6 × the median"
+  assert_contains "G2/$1x$2-low"     "Low end  *p1 0 "
+  assert_contains "G2/$1x$2-high"    "High end  *p99 578.35 "
+  assert_contains "G2/$1x$2-nonzero" "Without zeros  *6.59  p10 0.13 · p90 254.68 · 1,979 rows"
+  assert_contains "G2/$1x$2-largest" "Largest  *666.93  664.82 · 660.62 · 658.54 · 654.38"
+  # A spike at an exact value; 0 is left to its own line.
+  assert_contains "G2/$1x$2-common"  "Most common, not 0  *100  1.7% of rows · 0.06 1.1% · 0.07 0.9%"
+  assert_contains "G2/$1x$2-top"     "Top 1% of rows hold  *13.2%  of the sum · top 10% hold 74.1%"
+  # Whole in the pane: no label or note is cut.
+  assert_not_contains "G2/$1x$2-whole" "…"
+  esc
+  # Beside all rows: the parts named in the label, two values of a list.
+  send "hh" 0.15
+  send "f" 0.15; send "= pro" 0.20; enter 0.30
+  send "ll" 0.15
+  send "e" 0.30
+  assert_contains "G2/$1x$2-cmp-median" "Median · p10 · p90  *0.57 · 0 · 160.4  *0.57 · 0 · 155.9"
+  assert_contains "G2/$1x$2-cmp-nonzero" "Not 0: median · p10 · p90"
+  # p99 needs 1,000 rows: these 600 have none, all rows have it; the line stays.
+  assert_contains "G2/$1x$2-cmp-end"     "p99  *—  *578.35 "
+  assert_not_contains "G2/$1x$2-cmp-whole" "…"
+  esc                   # q in the box only closes it: out first, so the app quits
+  quit
+done
+
+# At 80×24 the last values of a line go whole, never cut, and l stops at the last one
+# on screen. Beside all rows the units go into the labels, so the numbers stay whole.
+start_app "$QA_TMP/tail.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":80,"rows":24}' >/dev/null
+sleep 0.3
+send "lll" 0.15
+send "e" 0.30
+assert_contains     "G2/80x24-smallest" "Smallest  *0  (990 rows) · 0.05 (19) · 0.06 (34)  *│"
+assert_not_contains "G2/80x24-whole"    "…"
+send "jjjjjjjjj" 0.20   # Smallest
+send "llll" 0.20
+drop_buffers
+send "y" 0.25
+assert_buffer_contains "G2/80x24-l-stops" "0.06"
+esc
+send "hh" 0.15
+send "f" 0.15; send "= pro" 0.20; enter 0.30
+send "ll" 0.15
+send "e" 0.30
+assert_contains     "G2/80x24-unit"      "Empty (of rows)  *1.0%  *1.0% │"
+assert_contains     "G2/80x24-cmp-end"   "p99  *—  *578.35 │"
+assert_not_contains "G2/80x24-cmp-whole" "…"
+esc
+quit
+
+# The values picked on a line of several: h and l, Enter on each, y.
+start_app "$QA_TMP/tail.csv"
+send "lll" 0.15
+send "e" 0.30
+send "jjjj" 0.20        # Median
+send "l" 0.20           # p10
+assert_contains "G2/pick-key" "h / l  Value"
+enter 0.30
+assert_contains "G2/p10-keeps-below" "Filter amount: <= 0 "
+send "F" 0.20
+send "e" 0.30
+send "jjjjjjjj" 0.20    # Zero Negative Different Median Mean Low end High end Without zeros
+send "lll" 0.20         # its rows
+enter 0.30
+assert_contains "G2/nonzero-keeps" "Filter amount: != 0"
+assert_contains "G2/nonzero-rows"  "Row 1/1,979 "
+send "F" 0.20
+# Tab moves the box on any line; on a line of one value, l does too.
+send "e" 0.30
+send "jjjj" 0.20
+key BTab
+assert_contains "G2/tab-column" "╭ city · "
+esc
+quit
+
+# 56 rows: the odd small values are on screen without a chart; no p1 or p99. A whole
+# value has no `.0`, the mean the two decimals of the amounts. Under 100 rows there is
+# no top 1%: the top 10% (6 rows) hold 12.2% of the sum.
+start_app "$QA_TMP/orders56.csv"
+send "ll" 0.15
+send "e" 0.30
+assert_contains     "G2/56-median"   "Median  *478  p10 452 · p90 505.75"
+assert_contains     "G2/56-mean"     "Mean  *445.17  0.9 × the median"
+assert_contains     "G2/56-smallest" "Smallest  *38.5  41 · 43.25 · 46 · 215"
+assert_not_contains "G2/56-no-ends"  "High end"
+assert_contains     "G2/56-top10"    "Top 10% of rows hold  *12.2%  of the sum"
+assert_not_contains "G2/56-no-top1"  "Top 1%"
+esc
+quit
+
+# 12,000 rows: p0.1 and p99.9 too.
+start_app "$QA_TMP/visits12k.csv"
+send "ll" 0.15
+send "e" 0.30
+assert_contains "G2/12k-low"  "Low end  *p1 0  p0.1 0"
+# p99.9 is the 11,988th of 12,000 (0.999 × 12,000 exactly): 5,021, the 13th largest.
+assert_contains "G2/12k-high" "High end  *p99 966  p99.9 5,021"
+esc
+quit
 
 # ── Suite SEL: the selection line ────────────────────────────────────────────
 echo ""
@@ -811,7 +969,7 @@ assert_contains "H2/header"   "column  *kind  *empty  *values  *shape"
 assert_contains "H2/id"       "order_id  *id  *0%  *100  all different"
 assert_contains "H2/repeat"   "customer_id  *id  *0%  *76  20 repeat"
 assert_contains "H2/date"     "order_date  *date  *0%  *100  .*  2025-01-03 to 2025-05-30"
-assert_contains "H2/measure"  "total_amount  *measure  *0%  *43  .*  median 160.0 · p99 1,200.0"
+assert_contains "H2/measure"  "total_amount  *measure  *0%  *43  .*  median 160 (35 to 950) · mean 350.5"
 assert_contains "H2/category" "status  *category  *0%  *3  Completed 84% · Pending 11% · Cancelled 5.0%"
 assert_contains "H2/keys"     "a  Show all .* e  Info"
 
@@ -856,6 +1014,13 @@ send "i" 0.30
 assert_contains "H2/100x25-name"  "│ payment_method  *category"
 assert_contains "H2/100x25-shape" "status  *category  *0%  *3  Completed 84%"
 assert_contains "H2/100x25-keys"  "Enter  Go to .* Esc  Close"
+# A measure's line: too long, the range goes whole, then the mean; never a cut value.
+assert_contains "H2/100x25-measure" "total_amount  *measure  *0%  *43  .*  median 160 (35 to 950) · mean 350.5 "
+assert_contains "H2/100x25-no-range" "unit_price  *measure  *0%  *25  .*  median 150 · mean 313.7 "
+rx block call -s "$QA_SESSION" resize '{"columns":80,"rows":24}' >/dev/null
+sleep 0.3
+assert_contains     "H2/80x24-measure" "total_amount  *measure  *0%  *43  [▁▂▃▄▅▆▇█ ]*  median 160  *│"
+assert_not_contains "H2/80x24-whole"   "measure .*…"
 quit
 
 # A wide result of many rows opens the list at once and reads the lines while it is open.
@@ -952,15 +1117,17 @@ send "lllllllll"          # total_amount (col 9)
 send "p" 0.30
 assert_contains "J/title"         "total_amount · 100 rows"
 assert_contains "J/state"         "Histogram · [0-9]* bins"
-assert_contains "J/percentiles"   "p50 160 · p90 950 · p99 1,200"
-assert_contains "J/marks"         "▲p50"
+assert_contains "J/middle"        "| median 160 (p10 35 · p90 950) · mean 350.5 *$"
+# The strip under the axis: the median inside the bands, and the mean.
+assert_contains "J/strip-median"  "[█▒░·]│[█▒░·◆]"
+assert_contains "J/strip-mean"    "◆"
 assert_contains "J/bars"          "█"
 assert_contains "J/readout"       "at or above"
 assert_contains "J/keys"          "Enter  Filter"
 
 # J2: h l g G move bin by bin; the readout follows.
 send "g"
-assert_contains "J/first-bin"     "\[0, 100)   34 rows · 34.0% of rows   at or above 0: 100 · 100%"
+assert_contains "J/first-bin"     "\[0, 100)   34 rows · 34.0% of rows · from p0 to p34   at or above 0: 100 · 100% · hold 100% of the sum"
 send "l"
 assert_contains "J/next-bin"      "\[100, 200)   18 rows"
 send "G"
@@ -1044,10 +1211,10 @@ send "p" 0.30
 rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
 sleep 0.3
 assert_contains "J/100x25-keys"   "Esc  Close"
-assert_contains "J/100x25-readout" "at or above"
+assert_contains "J/100x25-readout" "at or above\| ≥ "
 rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
 sleep 0.3
-assert_contains "J/150x30-marks"  "▲p50"
+assert_contains "J/150x30-strip"  "◆"
 rx block call -s "$QA_SESSION" resize '{"columns":30,"rows":9}' >/dev/null
 sleep 0.3
 assert_contains "J/too-small"     "Pane too small for a chart"
@@ -1055,6 +1222,164 @@ rx block call -s "$QA_SESSION" resize '{"columns":220,"rows":50}' >/dev/null
 sleep 0.3
 esc
 quit
+
+# ── Suite J8: the strip, percentiles and cutoffs ─────────────────────────────
+echo ""
+echo "=== Suite J8: the strip, percentiles and cutoffs ==="
+
+# tail.csv of Suite G2: amounts with a long tail, a third zero, 31 empty.
+for size in "100 25" "150 30"; do
+  set -- $size
+  start_app "$QA_TMP/tail.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  send "lll" 0.15
+  send "p" 0.40
+  # The largest is 1,170 times the median: the chart opens on a log scale and says why;
+  # the status line gives the middle and the mean, as the info box does.
+  assert_contains "J8/$1x$2-log"     "log X (max 1,170 × median) | median 0.57 (p10 0 · p90 155.9) · mean 47.63"
+  assert_contains "J8/$1x$2-median"  "[█▒░·]│[█▒░·◆]"
+  assert_contains "J8/$1x$2-mean"    "◆"
+  assert_contains "J8/$1x$2-ranks"   "rows with a value · from p[0-9.]* to p[0-9.]*  "
+  # Zero is a bar of its own at the left.
+  send "g" 0.20
+  assert_contains "J8/$1x$2-zero"    "│ 0   990 rows · 33.3% of rows with a value · from p0 to p33 "
+  # The readout keeps one wording from bin to bin: nothing changes but the numbers.
+  FORM_ZERO="$(cap | grep -c ' at or above ')"
+  send "llllll" 0.20
+  FORM_LATER="$(cap | grep -c ' at or above ')"
+  if [ "$FORM_ZERO" = "$FORM_LATER" ]; then ok "J8/$1x$2-one-wording"; else bad "J8/$1x$2-one-wording" "at or above on $FORM_ZERO, then $FORM_LATER lines"; fi
+  # d with no cutoff says so.
+  send "d" 0.20
+  assert_contains "J8/$1x$2-d-none" "No cutoff to drop: c adds one"
+  AXIS_NONE="$(cap | grep -n '└' | head -1 | cut -d: -f1)"
+  # c: a cutoff, read in a sentence; a second one makes a table.
+  send "c" 0.20
+  assert_contains "J8/$1x$2-asking"  "Cutoff, rows at or above: "
+  assert_contains "J8/$1x$2-ask-key" "Enter  Draw the cutoff"
+  send "100" 0.15; enter 0.30
+  assert_contains "J8/$1x$2-cutoff"  "≥ 100   438 of 2,969 rows with a value (14.8%) · p85 · hold 85.7% of the sum"
+  assert_contains "J8/$1x$2-cut-line" "┊"
+  AXIS_ONE="$(cap | grep -n '└' | head -1 | cut -d: -f1)"
+  send "c50" 0.15; enter 0.30
+  AXIS_TWO="$(cap | grep -n '└' | head -1 | cut -d: -f1)"
+  # From the first cutoff the list has the room of six: the bars keep their height.
+  if [ -n "$AXIS_ONE" ] && [ "$AXIS_ONE" = "$AXIS_TWO" ] && [ "$((AXIS_NONE - AXIS_ONE))" = 7 ]; then
+    ok "J8/$1x$2-cut-room"
+  else
+    bad "J8/$1x$2-cut-room" "axis on line $AXIS_NONE, then $AXIS_ONE, then $AXIS_TWO"
+  fi
+  assert_contains "J8/$1x$2-cut-head" "cutoff   rows at or above   of rows with a value   percentile   of the sum"
+  assert_contains "J8/$1x$2-cut-50"  "≥ 50  *578  *19.5%  *p81  *92.8%"
+  assert_contains "J8/$1x$2-cut-100" "≥ 100  *438  *14.8%  *p85  *85.7%"
+  # d drops the cutoff picked (50, the one added last): one left, a sentence again.
+  send "d" 0.20
+  assert_not_contains "J8/$1x$2-dropped" "≥ 50 "
+  assert_contains "J8/$1x$2-one-left" "≥ 100   438 of 2,969"
+  esc
+  quit
+done
+
+# Enter on a cutoff, the table of percentiles and its keys, x, and all rows beside a
+# filter.
+start_app "$QA_TMP/tail.csv"
+send "lll" 0.15
+send "p" 0.40
+send "c100" 0.15; enter 0.30
+enter 0.30
+assert_contains "J8/cut-keeps"  "Filter amount: >= 100"
+assert_contains "J8/cut-rows"   "Row 1/438 "
+send "F" 0.20
+send "p" 0.40
+assert_contains "J8/cut-kept"   "≥ 100   438 of 2,969"
+# The scale the chart chose is still said why when it opens again.
+assert_contains "J8/log-why-kept" "log X (max 1,170 × median)"
+key Tab
+assert_contains "J8/pct-title"  "amount · percentiles · 3,000 rows · 31 empty · 990 zeros"
+assert_contains "J8/pct-p99"    "p99  *578.35  *30  *1.0%  *13.2%"
+assert_contains "J8/pct-p90"    "p90  *155.9  *297  *10.0%  *74.1%"
+assert_not_contains "J8/pct-no-p0.1" "p0.1 "
+send "G" 0.20
+assert_contains "J8/pct-line"   "max   ≥ 666.93   1 of 2,969 rows with a value (<0.1%) · hold 0.5% of the sum"
+send "k" 0.20           # p99
+send "<" 0.30
+assert_contains "J8/pct-below"  "Filter amount: <= 578.35"
+send "F" 0.20
+send "p" 0.40
+key Tab                 # the share curve
+key Tab                 # the running total
+key Tab                 # back to the histogram
+send "x" 0.25
+assert_not_contains "J8/x-linear" "(max 1,170 × median)"
+send "x" 0.25
+esc
+# A filter: all rows beside, in the strip and in each cutoff.
+send "hh" 0.15
+send "f" 0.15; send "= pro" 0.20; enter 0.30
+send "ll" 0.15
+send "p" 0.40
+assert_contains "J8/all-strip"  "│ all "
+assert_contains "J8/all-bin"    " · all rows [0-9.<>]*% "
+assert_contains "J8/all-cutoff" "≥ 100   88 of 594 rows with a value (14.8%) · p85 · hold 85.8% of the sum   all rows: 438 of 2,969 (14.8%)"
+# At 100×25 the tables fit: the count of all rows goes, their share stays.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "c20" 0.15; enter 0.30
+assert_contains     "J8/100-cut-table" "cutoff   rows at or above   of rows with a value   percentile   of the sum   of all rows"
+assert_not_contains "J8/100-cut-count" "all rows at or above"
+key Tab
+assert_contains     "J8/100-pct-table" "value   rows at or above   of rows with a value   of the sum   of all rows"
+esc
+quit
+
+# ── Suite J9: a measure in narrow panes, on a cut result ─────────────────────
+echo ""
+echo "=== Suite J9: a measure in narrow panes, on a cut result ==="
+
+# tail.csv of Suite G2, as the first 3,000 rows of a longer result, plan = pro.
+for size in "150 30" "100 25" "80 24"; do
+  set -- $size
+  start_app "--partial $QA_TMP/tail.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  send "l" 0.15
+  send "f" 0.15; send "= pro" 0.20; enter 0.30
+  send "ll" 0.15
+  send "p" 0.40
+  # The status line leaves out whole parts (why the log, the range, the mean, the word
+  # Filter) and keeps the filter and the cut.
+  case "$1" in
+    150) STATUS="| median 0.57 (p10 0 · p90 160.4) · mean 48.15 | Filter plan: = pro | first 3,000 rows only" ;;
+    100) STATUS="· log X | median 0.57 · mean 48.15 | Filter plan: = pro | first 3,000 rows only" ;;
+    *)   STATUS="· log X | median 0.57 | plan: = pro | first 3,000 rows only" ;;
+  esac
+  assert_contains     "J9/$1x$2-status"  "^ Histogram · [0-9]* bins .*$STATUS"
+  assert_not_contains "J9/$1x$2-no-cut"  "…"
+  # All rows are the first 3,000: the second strip says first, nothing says all rows.
+  assert_contains     "J9/$1x$2-strip"   "│first "
+  assert_not_contains "J9/$1x$2-no-all"  "all rows"
+  # The keys of the bins stay in the bar, and Tab opens the percentiles from 100 cells.
+  assert_contains "J9/$1x$2-keys" "h l  Bin .*Enter  Filter .*o  Go to row .*c  Cutoff "
+  if [ "$1" != 80 ]; then assert_contains "J9/$1x$2-tab" "Tab  Percentiles "; fi
+  # Two cutoffs: j k and d stay; the table leaves out whole columns.
+  send "c100" 0.15; enter 0.30
+  send "c20" 0.15; enter 0.30
+  assert_contains "J9/$1x$2-cut-keys" "h l  Bin .*j k  Pick .*d  Drop .*Enter  Filter .*c  Cutoff "
+  case "$1" in
+    150) HEAD="of the sum   first 3,000 rows at or above   of first 3,000 rows" ;;
+    100) HEAD="percentile   of the sum   of first 3,000 rows │" ;;
+    *)   HEAD="of rows with a value   of the sum  *│" ;;
+  esac
+  assert_contains "J9/$1x$2-cut-head" "cutoff   rows at or above   .*$HEAD"
+  # The table of percentiles, with the first rows' columns as they fit.
+  send "l" 0.15
+  key Tab
+  assert_contains     "J9/$1x$2-pct"       "amount · percentiles · 600 rows"
+  assert_contains     "J9/$1x$2-pct-keys"  "j k  Line .*Enter  Keep ≥ .*<  Keep ≤ .*o  Go to row "
+  assert_not_contains "J9/$1x$2-pct-whole" "…"
+  esc
+  quit
+done
 
 # ── Suite J2: Scatter ─────────────────────────────────────────────────────────
 echo ""
@@ -1383,26 +1708,32 @@ esc
 esc
 send "q" 0.10
 
-# J6-4: Tab in a histogram: the running total, the same bins.
+# J6-4: Tab in a histogram: the table of percentiles, the share curve, then the running
+# total on the same bins.
 start_app "tests/fixtures/sales_times.csv"
 send "lllll" 0.15         # amount (col 6)
 send "p" 0.40
-send "x" 0.25             # log X: the cursor's bin is the first, from 12
+# The largest amount is over fifty times the median: the chart opens on log X by itself,
+# and says why; g puts the cursor on the first bin, from 12.
+assert_contains "J6/log-by-itself" "Histogram · [0-9]* bins · log X (max [0-9,]* × median) |"
+send "g" 0.20
 BINS_HIST="$(cap | grep -o 'Histogram · [0-9]* bins' | grep -o '[0-9]*')"
 assert_contains "J6/log-first-bin" "\[12, 15)   482 rows"
 # 58 amounts are empty: the shares are of the 1,942 rows with a value, and say so.
-assert_contains "J6/readout-base" "482 rows · 24.8% of rows with a value   at or above 12: 1,942 · 100%"
+assert_contains "J6/readout-base" "482 rows · 24.8% of rows with a value · from p0 to p25   at or above 12: 1,942 · 100%"
+assert_contains "J6/tab-says"     "Tab  Percentiles"
 key Tab
-assert_contains "J6/running"      "amount · share of rows at or below · 2,000 rows · 58 empty"
-BINS_RUN="$(cap | grep -o 'Running total · [0-9]* bins' | grep -o '[0-9]*')"
-if [ -n "$BINS_HIST" ] && [ "$BINS_HIST" = "$BINS_RUN" ]; then ok "J6/running-same-bins"; else bad "J6/running-same-bins" "histogram $BINS_HIST, running total $BINS_RUN"; fi
-assert_contains "J6/running-bin"  "24.8% of the rows with a value (482) are below 15"
+assert_contains "J6/percentiles"  "amount · percentiles · 2,000 rows · 58 empty"
+assert_contains "J6/pct-tab-says" "Tab  Share curve"
 # The curve is cut where the cursor's bin starts, as the histogram's "at or above 12"
 # reads (it once kept 0, where the linear bins had put the cursor).
 key Tab
 assert_contains "J6/curve-at-bin" "the top 100% of rows with a value (1,942) hold 100% of the sum · they are ≥ 12  "
 key Tab
-key Tab
+assert_contains "J6/running"      "amount · share of rows at or below · 2,000 rows · 58 empty"
+BINS_RUN="$(cap | grep -o 'Running total · [0-9]* bins' | grep -o '[0-9]*')"
+if [ -n "$BINS_HIST" ] && [ "$BINS_HIST" = "$BINS_RUN" ]; then ok "J6/running-same-bins"; else bad "J6/running-same-bins" "histogram $BINS_HIST, running total $BINS_RUN"; fi
+assert_contains "J6/running-bin"  "24.8% of the rows with a value (482) are below 15"
 send "g" 0.20
 assert_contains "J6/running-line" "% of the rows with a value ([0-9,]*) are below "
 RUN_ROWS="$(cap | grep -o 'with a value ([0-9,]*) are below' | grep -o '[0-9,]*' | tr -d ,)"
@@ -1411,10 +1742,14 @@ assert_contains "J6/running-kept" "Row 1/${RUN_ROWS:-x} "
 send "F" 0.20
 
 # J6-5: the share curve: digits jump to shares of rows, the sentence reads the cut.
+# The chart opens on the running total it was left on: on to the histogram, the
+# percentiles, the curve.
 send "p" 0.40
 key Tab
+key Tab
+key Tab
 assert_contains "J6/curve-title"  "amount · share of the sum, largest rows first · 2,000 rows · 58 empty"
-assert_contains "J6/curve-state"  "Share curve | p50 21.97"
+assert_contains "J6/curve-state"  "Share curve | median 21.97 (p10 [0-9.]* · p90 [0-9.,]*) · mean "
 send "3" 0.20
 assert_contains "J6/curve-1pc"    "the top 1.0% of rows with a value (20) hold 30.7% of the sum · they are ≥ 737.54"
 send "1" 0.20
@@ -1447,11 +1782,12 @@ send "F" 0.20
 send "p" 0.40
 assert_contains "J6/curve-reopen" "the top 1.0% of rows with a value (20) hold 30.7% of the sum"
 key Tab
-assert_contains "J6/curve-back"   "Histogram · [0-9]* bins"
+assert_contains "J6/curve-on"     "Running total · [0-9]* bins"
 
 # J6-9: the views fit 100×25 and 150×30.
 rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
 sleep 0.3
+key Tab
 key Tab
 key Tab
 assert_contains "J6/100-curve"    "the top 1.0% of rows with a value (20) hold 30.7% of the sum"
@@ -2500,7 +2836,7 @@ send "p" 0.40
 assert_contains "CUT3/chart-cut"    "^ Histogram.* | first 100 rows only *$"
 esc
 send "e" 0.30
-assert_contains "CUT3/info-cut"     "these rows  first 100 rows"
+assert_contains "CUT3/info-cut"     "these rows  *first 100 rows"
 esc
 send "i" 0.30
 assert_contains "CUT3/list-cut"     "Columns · 19 rows · first 100 rows only"

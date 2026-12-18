@@ -4,7 +4,7 @@
 //!
 //! | Kind | Shape |
 //! |---|---|
-//! | measure | eight bars over the range of the values (over their log when a few values are far larger than the rest), then `median 24 · p99 890` |
+//! | measure | eight bars over the range of the values (over their log when a few values are far larger than the rest), then `median 24 (3 to 120) · mean 61.4`: the range is p10 to p90 |
 //! | date | eight bars of rows over the span, then the first and the last day |
 //! | category, flag | the values with their shares of the rows, as many as fit |
 //! | id | `all different`, or how many values appear again (`330 repeat`) |
@@ -19,6 +19,7 @@
 use crate::app::{group_digits, nearest_rank, App, ColumnLayout, Mode};
 use crate::info;
 use crate::kind::Kind;
+use crate::plot::ladder;
 use crate::plot::scale::{log_constant, symlog};
 use crate::theme::Theme;
 use polars::prelude::*;
@@ -34,7 +35,7 @@ pub const OPEN_BUDGET: Duration = Duration::from_millis(80);
 /// Time spent reading lines each time the event loop has waited for a key.
 pub const TICK_BUDGET: Duration = Duration::from_millis(30);
 /// The widest a shape gets.
-pub const SHAPE_MAX: usize = 48;
+pub const SHAPE_MAX: usize = 64;
 /// A shape narrower than this says nothing, and is left out.
 const SHAPE_MIN: usize = 8;
 /// The widest a name and its mark get, and the narrowest a pane can cut them to.
@@ -74,6 +75,9 @@ pub enum Shape {
 pub enum Part {
     Value(String),
     Word(String),
+    /// What follows, up to the next of these, is left out whole when the words of bars
+    /// are too long for their room: the lowest first.
+    Spare(u8),
 }
 
 fn width(text: &str) -> usize {
@@ -208,8 +212,8 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
     }
 }
 
-/// Eight bars over the values, then the median and the 99th percentile as the table
-/// writes them.
+/// Eight bars over the values, then the median with its usual range (p10 to p90, from
+/// ten rows) as the table writes them, and the mean.
 fn measure_shape(series: &Series) -> Shape {
     let values: Vec<f64> = series
         .cast(&DataType::Float64)
@@ -228,22 +232,41 @@ fn measure_shape(series: &Series) -> Shape {
         .drop_nulls()
         .sort(SortOptions::default())
         .unwrap_or_else(|_| series.clear());
+    // As the table writes the value, without the `.0` of a whole number; with NaN or
+    // infinities among the values (left out, as the chart leaves them), from the number.
+    let mut finite = values.clone();
+    finite.sort_by(f64::total_cmp);
+    let odd = sorted.len() != finite.len();
     let at = |q: f64| -> String {
-        nearest_rank(sorted.len(), q)
-            .and_then(|i| sorted.slice(i as i64, 1).cast(&DataType::String).ok())
+        let Some(i) = nearest_rank(finite.len(), q) else {
+            return String::new();
+        };
+        if odd {
+            return ladder::spell(finite[i]);
+        }
+        sorted
+            .slice(i as i64, 1)
+            .cast(&DataType::String)
+            .ok()
             .and_then(|s| s.str().ok().and_then(|t| t.get(0).map(str::to_string)))
-            .map(|v| group_digits(&v))
+            .map(|v| group_digits(ladder::plain(&v)))
             .unwrap_or_default()
     };
-    Shape::Bars(
-        bars,
-        vec![
-            Part::Word("median ".to_string()),
-            Part::Value(at(0.5)),
-            Part::Word(" · p99 ".to_string()),
-            Part::Value(at(0.99)),
-        ],
-    )
+    // Too long for its room, the range goes first, then the mean.
+    let mut words = vec![Part::Word("median ".to_string()), Part::Value(at(0.5))];
+    if ladder::supported(finite.len(), 0.1) {
+        words.push(Part::Spare(1));
+        words.push(Part::Word(" (".to_string()));
+        words.push(Part::Value(at(0.1)));
+        words.push(Part::Word(" to ".to_string()));
+        words.push(Part::Value(at(0.9)));
+        words.push(Part::Word(")".to_string()));
+    }
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    words.push(Part::Spare(2));
+    words.push(Part::Word(" · mean ".to_string()));
+    words.push(Part::Value(ladder::mean_text(mean, &values)));
+    Shape::Bars(bars, words)
 }
 
 /// Eight bars of rows over the span, then the first and the last day.
@@ -271,6 +294,7 @@ fn parts_width(parts: &[Part]) -> usize {
         .iter()
         .map(|p| match p {
             Part::Value(t) | Part::Word(t) => width(t),
+            Part::Spare(_) => 0,
         })
         .sum()
 }
@@ -317,6 +341,7 @@ fn fit_parts(parts: &[Part], room: usize) -> Vec<(String, Role)> {
         let (text, role) = match part {
             Part::Value(t) => (t, Role::Value),
             Part::Word(t) => (t, Role::Word),
+            Part::Spare(_) => continue,
         };
         if left == 0 {
             break;
@@ -328,6 +353,47 @@ fn fit_parts(parts: &[Part], room: usize) -> Vec<(String, Role)> {
         if !whole {
             break;
         }
+    }
+    out
+}
+
+/// The words after bars in `room` cells, never a value cut: the spare parts are left
+/// out whole, the lowest first; still too long, the words go (a first day alone would
+/// read as the whole span).
+fn whole_parts(parts: &[Part], room: usize) -> Vec<(String, Role)> {
+    let mut spare: Vec<u8> = parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Spare(k) => Some(*k),
+            _ => None,
+        })
+        .collect();
+    spare.sort_unstable();
+    let mut dropped: Vec<u8> = Vec::new();
+    let kept = |dropped: &[u8]| {
+        let mut out = Vec::new();
+        let mut off = false;
+        for part in parts {
+            match part {
+                Part::Spare(k) => off = dropped.contains(k),
+                Part::Value(t) if !off => out.push((t.clone(), Role::Value)),
+                Part::Word(t) if !off => out.push((t.clone(), Role::Word)),
+                _ => {}
+            }
+        }
+        out
+    };
+    let mut out = kept(&dropped);
+    let used = |out: &[(String, Role)]| out.iter().map(|(t, _)| width(t)).sum::<usize>();
+    for k in spare {
+        if used(&out) <= room {
+            break;
+        }
+        dropped.push(k);
+        out = kept(&dropped);
+    }
+    if used(&out) > room {
+        out.clear();
     }
     out
 }
@@ -349,9 +415,12 @@ pub fn fit(shape: &Shape, room: usize) -> Vec<(String, Role)> {
                 })
                 .collect();
             let mut out = vec![(drawn, Role::Bar)];
-            if room > BARS + 2 {
+            let words = room
+                .checked_sub(BARS + 2)
+                .map_or(Vec::new(), |r| whole_parts(parts, r));
+            if !words.is_empty() {
                 out.push(("  ".to_string(), Role::Word));
-                out.extend(fit_parts(parts, room - BARS - 2));
+                out.extend(words);
             }
             out
         }
