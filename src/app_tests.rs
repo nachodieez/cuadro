@@ -1207,6 +1207,13 @@ mod cycle_agg_tests {
         app.cycle_groupby_agg();
         assert_eq!(app.groupby.aggs[&1], AggFunc::Max);
 
+        // The newer two come after the first five, so those keep their presses.
+        app.cycle_groupby_agg();
+        assert_eq!(app.groupby.aggs[&1], AggFunc::Median);
+
+        app.cycle_groupby_agg();
+        assert_eq!(app.groupby.aggs[&1], AggFunc::Distinct);
+
         // One more cycle removes the agg entirely
         app.cycle_groupby_agg();
         assert!(!app.groupby.aggs.contains_key(&1));
@@ -1929,5 +1936,579 @@ mod group_digits_tests {
         assert_eq!(group_digits("-1234567.50"), "-1,234,567.50");
         assert_eq!(group_digits("inf"), "inf");
         assert_eq!(group_digits("NaN"), "NaN");
+    }
+}
+
+mod share_tests {
+    use super::super::share_of_rows;
+
+    #[test]
+    fn the_rows_left_are_said_with_their_share_of_every_row() {
+        // 1204 / 61000 = 0.019737… → 2.0%
+        assert_eq!(share_of_rows(1204, 61000), "1,204 of 61,000 rows (2.0%)");
+        // 1 / 3 = 33.33…%
+        assert_eq!(share_of_rows(1, 3), "1 of 3 rows (33.3%)");
+        // 3 / 61000 = 0.0049% rounds to nothing, so it is said as under a tenth.
+        assert_eq!(share_of_rows(3, 61000), "3 of 61,000 rows (<0.1%)");
+        assert_eq!(share_of_rows(0, 10), "0 of 10 rows (0.0%)");
+        assert_eq!(share_of_rows(10, 10), "10 of 10 rows (100.0%)");
+        assert_eq!(share_of_rows(0, 0), "0 of 0 rows (0.0%)");
+    }
+}
+
+mod drop_tests {
+    use super::*;
+
+    /// Six orders; `city` has an empty cell in row 4.
+    fn make_app() -> App {
+        let df = df! {
+            "status" => ["open", "closed", "open", "paid", "closed", "open"],
+            "city" => [Some("Lyon"), Some("Nice"), Some("Lyon"), Some("Metz"), None, Some("Nice")],
+            "amount" => [10i64, 20, 30, 40, 50, 60],
+        }
+        .unwrap();
+        let mut app = App::new(df, "orders.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        app
+    }
+
+    fn amounts(app: &App) -> Vec<i64> {
+        app.view
+            .column("amount")
+            .unwrap()
+            .i64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect()
+    }
+
+    #[test]
+    fn not_equal_drops_the_empty_cells_too() {
+        // Why `x` writes `not in` on a column with empty cells: `!=` drops them.
+        let mut app = make_app();
+        app.add_filter("city", "!= Lyon").unwrap();
+        assert_eq!(amounts(&app), [20, 40, 60]);
+    }
+
+    #[test]
+    fn x_drops_the_rows_with_the_value_and_the_next_row_takes_the_cursor() {
+        let mut app = make_app();
+        app.state.select(Some(1)); // closed, amount 20
+        app.drop_by_cell();
+        assert_eq!(
+            app.filter.filters,
+            [("status".to_string(), "!= closed".to_string())]
+        );
+        assert_eq!(amounts(&app), [10, 30, 40, 60]);
+        // Row 1 is gone: the row after it (amount 30) is where the cursor was.
+        assert_eq!(app.state.selected(), Some(1));
+        assert_eq!(app.cell_value(1, 2), Some(Some("30".to_string())));
+    }
+
+    #[test]
+    fn x_again_on_the_same_column_makes_one_filter_of_the_values() {
+        let mut app = make_app();
+        app.state.select(Some(1)); // closed
+        app.drop_by_cell();
+        app.state.select(Some(0)); // open
+        app.drop_by_cell();
+        assert_eq!(
+            app.filter.filters,
+            [(
+                "status".to_string(),
+                r#"not in ["closed","open"]"#.to_string()
+            )]
+        );
+        assert_eq!(amounts(&app), [40]);
+        // On another column it is a filter of its own.
+        let mut app = make_app();
+        app.drop_by_cell(); // status open
+        app.state.select_column(Some(1));
+        app.drop_by_cell(); // city Nice (row 0 is now closed in Nice)
+        assert_eq!(app.filter.filters.len(), 2);
+    }
+
+    #[test]
+    fn x_on_a_column_with_empty_cells_keeps_them() {
+        let mut app = make_app();
+        app.state.select_column(Some(1));
+        app.drop_by_cell(); // Lyon
+        assert_eq!(
+            app.filter.filters,
+            [("city".to_string(), r#"not in ["Lyon"]"#.to_string())]
+        );
+        assert_eq!(amounts(&app), [20, 40, 50, 60]);
+    }
+
+    #[test]
+    fn x_on_an_empty_cell_drops_the_empty_rows() {
+        let mut app = make_app();
+        app.state.select_column(Some(1));
+        app.state.select(Some(4));
+        app.drop_by_cell();
+        assert_eq!(
+            app.filter.filters,
+            [("city".to_string(), "!= (null)".to_string())]
+        );
+        assert_eq!(amounts(&app), [10, 20, 30, 40, 60]);
+        // Then a value: one list, the empty cell named in it.
+        app.state.select(Some(0));
+        app.drop_by_cell();
+        assert_eq!(
+            app.filter.filters,
+            [("city".to_string(), r#"not in [null,"Lyon"]"#.to_string())]
+        );
+        assert_eq!(amounts(&app), [20, 40, 60]);
+    }
+
+    #[test]
+    fn x_with_a_selection_drops_every_value_of_the_selected_rows() {
+        let mut app = make_app();
+        app.state.select(Some(2));
+        app.selection_anchor = Some((3, 0)); // rows 2 and 3: open, paid
+        app.drop_by_cell();
+        assert_eq!(
+            app.filter.filters,
+            [(
+                "status".to_string(),
+                r#"not in ["open","paid"]"#.to_string()
+            )]
+        );
+        assert_eq!(amounts(&app), [20, 50]);
+        assert!(app.selection().is_none());
+        // Rows 0 and 2 to 3 are gone; row 1 stays before the block, so the cursor
+        // lands on the row after it.
+        assert_eq!(app.state.selected(), Some(1));
+    }
+
+    #[test]
+    fn x_on_a_number_compares_it_as_a_number() {
+        let mut app = make_app();
+        app.state.select_column(Some(2));
+        app.drop_by_cell(); // amount 10
+        assert_eq!(
+            app.filter.filters,
+            [("amount".to_string(), "!= 10".to_string())]
+        );
+        assert_eq!(app.view.height(), 5);
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_line_on_the_screen() {
+        let df = df!("n" => (0..100i64).map(|i| i % 3).collect::<Vec<_>>()).unwrap();
+        let mut app = App::new(df, "n.csv".to_string(), crate::theme::default_theme());
+        app.viewport.row = 40;
+        app.state.select(Some(45)); // 45 % 3 = 0: line 5 of the screen
+        app.drop_by_cell();
+        // 30 of the 45 rows before it stay; the cursor is on the row after it, at line 5.
+        assert_eq!(app.state.selected(), Some(30));
+        assert_eq!(app.viewport.row, 25);
+    }
+}
+
+mod history_tests {
+    use super::*;
+
+    fn make_app() -> App {
+        let df = df! {
+            "status" => ["open", "closed", "open", "paid", "closed", "open"],
+            "city" => ["Lyon", "Nice", "Lyon", "Metz", "Nice", "Nice"],
+            "amount" => [10i64, 20, 30, 40, 50, 60],
+        }
+        .unwrap();
+        let mut app = App::new(df, "orders.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        app
+    }
+
+    fn amounts(app: &App) -> Vec<i64> {
+        app.view
+            .column("amount")
+            .unwrap()
+            .i64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect()
+    }
+
+    /// The amount of the cursor's row: which row the cursor is on.
+    fn cursor_amount(app: &App) -> String {
+        let row = app.state.selected().unwrap();
+        let col = app.headers.iter().position(|h| h == "amount").unwrap();
+        app.cell_value(row, col).flatten().unwrap()
+    }
+
+    #[test]
+    fn u_takes_back_a_filter_and_says_which() {
+        let mut app = make_app();
+        app.state.select(Some(1));
+        app.filter_by_cell(); // status = closed
+        app.checkpoint();
+        assert_eq!(amounts(&app), [20, 50]);
+        app.undo();
+        assert!(app.filter.filters.is_empty());
+        assert_eq!(amounts(&app), [10, 20, 30, 40, 50, 60]);
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ undid: filter status = closed ")
+        );
+        // The cursor is back on the row it was on.
+        assert_eq!(cursor_amount(&app), "20");
+        app.redo();
+        assert_eq!(amounts(&app), [20, 50]);
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✓ redid: filter status = closed ")
+        );
+        assert_eq!(cursor_amount(&app), "20");
+    }
+
+    #[test]
+    fn nothing_to_undo_or_redo_is_said() {
+        let mut app = make_app();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✗ Nothing to undo "));
+        app.redo();
+        assert_eq!(app.status.as_deref(), Some(" ✗ Nothing to redo "));
+    }
+
+    #[test]
+    fn moving_the_cursor_and_widths_are_not_changes() {
+        let mut app = make_app();
+        app.select_next_row();
+        app.checkpoint();
+        app.grow_selected_column();
+        app.checkpoint();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✗ Nothing to undo "));
+    }
+
+    #[test]
+    fn each_step_goes_back_in_order_and_a_new_change_drops_the_redo() {
+        let mut app = make_app();
+        app.add_filter("city", "= Nice").unwrap();
+        app.checkpoint();
+        app.state.select_column(Some(2));
+        app.sort_by_column(); // amount ▲
+        app.checkpoint();
+        app.sort_by_column(); // amount ▼
+        app.checkpoint();
+        assert_eq!(amounts(&app), [60, 50, 20]);
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: sort amount ▼ "));
+        assert_eq!(amounts(&app), [20, 50, 60]);
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: sort amount ▲ "));
+        assert!(app.sort.sorts.is_empty());
+        app.redo();
+        assert_eq!(app.sort.sorts, [(2, SortDirection::Ascending)]);
+        // A new change after an undo: the step that was undone cannot come back.
+        app.state.select_column(Some(0));
+        app.drop_by_cell();
+        app.checkpoint();
+        app.redo();
+        assert_eq!(app.status.as_deref(), Some(" ✗ Nothing to redo "));
+        app.undo();
+        app.undo();
+        app.undo();
+        assert!(app.filter.filters.is_empty() && app.sort.sorts.is_empty());
+    }
+
+    #[test]
+    fn clearing_filters_and_sorts_comes_back_whole() {
+        let mut app = make_app();
+        app.add_filter("city", "= Nice").unwrap();
+        app.add_filter("amount", "> 25").unwrap();
+        app.checkpoint();
+        app.filter.filters.clear();
+        app.update_filter();
+        app.checkpoint();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: clear filters "));
+        assert_eq!(amounts(&app), [50, 60]);
+    }
+
+    #[test]
+    fn hiding_and_pinning_are_steps() {
+        let mut app = make_app();
+        app.hide_column(1);
+        app.checkpoint();
+        app.toggle_pin(2);
+        app.checkpoint();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: pin amount "));
+        assert!(app.layout.pinned.is_empty());
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: hide city "));
+        assert_eq!(app.layout.display(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_group_by_is_undone_with_its_marks_and_redone() {
+        let mut app = make_app();
+        app.toggle_groupby_key(); // status
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg(); // amount Σ
+        app.checkpoint();
+        // Marking is not a step.
+        assert!(app.history.undo.is_empty());
+        app.apply_groupby();
+        app.checkpoint();
+        assert_eq!(app.headers, ["status", "amount_sum"]);
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: group by status "));
+        assert!(!app.groupby.active);
+        assert_eq!(app.view.height(), 6);
+        // The marks are as they were before B.
+        assert_eq!(app.header_label(0), "status [K]");
+        assert_eq!(app.header_label(2), "amount [Σ]");
+        app.redo();
+        assert!(app.groupby.active);
+        assert_eq!(app.headers, ["status", "amount_sum"]);
+        assert_eq!(app.view.height(), 3);
+    }
+
+    #[test]
+    fn ungrouping_is_undone_back_into_the_grouped_view_with_its_filter_and_sort() {
+        let mut app = make_app();
+        app.toggle_groupby_key();
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        app.add_filter("amount_sum", "> 50").unwrap(); // closed 70, open 100
+        app.state.select_column(Some(1));
+        app.sort_by_column();
+        app.checkpoint();
+        app.clear_groupby();
+        app.checkpoint();
+        assert_eq!(app.view.height(), 6);
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: ungroup "));
+        assert!(app.groupby.active);
+        assert_eq!(
+            app.filter.filters,
+            [("amount_sum".to_string(), "> 50".to_string())]
+        );
+        assert_eq!(app.sort.sorts, [(1, SortDirection::Ascending)]);
+        let sums: Vec<i64> = app
+            .view
+            .column("amount_sum")
+            .unwrap()
+            .i64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect();
+        assert_eq!(sums, [70, 100]);
+    }
+
+    #[test]
+    fn the_cursor_follows_its_row_through_a_sort_taken_back() {
+        let mut app = make_app();
+        app.state.select_column(Some(2));
+        app.sort_by_column();
+        app.sort_by_column(); // amount ▼: 60 50 40 30 20 10
+        app.checkpoint();
+        app.state.select(Some(1)); // amount 50
+        app.undo(); // back to ▲
+        assert_eq!(cursor_amount(&app), "50");
+        assert_eq!(app.state.selected(), Some(4));
+    }
+
+    #[test]
+    fn the_cursor_goes_to_the_row_that_takes_its_place_when_its_row_is_gone() {
+        let mut app = make_app();
+        app.add_filter("city", "= Nice").unwrap(); // 20 50 60
+        app.checkpoint();
+        app.filter.filters.clear();
+        app.update_filter();
+        app.checkpoint();
+        app.state.select(Some(2)); // amount 30, Lyon: not a row of the filtered view
+        app.undo();
+        // Of the rows before it (10, 20), 20 is kept: the cursor lands after it, on 50.
+        assert_eq!(cursor_amount(&app), "50");
+    }
+
+    #[test]
+    fn a_column_from_a_map_key_is_taken_away_and_made_again() {
+        let df = df! {
+            "id" => [1i64, 2, 3],
+            "attrs" => [r#"{"plan":"free"}"#, r#"{"plan":"team"}"#, r#"{"plan":"free"}"#],
+        }
+        .unwrap();
+        let mut app = App::new(df, "m.csv".to_string(), crate::theme::default_theme());
+        app.add_key_column(1, "plan");
+        app.checkpoint();
+        app.add_filter("attrs.plan", "= free").unwrap();
+        app.checkpoint();
+        app.undo();
+        app.undo();
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: column attrs.plan "));
+        assert_eq!(app.headers, ["id", "attrs"]);
+        assert_eq!(app.df.width(), 2);
+        assert_eq!(app.view.height(), 3);
+        app.redo();
+        app.redo();
+        assert_eq!(app.headers, ["id", "attrs", "attrs.plan"]);
+        assert_eq!(app.layout.display(), [0, 1, 2]);
+        assert_eq!(app.view.height(), 2);
+    }
+
+    #[test]
+    fn the_history_keeps_the_last_fifty_steps() {
+        let mut app = make_app();
+        for i in 0..60 {
+            app.add_filter("amount", &format!("> {i}")).unwrap();
+            app.checkpoint();
+        }
+        let mut steps = 0;
+        loop {
+            app.undo();
+            if app.status.as_deref() == Some(" ✗ Nothing to undo ") {
+                break;
+            }
+            steps += 1;
+        }
+        assert_eq!(steps, 50);
+        // The first ten filters are older than the history: they stay.
+        assert_eq!(app.filter.filters.len(), 10);
+    }
+
+    #[test]
+    fn keys_and_summaries_cannot_change_while_grouped() {
+        let mut app = make_app();
+        app.toggle_groupby_key();
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        app.state.select_column(Some(1));
+        app.cycle_groupby_agg();
+        app.toggle_groupby_key();
+        assert_eq!(app.groupby.keys, [0]);
+        assert_eq!(app.groupby.aggs.len(), 1);
+        assert_eq!(
+            app.status.as_deref(),
+            Some(" ✗ B ungroups first: keys and summaries are set on the rows ")
+        );
+    }
+}
+
+mod new_summary_tests {
+    use super::*;
+
+    fn make_app() -> App {
+        let df = df! {
+            "dept" => ["eng", "eng", "eng", "hr", "hr"],
+            "sal" => [Some(100i64), Some(200), Some(600), Some(150), None],
+            "customer" => [Some("ann"), Some("bo"), Some("ann"), Some("cy"), None],
+        }
+        .unwrap();
+        App::new(df, "s.csv".to_string(), crate::theme::default_theme())
+    }
+
+    fn cycle_to(app: &mut App, col: usize, func: AggFunc) {
+        app.state.select_column(Some(col));
+        while app.groupby.aggs.get(&col) != Some(&func) {
+            app.cycle_groupby_agg();
+        }
+    }
+
+    #[test]
+    fn median_and_different_values_per_group() {
+        let mut app = make_app();
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        cycle_to(&mut app, 1, AggFunc::Median);
+        cycle_to(&mut app, 2, AggFunc::Distinct);
+        assert_eq!(app.header_label(1), "sal [½]");
+        assert_eq!(app.header_label(2), "customer [≠]");
+        app.apply_groupby();
+        assert_eq!(app.headers, ["dept", "sal_median", "customer_distinct"]);
+        // eng: 100 200 600 → 200; hr: 150 and an empty cell → 150.
+        let medians: Vec<f64> = app
+            .view
+            .column("sal_median")
+            .unwrap()
+            .cast(&DataType::Float64)
+            .unwrap()
+            .f64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect();
+        assert_eq!(medians, [200.0, 150.0]);
+        // eng: ann bo ann → 2; hr: cy and an empty cell → 1 (an empty cell is no value).
+        let distinct: Vec<i64> = app
+            .view
+            .column("customer_distinct")
+            .unwrap()
+            .cast(&DataType::Int64)
+            .unwrap()
+            .i64()
+            .unwrap()
+            .into_no_null_iter()
+            .collect();
+        assert_eq!(distinct, [2, 1]);
+    }
+
+    #[test]
+    fn a_text_column_takes_a_count_and_different_values() {
+        let mut app = make_app();
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        cycle_to(&mut app, 2, AggFunc::Count);
+        app.apply_groupby();
+        assert!(app.groupby.active);
+        app.clear_groupby();
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        cycle_to(&mut app, 2, AggFunc::Distinct);
+        app.apply_groupby();
+        assert_eq!(app.headers, ["dept", "customer_distinct"]);
+        // A sum or a median of text is a column of empty cells, as the manual says.
+        for func in [AggFunc::Sum, AggFunc::Mean, AggFunc::Median] {
+            app.clear_groupby();
+            app.state.select_column(Some(0));
+            app.toggle_groupby_key();
+            cycle_to(&mut app, 2, func);
+            app.apply_groupby();
+            assert_eq!(app.view.column(&app.headers[1]).unwrap().null_count(), 2);
+        }
+    }
+}
+
+mod mark_width_tests {
+    use super::*;
+
+    #[test]
+    fn a_column_widens_to_show_its_mark_and_never_narrows_for_it() {
+        let df = df!("customer" => ["a", "b"], "amount" => [1i64, 2]).unwrap();
+        let mut app = App::new(df, "m.csv".to_string(), crate::theme::default_theme());
+        app.autofit_all_columns();
+        assert_eq!(app.column_widths[1], 6); // "amount"
+        app.state.select_column(Some(1));
+        app.cycle_groupby_agg();
+        // "amount [Σ]" is 10 cells.
+        assert_eq!(app.column_widths[1], 10);
+        for _ in 0..7 {
+            app.cycle_groupby_agg();
+            assert_eq!(app.column_widths[1], 10);
+        }
+        app.state.select_column(Some(0));
+        app.toggle_groupby_key();
+        // "customer [K]" is 12 cells.
+        assert_eq!(app.column_widths[0], 12);
+    }
+
+    #[test]
+    fn the_grouped_table_opens_fitted_and_without_the_marks_of_the_rows() {
+        let df = df!("customer" => ["a", "b", "a"], "amount" => [1i64, 2, 3]).unwrap();
+        let mut app = App::new(df, "m.csv".to_string(), crate::theme::default_theme());
+        app.toggle_groupby_key();
+        app.state.select_column(Some(1));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        // "customer" and "amount_sum": no [K] or [Σ] on the grouped table's names.
+        assert_eq!(app.header_label(0), "customer");
+        assert_eq!(app.header_label(1), "amount_sum");
+        assert_eq!(app.column_widths, [8, 10]);
     }
 }

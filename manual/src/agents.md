@@ -49,7 +49,7 @@ Re-run the `--skill` command after upgrading cuadro to pick up any changes.
 
 | Command | Does |
 |---|---|
-| `state` | Show the file, columns and their types, filters, sorts, hidden and pinned columns, and cursor |
+| `state` | Show the file, columns and their types, filters, sorts, hidden and pinned columns, cursor, and whether the result was cut (`partial`) |
 | `rows '{"offset":0,"limit":50}'` | Return rows of the current view, up to 1,000 at a time, with every column, hidden ones too |
 | `filter '{"column":"region","query":"= North"}'` | Add a filter, like pressing <kbd>f</kbd>. Filters add up |
 | `clear_filters` | Remove every filter |
@@ -64,13 +64,18 @@ the list of tabs; the commands above act on the tab that is showing.
 
 | Command | Does |
 |---|---|
-| `tabs` | List the tabs: index (from 0), title, file, pinned, rows, and which one is showing |
+| `tabs` | List the tabs: index (from 0), title, file, pinned, rows, partial, and which one is showing |
 | `open '{"path":"/tmp/r.csv","title":"orders"}'` | Show a file. It replaces the newest tab that is not pinned, or opens a new one |
+| `open '{"path":"/tmp/r.csv","partial":true}'` | The same, for a result the sender cut at a row limit: the tab says `first 10,000 rows only` at the end of its status line (the number is its row count) for as long as it shows that result |
 | `tab '{"index":1}'` or `tab '{"step":-1}'` | Show that tab, or the one a step to the left |
 | `pin '{"index":1,"pinned":true}'` | Pin or unpin a tab. Without arguments: flip the tab that is showing |
 | `rename '{"index":1,"title":"large orders"}'` | Name a tab. Without `index`: the tab that is showing |
 | `close_tab '{"index":1}'` | Close a tab, pinned or not. Closing the last one quits |
 | `quit` | Close the viewer |
+
+`partial` is optional and false when left out; a file opened from the command line is
+partial only with `--partial`. A change made with these commands is one step for <kbd>U</kbd>, so the
+user can take it back.
 
 Filters use the same conditions as the <kbd>f</kbd> key: see
 [Finding rows](finding-rows.md#filter-keep-only-matching-rows). For the full

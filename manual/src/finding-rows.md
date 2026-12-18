@@ -45,6 +45,10 @@ Some details:
 Filters add up. Filter `region` to `= North`, then move to `amount` and filter
 `> 500`, and you see northern orders over 500. <kbd>F</kbd> removes every filter.
 
+While a filter is on, the status line says how many rows are left of the whole table
+and their share: `Row 1/1,204 of 61,000 rows (2.0%)`. When the line is too long for
+the pane, it is shortened from the end; the row count always stays.
+
 ### Paste a list
 
 To keep the rows of a list you have elsewhere (from a spreadsheet, a query or a
@@ -64,6 +68,35 @@ the word under the cursor: on a `North` cell of `region` it adds the filter `= N
 On an empty cell it keeps the empty ones. With a [selected block](copy-and-export.md#copy-a-block-of-cells),
 it keeps the rows holding any of the values of the selected rows in the cursor's column.
 The cursor stays on the row it was on.
+
+<kbd>x</kbd> is its twin: it drops the rows with the value under the cursor
+(`!= North`), and on an empty cell it drops the empty ones. With a selected block it
+drops every value of the selected rows in the cursor's column. The cursor stays on its
+line, on the row that takes the place of the one dropped.
+
+Press <kbd>x</kbd> on another value of the same column right after, and the column
+still has one filter, with both values in it: `not in ["North","South"]`. On a column
+with empty cells, <kbd>x</kbd> writes `not in ["North"]` even for one value, because
+`!=` would drop the empty cells too.
+
+## Step back: undo and redo
+
+<kbd>U</kbd> puts the table back as it was before the last change, and the bottom
+line says what it took back: `undid: filter status = closed`. <kbd>Ctrl-r</kbd> makes
+the change again. A change is anything that reshapes the table: a filter added or
+cleared (by any key, a paste, a chart or a compare), a sort, a column hidden, shown or
+pinned, a group-by run or cleared, a column made from a map key. Moving the cursor,
+widths and the theme are not changes.
+
+| Key | Does |
+|---|---|
+| <kbd>U</kbd> | Undo the last change |
+| <kbd>Ctrl-r</kbd> | Redo the change undone last |
+
+The cursor stays on its row when the row is still in the table, on the same line of
+the screen. Each tab keeps its own last 50 changes, and a new result in the tab starts
+afresh. As in an editor, a new change after an undo drops what could be redone. In a
+prompt, <kbd>U</kbd> is a letter like any other.
 
 ## Unique values: pick from a list
 

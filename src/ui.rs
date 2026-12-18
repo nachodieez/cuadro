@@ -300,7 +300,7 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let bar = match app.mode {
         // The card has the keys, and the line still says where the table stands.
-        Mode::Normal | Mode::RowCard => Paragraph::new(normal_status(app, theme)),
+        Mode::Normal | Mode::RowCard => Paragraph::new(normal_status(app, theme, chunks[1].width)),
         _ => {
             let (bar_text, bar_style) = get_bar(app, theme);
             Paragraph::new(bar_text).style(bar_style)
@@ -826,33 +826,33 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
 }
 
 /// The table's status line, in one shape whatever is active: where the cursor is
-/// first, always in the same place, then what shapes the view (group-by, search,
-/// filters, sort), each in its own colour. The file is named in the table's title and
-/// the keys in the bar below, so neither is repeated here.
-fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
+/// first, always in the same place (with a filter on, the rows left of the whole table
+/// and their share), then what shapes the view (group-by, search, filters, sort), each
+/// in its own colour, and last that the result was cut, when it was. The file is named
+/// in the table's title and the keys in the bar below, so neither is repeated here.
+/// A line too long for `width` loses the keys after the parts first, then the end of
+/// the parts; the row count and the cut are never shortened.
+fn normal_status<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
     let base = Style::default().bg(theme.bg_alt);
     let dim = base.fg(theme.fg_dim);
     let sep = base.fg(theme.border_idle);
+    let group = |n: usize| crate::app::group_digits(&n.to_string());
     let row = app
         .state
         .selected()
         .map_or(0, |i| i.saturating_add(1).min(app.view.height()));
-    let mut spans = vec![Span::styled(
-        format!(
-            " Row {}/{} | {}",
-            row,
-            app.view.height(),
-            app.column_counter()
-        ),
-        dim,
-    )];
-    // A part, and the key that undoes it, dimmed after it.
-    let mut part = |text: String, fg: Color, keys: &str| {
-        spans.push(Span::styled(" | ", sep));
-        spans.push(Span::styled(text, base.fg(fg)));
-        if !keys.is_empty() {
-            spans.push(Span::styled(format!(" · {}", keys), dim));
-        }
+    // A grouped view's rows are groups, not rows of the table: no share of them.
+    let rows = if app.filter.filters.is_empty() || app.groupby.active {
+        group(app.view.height())
+    } else {
+        crate::app::share_of_rows(app.view.height(), app.df.height())
+    };
+    let head = format!(" Row {}/{} | {}", group(row), rows, app.column_counter());
+    // The parts: a label that can go when room is short, what each says, its colour,
+    // and the key that undoes it.
+    let mut parts: Vec<(&str, String, Color, &str)> = Vec::new();
+    let mut part = |label: &'static str, text: String, fg: Color, keys: &'static str| {
+        parts.push((label, text, fg, keys))
     };
 
     if app.groupby.active {
@@ -870,19 +870,11 @@ fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
         aggs.sort_by_key(|(i, _)| *i);
         let aggs = aggs
             .iter()
-            .map(|(i, func)| {
-                let sym = match func {
-                    AggFunc::Sum => "Σ",
-                    AggFunc::Mean => "μ",
-                    AggFunc::Count => "#",
-                    AggFunc::Min => "↓",
-                    AggFunc::Max => "↑",
-                };
-                format!("{}[{}]", app.groupby.saved_headers[*i], sym)
-            })
+            .map(|(i, func)| format!("{}[{}]", app.groupby.saved_headers[*i], func.symbol()))
             .collect::<Vec<_>>()
             .join(" ");
         part(
+            "",
             format!("◆ Grouped by {} · {}", keys, aggs),
             theme.warn,
             "B clears",
@@ -896,6 +888,7 @@ fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
             .collect::<Vec<_>>()
             .join(", ");
         part(
+            "",
             format!("Group by {}", keys),
             theme.warn,
             "b toggles a key · a picks the summary · B runs",
@@ -903,6 +896,7 @@ fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
     }
     if !app.search.results.is_empty() {
         part(
+            "",
             format!(
                 "Search {}/{} \"{}\"",
                 app.search.cursor + 1,
@@ -914,10 +908,14 @@ fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
         );
     }
     if let Some(filters) = filters_text(app) {
-        part(filters, theme.info, "F clears");
+        let filters = filters
+            .strip_prefix("Filter ")
+            .unwrap_or(&filters)
+            .to_string();
+        part("Filter ", filters, theme.info, "F clears");
     }
     if let Some(ref err) = app.sort.error {
-        part(format!("Sort error: {}", err), theme.error, "S clears");
+        part("", format!("Sort error: {}", err), theme.error, "S clears");
     } else if !app.sort.sorts.is_empty() {
         let sorts = app
             .sort
@@ -934,9 +932,63 @@ fn normal_status<'a>(app: &App, theme: &Theme) -> Line<'a> {
             })
             .collect::<Vec<_>>()
             .join(" → ");
-        part(format!("Sort: {}", sorts), theme.info, "S clears");
+        part("Sort: ", sorts, theme.info, "S clears");
+    }
+    let cut = app
+        .partial
+        .then(|| format!("first {} rows only", group(app.df.height())));
+
+    // Shorten from the end: first the keys, then the labels (`Sort: amount▲` reads as
+    // `amount▲`), then the end of the parts themselves.
+    let cells = |text: &str| Span::raw(text).width();
+    let fixed = cells(&head) + cut.as_deref().map_or(0, |c| 3 + cells(c));
+    let total = |parts: &[(&str, String, Color, &str)]| {
+        fixed
+            + parts
+                .iter()
+                .map(|(label, text, _, k)| {
+                    let keys = if k.is_empty() { 0 } else { 3 + cells(k) };
+                    3 + cells(label) + cells(text) + keys
+                })
+                .sum::<usize>()
+    };
+    let room = width as usize;
+    for i in (0..parts.len()).rev() {
+        if total(&parts) <= room {
+            break;
+        }
+        parts[i].3 = "";
+    }
+    for i in (0..parts.len()).rev() {
+        if total(&parts) <= room {
+            break;
+        }
+        parts[i].0 = "";
+    }
+    while let Some(over) = total(&parts).checked_sub(room).filter(|&o| o > 0) {
+        let Some((_, text, _, _)) = parts.last_mut() else {
+            break;
+        };
+        let length = text.chars().count();
+        if length > over + 4 {
+            *text = text.chars().take(length - over - 1).collect::<String>() + "…";
+        } else {
+            parts.pop();
+        }
     }
 
+    let mut spans = vec![Span::styled(head, dim)];
+    for (label, text, fg, k) in parts {
+        spans.push(Span::styled(" | ", sep));
+        spans.push(Span::styled(format!("{label}{text}"), base.fg(fg)));
+        if !k.is_empty() {
+            spans.push(Span::styled(format!(" · {}", k), dim));
+        }
+    }
+    if let Some(cut) = cut {
+        spans.push(Span::styled(" | ", sep));
+        spans.push(Span::styled(cut, base.fg(theme.warn)));
+    }
     Line::from(spans).style(base)
 }
 
@@ -1260,7 +1312,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("f", "Enter filter mode (current column)"),
         key("Enter", "Apply filter"),
         key("F", "Clear all filters"),
-        key("*", "Keep the rows with the value under the cursor"),
+        key(
+            "* / x",
+            "Keep / drop the rows with the value under the cursor",
+        ),
         key("", "  with a selection: any value of the selected rows"),
         key(
             "paste",
@@ -1280,7 +1335,8 @@ fn help_text(theme: &Theme) -> Text<'static> {
         Line::raw(""),
         section("Group By"),
         key("b", "Toggle group-by key [K]"),
-        key("a", "Cycle aggregation  [Σ μ # ↓ ↑]"),
+        key("a", "Cycle aggregation  [Σ μ # ↓ ↑ ½ ≠]"),
+        key("", "  ½ median · ≠ different values"),
         key("B", "Execute / clear group-by"),
         Line::raw(""),
         section("Charts"),
@@ -1331,6 +1387,10 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Right-click", "On a header: sort by that column"),
         Line::raw(""),
         section("Other"),
+        key(
+            "U / Ctrl-r",
+            "Undo / redo the last change: filter, sort, columns",
+        ),
         key("u", "Unique values popup (searchable, Enter to filter)"),
         key(
             "",
@@ -2126,6 +2186,125 @@ mod cell_layout_tests {
         assert_eq!(&row[0..15], "  1234567890123", "{row:?}");
         let cut: String = row.chars().skip(16).take(15).collect();
         assert_eq!(cut, "12345678901234…", "{row:?}");
+    }
+
+    /// 1,000 orders: a quarter closed, cities in turn, amounts 0 to 999.
+    fn orders() -> App {
+        let n = 1000;
+        let df = df!(
+            "status" => (0..n).map(|i| ["open", "closed", "open", "paid"][i % 4]).collect::<Vec<_>>(),
+            "city" => (0..n).map(|i| ["Lyon", "Nice", "Metz", "Brest", "Lille"][i % 5]).collect::<Vec<_>>(),
+            "amount" => (0..n as i64).collect::<Vec<_>>()
+        )
+        .unwrap();
+        App::new(df, "orders.csv".to_string(), crate::theme::default_theme())
+    }
+
+    fn status_text(app: &App, width: u16) -> String {
+        let line = normal_status(app, crate::theme::default_theme(), width);
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn with_a_filter_the_status_line_says_the_rows_left_and_their_share() {
+        let mut app = orders();
+        assert_eq!(status_text(&app, 150), " Row 1/1,000 | Col 1/3");
+        app.add_filter("status", "= closed").unwrap();
+        // i % 4 == 1: 250 of 1,000 rows. i % 5 == 1 too: i % 20 == 1, 50 rows.
+        assert!(status_text(&app, 150)
+            .starts_with(" Row 1/250 of 1,000 rows (25.0%) | Col 1/3 | Filter status: = closed"));
+        app.add_filter("city", "= Nice").unwrap();
+        assert!(status_text(&app, 150).starts_with(" Row 1/50 of 1,000 rows (5.0%) | Col 1/3"));
+    }
+
+    #[test]
+    fn a_long_status_line_is_shortened_from_the_end_and_keeps_the_row_count() {
+        let mut app = orders();
+        app.add_filter("status", "= closed").unwrap();
+        app.add_filter("city", "in [\"Nice\",\"Lyon\"]").unwrap();
+        app.state.select_column(Some(2));
+        app.sort_by_column();
+        app.sort_by_column();
+        let full = status_text(&app, 400);
+        assert_eq!(
+            full,
+            " Row 1/100 of 1,000 rows (10.0%) | Col 3/3 | Filter status: = closed · city: \
+             in [\"Nice\",\"Lyon\"] · F clears | Sort: amount▼ · S clears"
+        );
+        // 100 cells: the keys go first, from the end, then the labels.
+        let short = status_text(&app, 100);
+        assert_eq!(
+            short,
+            " Row 1/100 of 1,000 rows (10.0%) | Col 3/3 | status: = closed · city: \
+             in [\"Nice\",\"Lyon\"] | amount▼"
+        );
+        // Narrower: the end of the parts goes, never the row count.
+        let narrow = status_text(&app, 70);
+        assert_eq!(narrow.chars().count(), 70, "{narrow}");
+        assert!(narrow.starts_with(" Row 1/100 of 1,000 rows (10.0%) | Col 3/3 | status: = closed"));
+        assert!(narrow.ends_with('…'), "{narrow}");
+    }
+
+    #[test]
+    fn a_sort_and_two_filters_are_named_in_a_pane_of_a_hundred() {
+        let n = 61_000;
+        let df = df!(
+            "order_id" => (0..n as i64).collect::<Vec<_>>(),
+            "status" => (0..n).map(|i| ["open", "closed"][i % 2]).collect::<Vec<_>>(),
+            "city" => (0..n).map(|i| ["Lyon", "Nice", "Metz", "Brest", "Lille"][i % 5]).collect::<Vec<_>>(),
+            "amount" => (0..n as i64).map(|i| i * 7 % 1000).collect::<Vec<_>>()
+        )
+        .unwrap();
+        let mut app = App::new(df, "orders.csv".to_string(), crate::theme::default_theme());
+        app.add_filter("status", "= closed").unwrap();
+        app.add_filter("city", "= Nice").unwrap();
+        app.state.select_column(Some(3));
+        app.sort_by_column();
+        app.state.select(Some(1203));
+        // Odd and i % 5 == 1: i % 10 == 1, 6,100 rows; 6,100 / 61,000 = 10.0%. The keys
+        // and the label of the sort make room for the rest.
+        assert_eq!(
+            status_text(&app, 100),
+            " Row 1,204/6,100 of 61,000 rows (10.0%) | Col 4/4 | Filter status: = closed · city: = Nice \
+             | amount▲"
+        );
+    }
+
+    #[test]
+    fn a_cut_result_says_so_at_the_end_of_the_status_line() {
+        let mut app = orders();
+        app.partial = true;
+        assert_eq!(
+            status_text(&app, 150),
+            " Row 1/1,000 | Col 1/3 | first 1,000 rows only"
+        );
+        app.add_filter("status", "= closed").unwrap();
+        app.add_filter("city", "= Nice").unwrap();
+        app.state.select_column(Some(2));
+        app.sort_by_column();
+        // Shortened, the notice stays at the end.
+        let short = status_text(&app, 100);
+        assert!(short.chars().count() <= 100, "{short}");
+        assert!(short.ends_with(" | first 1,000 rows only"), "{short}");
+        assert!(
+            short.starts_with(" Row 1/50 of 1,000 rows (5.0%) | Col 3/3 | "),
+            "{short}"
+        );
+    }
+
+    #[test]
+    fn a_grouped_view_counts_groups_without_a_share() {
+        let mut app = orders();
+        app.add_filter("city", "= Nice").unwrap();
+        app.toggle_groupby_key();
+        app.state.select_column(Some(2));
+        app.cycle_groupby_agg();
+        app.apply_groupby();
+        let text = status_text(&app, 150);
+        assert!(
+            text.starts_with(" Row 1/3 | Col 1/2 | ◆ Grouped by status"),
+            "{text}"
+        );
     }
 
     #[test]

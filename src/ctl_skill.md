@@ -17,3 +17,6 @@ The user is looking at a table in cuadro. `cuadro ctl` reads and changes what th
 4. `busy` means the user is typing in a prompt: wait a second and retry once, then tell them.
 5. For more than 1,000 rows, `export` to an absolute path and read that file instead of
    paging.
+6. When you send a result you cut at a row limit, open it with `"partial":true`; the tab
+   then says it shows only the first rows. `state` reports `partial`, so check it before
+   counting or summing the rows as if they were all of them.

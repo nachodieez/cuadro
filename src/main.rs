@@ -57,6 +57,10 @@ struct Cli {
     /// When the table was made (any text, such as 14:55:02): shown on its tab once the tab is pinned
     #[arg(long, value_name = "TEXT")]
     at: Option<String>,
+    /// The file holds only the first rows of a longer result (the sender cut it at a row limit):
+    /// the status line says so
+    #[arg(long)]
+    partial: bool,
     /// Print a Claude Code skill that teaches an agent `cuadro ctl`, then exit.
     /// Install: cuadro --skill > ~/.claude/skills/cuadro/SKILL.md
     #[arg(long)]
@@ -440,6 +444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (_socket, rx, warning) = open_socket(cli.socket_name.as_deref());
     app.status = warning;
     app.appearance = appearance;
+    app.partial = cli.partial;
     let mut tabs = tabs::Tabs::new(app, tab_title, cli.at);
     if let Some(follow) = follow {
         tabs.follow_appearance(follow);

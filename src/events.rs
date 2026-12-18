@@ -90,6 +90,8 @@ pub fn run_app(
             }
             _ => redraw = true,
         }
+        // Whatever the event changed in the view is one step for `U`.
+        tabs.app().checkpoint();
     }
     Ok(())
 }
@@ -386,6 +388,7 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
                         | 'C'
                         | 'M'
                         | '*'
+                        | 'x'
                         | 'v'
                         | '0'
                         | '$'
@@ -472,6 +475,11 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('W') => app.copy_sql_where(),
             event::KeyCode::Char('M') => app.copy_markdown(),
             event::KeyCode::Char('*') => app.filter_by_cell(),
+            event::KeyCode::Char('x') => app.drop_by_cell(),
+            event::KeyCode::Char('U') => app.undo(),
+            event::KeyCode::Char('r') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
+                app.redo()
+            }
             event::KeyCode::Char('_') => autofit_column(app),
             event::KeyCode::Char('-') => app.shrink_selected_column(),
             event::KeyCode::Char('+') => app.grow_selected_column(),
@@ -2344,6 +2352,106 @@ mod tests {
         assert!(app.selection().is_none());
         // The cursor was on row 3 (hr), the fourth row kept.
         assert_eq!(app.state.selected(), Some(3));
+    }
+
+    /// A key, and the step the event loop records after every event.
+    fn step(app: &mut App, keys: &str) {
+        type_keys(app, keys);
+        app.checkpoint();
+    }
+
+    fn ctrl_r(app: &mut App) {
+        dispatch_viewer_key(
+            app,
+            &KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
+        );
+        app.checkpoint();
+    }
+
+    #[test]
+    fn x_drops_the_rows_with_the_value_and_x_again_adds_to_the_same_filter() {
+        let mut app = make_dept_app();
+        // Row 1 is eng: the three eng rows go, and hr (sal 4) takes the cursor's place.
+        step(&mut app, "jx");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "!= eng".to_string())]
+        );
+        assert_eq!(app.view.height(), 3);
+        assert_eq!(app.state.selected(), Some(0));
+        assert_eq!(app.cell_value(0, 1), Some(Some("4".to_string())));
+        step(&mut app, "x");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"not in ["eng","hr"]"#.to_string())]
+        );
+        assert_eq!(app.view.height(), 1);
+        // U takes back the last x only.
+        step(&mut app, "U");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), "!= eng".to_string())]
+        );
+        assert_eq!(
+            app.status.as_deref(),
+            Some(r#" ✓ undid: filter dept not in ["eng","hr"] "#)
+        );
+    }
+
+    #[test]
+    fn x_with_a_selection_drops_the_values_of_the_block() {
+        let mut app = make_dept_app();
+        // Rows 2 to 3 are eng and hr: only ops is left.
+        step(&mut app, "jjvjx");
+        assert_eq!(
+            app.filter.filters,
+            [("dept".to_string(), r#"not in ["eng","hr"]"#.to_string())]
+        );
+        assert_eq!(app.view.height(), 1);
+        assert!(app.selection().is_none());
+    }
+
+    #[test]
+    fn capital_u_undoes_and_ctrl_r_redoes() {
+        let mut app = make_dept_app();
+        step(&mut app, "jjjj*"); // dept = hr
+        step(&mut app, "ls"); // sal ▲
+        step(&mut app, "U");
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: sort sal ▲ "));
+        assert!(app.sort.sorts.is_empty());
+        step(&mut app, "U");
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: filter dept = hr "));
+        assert_eq!(app.view.height(), 6);
+        // The cursor is back on the row it was on before the filter: row 4.
+        assert_eq!(app.state.selected(), Some(4));
+        ctrl_r(&mut app);
+        assert_eq!(app.status.as_deref(), Some(" ✓ redid: filter dept = hr "));
+        assert_eq!(app.view.height(), 2);
+        ctrl_r(&mut app);
+        assert_eq!(app.sort.sorts.len(), 1);
+        ctrl_r(&mut app);
+        assert_eq!(app.status.as_deref(), Some(" ✗ Nothing to redo "));
+    }
+
+    #[test]
+    fn a_filter_typed_with_f_is_one_step_and_u_is_typed_in_a_prompt() {
+        let mut app = make_dept_app();
+        for c in "fUng".chars() {
+            step(&mut app, &c.to_string());
+        }
+        // The prompt took the U as text, and nothing was recorded while typing.
+        assert_eq!(app.filter.query, "Ung");
+        assert!(app.history_is_empty());
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Backspace);
+        step(&mut app, "eng");
+        press(&mut app, KeyCode::Enter);
+        app.checkpoint();
+        assert_eq!(app.view.height(), 3);
+        step(&mut app, "U");
+        assert_eq!(app.status.as_deref(), Some(" ✓ undid: filter dept eng "));
+        assert_eq!(app.view.height(), 6);
     }
 
     #[test]

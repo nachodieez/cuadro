@@ -55,7 +55,7 @@ pub enum Mode {
     MapKeys,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub enum SortDirection {
     #[default]
     Ascending,
@@ -69,6 +69,51 @@ pub enum AggFunc {
     Count,
     Min,
     Max,
+    Median,
+    /// How many different values, empty cells not counted.
+    Distinct,
+}
+
+impl AggFunc {
+    /// The next summary `a` gives: the first five in the order they always had, the
+    /// newer ones after them, then none.
+    pub fn next(&self) -> Option<AggFunc> {
+        match self {
+            AggFunc::Sum => Some(AggFunc::Mean),
+            AggFunc::Mean => Some(AggFunc::Count),
+            AggFunc::Count => Some(AggFunc::Min),
+            AggFunc::Min => Some(AggFunc::Max),
+            AggFunc::Max => Some(AggFunc::Median),
+            AggFunc::Median => Some(AggFunc::Distinct),
+            AggFunc::Distinct => None,
+        }
+    }
+
+    /// The mark in the column's header and in the status line: `amount [Σ]`.
+    pub fn symbol(&self) -> &'static str {
+        match self {
+            AggFunc::Sum => "Σ",
+            AggFunc::Mean => "μ",
+            AggFunc::Count => "#",
+            AggFunc::Min => "↓",
+            AggFunc::Max => "↑",
+            AggFunc::Median => "½",
+            AggFunc::Distinct => "≠",
+        }
+    }
+
+    /// The end of the name of the column it makes: `amount_sum`.
+    pub fn suffix(&self) -> &'static str {
+        match self {
+            AggFunc::Sum => "sum",
+            AggFunc::Mean => "mean",
+            AggFunc::Count => "count",
+            AggFunc::Min => "min",
+            AggFunc::Max => "max",
+            AggFunc::Median => "median",
+            AggFunc::Distinct => "distinct",
+        }
+    }
 }
 
 #[derive(Default, Clone)]
@@ -340,6 +385,263 @@ pub struct ViewportState {
     pub width: u16,
 }
 
+/// What shapes the view of a table: the filters, the sorts, the columns drawn, the
+/// grouping and the columns made from map keys. Never the data: a step back puts these
+/// back and the view is built again from them.
+#[derive(Clone, Default)]
+pub struct Shape {
+    filters: Vec<(String, String)>,
+    sorts: Vec<(usize, SortDirection)>,
+    layout: ColumnLayout,
+    /// The grouping on screen, and the layout of the table under it.
+    group: Option<(Grouping, ColumnLayout)>,
+    /// Keys and summaries marked with `b` and `a`, run or not. Put back with the rest,
+    /// but marking them is not a step of its own.
+    marks: Grouping,
+    /// Columns made from map keys, by name, in the order they were made.
+    added: Vec<String>,
+    /// The names of the columns, to say what a step changed.
+    headers: Vec<String>,
+}
+
+/// Keys and summaries of a group-by, by column index in the table as loaded.
+#[derive(Clone, Default, PartialEq)]
+struct Grouping {
+    keys: Vec<usize>,
+    aggs: Vec<(usize, AggFunc)>,
+}
+
+impl Shape {
+    /// Whether the two shapes show the same view (the marks aside).
+    fn same_view(&self, other: &Shape) -> bool {
+        self.filters == other.filters
+            && self.sorts == other.sorts
+            && self.layout == other.layout
+            && self.group == other.group
+            && self.added == other.added
+    }
+
+    fn name(&self, col: usize) -> &str {
+        self.headers.get(col).map_or("?", |h| h.as_str())
+    }
+}
+
+/// What a change from `before` to `after` did, in a few words: `filter status = closed`.
+fn describe(before: &Shape, after: &Shape) -> String {
+    if before.group.as_ref().map(|g| &g.0) != after.group.as_ref().map(|g| &g.0) {
+        // The grouping takes the filters, sorts and columns of the other table with it.
+        return match &after.group {
+            Some((g, _)) => format!(
+                "group by {}",
+                after.headers[..g.keys.len().min(after.headers.len())].join(", ")
+            ),
+            None => "ungroup".to_string(),
+        };
+    }
+    let mut parts = Vec::new();
+    if let Some(name) = after.added.iter().find(|n| !before.added.contains(n)) {
+        parts.push(format!("column {name}"));
+    }
+    let added: Vec<&(String, String)> = after
+        .filters
+        .iter()
+        .filter(|f| !before.filters.contains(f))
+        .collect();
+    let removed: Vec<&(String, String)> = before
+        .filters
+        .iter()
+        .filter(|f| !after.filters.contains(f))
+        .collect();
+    let named = |filters: &[&(String, String)]| {
+        filters
+            .iter()
+            .map(|(c, q)| format!("{c} {}", filter_label(q)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    if !added.is_empty() {
+        parts.push(format!("filter {}", named(&added)));
+    } else if after.filters.is_empty() && before.filters.len() > 1 {
+        parts.push("clear filters".to_string());
+    } else if !removed.is_empty() {
+        parts.push(format!("remove filter {}", named(&removed)));
+    }
+    if before.sorts != after.sorts {
+        let changed = after
+            .sorts
+            .iter()
+            .chain(&before.sorts)
+            .map(|(c, _)| *c)
+            .find(|&c| direction_of(&before.sorts, c) != direction_of(&after.sorts, c));
+        parts.push(match changed {
+            _ if after.sorts.is_empty() && before.sorts.len() > 1 => "clear sorts".to_string(),
+            Some(c) => match direction_of(&after.sorts, c) {
+                Some(d) => format!("sort {} {}", after.name(c), arrow(&d)),
+                None => format!("no sort on {}", before.name(c)),
+            },
+            None => "sort order".to_string(),
+        });
+    }
+    let names = |cols: Vec<usize>, shape: &Shape| {
+        cols.iter()
+            .map(|&c| shape.name(c).to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let hidden: Vec<usize> = after
+        .layout
+        .hidden
+        .difference(&before.layout.hidden)
+        .copied()
+        .collect();
+    let shown: Vec<usize> = before
+        .layout
+        .hidden
+        .difference(&after.layout.hidden)
+        .copied()
+        .collect();
+    let pinned: Vec<usize> = after
+        .layout
+        .pinned
+        .iter()
+        .filter(|c| !before.layout.pinned.contains(c))
+        .copied()
+        .collect();
+    let unpinned: Vec<usize> = before
+        .layout
+        .pinned
+        .iter()
+        .filter(|c| !after.layout.pinned.contains(c))
+        .copied()
+        .collect();
+    if !pinned.is_empty() {
+        parts.push(format!("pin {}", names(pinned, after)));
+    } else if !hidden.is_empty() {
+        parts.push(format!("hide {}", names(hidden, after)));
+    }
+    if !shown.is_empty() && parts.is_empty() {
+        parts.push(format!("show {}", names(shown, after)));
+    }
+    if !unpinned.is_empty() {
+        parts.push(format!("unpin {}", names(unpinned, before)));
+    }
+    if parts.is_empty() {
+        parts.push("columns".to_string());
+    }
+    parts.join(", ")
+}
+
+fn direction_of(sorts: &[(usize, SortDirection)], col: usize) -> Option<SortDirection> {
+    sorts
+        .iter()
+        .find(|(c, _)| *c == col)
+        .map(|(_, d)| d.clone())
+}
+
+fn arrow(direction: &SortDirection) -> &'static str {
+    match direction {
+        SortDirection::Ascending => "▲",
+        SortDirection::Descending => "▼",
+    }
+}
+
+/// One step of the history: the shape to go back to, and what the change did.
+#[derive(Clone)]
+struct Step {
+    shape: Shape,
+    label: String,
+}
+
+/// The changes of one table, for `U` and `Ctrl-r`. Each step keeps only the shape of
+/// the view, so a long history of a large table costs next to nothing.
+#[derive(Default)]
+pub struct History {
+    undo: std::collections::VecDeque<Step>,
+    redo: Vec<Step>,
+    /// The shape after the last change that was recorded.
+    seen: Shape,
+}
+
+/// Where the cursor was before a step back, to find its row again afterwards.
+struct Anchor {
+    row: usize,
+    /// The cursor's line on screen, counted from the first row drawn.
+    line: usize,
+    column: Option<String>,
+    position: usize,
+    /// The rows of the view as rows of the table as loaded (not while grouped).
+    ids: Option<Vec<IdxSize>>,
+    /// The cursor's row, by column name.
+    values: Vec<(String, Option<String>)>,
+}
+
+/// `1,204 of 61,000 rows (2.0%)`: the rows a filter leaves, of every row of the table.
+pub fn share_of_rows(rows: usize, total: usize) -> String {
+    let pct = if total == 0 {
+        0.0
+    } else {
+        100.0 * rows as f64 / total as f64
+    };
+    let pct = if pct > 0.0 && pct < 0.1 {
+        "<0.1%".to_string()
+    } else {
+        format!("{pct:.1}%")
+    };
+    format!(
+        "{} of {} rows ({pct})",
+        group_digits(&rows.to_string()),
+        group_digits(&total.to_string())
+    )
+}
+
+/// The values a filter drops, when it only drops values: `!= v`, `!= (null)` or
+/// `not in [...]`. `None` (an empty cell) is in the list when the filter drops empty
+/// cells: `!=` does, when the column has any (`has_empty`).
+fn dropped_values(query: &str, has_empty: bool) -> Option<Vec<Option<String>>> {
+    if let Some(list) = parse_value_list(query) {
+        return list.negate.then_some(list.values);
+    }
+    match parse_operator(query) {
+        ("!=", "(null)") => Some(vec![None]),
+        ("!=", v) if !v.is_empty() => {
+            let mut values = vec![Some(v.to_string())];
+            if has_empty {
+                values.push(None);
+            }
+            Some(values)
+        }
+        _ => None,
+    }
+}
+
+/// The filter that drops `values` and nothing else: `!= v` where that says exactly
+/// this, else `not in [...]`, which keeps the empty cells unless `null` is listed.
+fn drop_query(values: &[Option<String>], has_empty: bool, numeric: bool) -> String {
+    match values {
+        [None] => "!= (null)".to_string(),
+        // `!=` also drops empty cells, and compares a number as a number.
+        [Some(v)]
+            if !has_empty
+                && !v.is_empty()
+                && v.trim() == v
+                && v != "(null)"
+                && (numeric || v.parse::<f64>().is_err()) =>
+        {
+            format!("!= {v}")
+        }
+        _ => {
+            let list: Vec<Option<&str>> = values.iter().map(|v| v.as_deref()).collect();
+            value_list_query(&list, true)
+        }
+    }
+}
+
+/// Cells of a column as text, `None` for an empty one.
+type Cells = Vec<Option<String>>;
+
+/// How many history steps a table keeps.
+const HISTORY_STEPS: usize = 50;
+
 // --- App ---
 
 pub struct App {
@@ -407,6 +709,11 @@ pub struct App {
     /// Destination typed in [`Mode::Export`]. A bare `String` rather than a state
     /// sub-struct: the mode has exactly one piece of state.
     pub export_path: String,
+    /// The sender cut the result at a row limit (`ctl open` with `partial`), so the
+    /// table is the first rows of a longer answer. A file opened by name never is.
+    pub partial: bool,
+    /// The changes to the view, for `U` and `Ctrl-r`.
+    pub history: History,
 }
 
 /// Strips a leading comparison operator from `query`.
@@ -697,7 +1004,11 @@ fn apply_sorts(
         .iter()
         .map(|(_, d)| matches!(d, SortDirection::Descending))
         .collect();
-    let opts = SortMultipleOptions::default().with_order_descending_multi(descending);
+    // Stable: rows that tie keep their order, so the same sorts always give the same
+    // rows in the same places (a step back finds the cursor's row by it).
+    let opts = SortMultipleOptions::default()
+        .with_order_descending_multi(descending)
+        .with_maintain_order(true);
     df.sort(col_names, opts)
 }
 
@@ -765,12 +1076,15 @@ impl App {
             appearance: None,
             status: None,
             export_path: String::new(),
+            partial: false,
+            history: History::default(),
         };
         app.layout.rebuild(column_count);
         if !app.df.is_empty() {
             app.state.select(Some(0));
             app.state.select_column(Some(0));
         }
+        app.history.seen = app.shape();
         app
     }
 
@@ -953,26 +1267,38 @@ impl App {
         }
         let schema = &self.groupby.saved_headers;
         let key_exprs: Vec<Expr> = self.groupby.keys.iter().map(|&i| col(&schema[i])).collect();
-        let agg_exprs: Vec<Expr> = self
-            .groupby
-            .aggs
-            .iter()
+        // In the order of the table, so the same grouping always gives the same columns
+        // (a step back or forward names them by their place).
+        let mut aggs: Vec<(&usize, &AggFunc)> = self.groupby.aggs.iter().collect();
+        aggs.sort_by_key(|(i, _)| **i);
+        let agg_exprs: Vec<Expr> = aggs
+            .into_iter()
             .map(|(i, func)| {
                 let name = &schema[*i];
-                match func {
-                    AggFunc::Sum => col(name).sum().alias(format!("{}_sum", name)),
-                    AggFunc::Mean => col(name).mean().alias(format!("{}_mean", name)),
-                    AggFunc::Count => col(name).count().alias(format!("{}_count", name)),
-                    AggFunc::Min => col(name).min().alias(format!("{}_min", name)),
-                    AggFunc::Max => col(name).max().alias(format!("{}_max", name)),
-                }
+                let expr = match func {
+                    AggFunc::Sum => col(name).sum(),
+                    AggFunc::Mean => col(name).mean(),
+                    AggFunc::Count => col(name).count(),
+                    AggFunc::Min => col(name).min(),
+                    AggFunc::Max => col(name).max(),
+                    AggFunc::Median => col(name).median(),
+                    AggFunc::Distinct => col(name).drop_nulls().n_unique(),
+                };
+                expr.alias(format!("{}_{}", name, func.suffix()))
             })
             .collect();
-        let first_key = schema[self.groupby.keys[0]].clone();
+        // By every key: groups come out of polars in any order, and two runs of the same
+        // grouping (a filter, a step back) must put them in the same places.
+        let key_names: Vec<String> = self
+            .groupby
+            .keys
+            .iter()
+            .map(|&i| schema[i].clone())
+            .collect();
         base.lazy()
             .group_by(key_exprs)
             .agg(agg_exprs)
-            .sort([&first_key], SortMultipleOptions::default())
+            .sort(key_names, SortMultipleOptions::default())
             .collect()
     }
 
@@ -1705,34 +2031,9 @@ impl App {
         let (Some(row), Some(col)) = (self.state.selected(), self.state.selected_column()) else {
             return;
         };
-        let rows = match self.selection() {
-            Some((r0, r1, _, _)) => r0..=r1,
-            None => row..=row,
-        };
-        let Some(cells) = self
-            .view
-            .get_columns()
-            .get(col)
-            .and_then(|c| c.as_materialized_series().cast(&DataType::String).ok())
-            .and_then(|s| {
-                s.str().ok().map(|ca| {
-                    ca.into_iter()
-                        .map(|v| v.map(str::to_string))
-                        .collect::<Vec<_>>()
-                })
-            })
-        else {
+        let Some((cells, values)) = self.picked_values(row, col) else {
             return;
         };
-        let Some(picked) = cells.get(rows.clone()) else {
-            return;
-        };
-        let mut values: Vec<Option<String>> = Vec::new();
-        for v in picked {
-            if !values.contains(v) {
-                values.push(v.clone());
-            }
-        }
         let query = match values.as_slice() {
             [None] => "= (null)".to_string(),
             // `= v` reads best; a value the filter text would read otherwise goes in a list.
@@ -1751,6 +2052,363 @@ impl App {
                 self.state.select(Some(landing));
             }
             Err(e) => self.status = Some(format!(" ✗ {} ", e)),
+        }
+    }
+
+    /// The text of every cell of column `col` in the view, and the different values of
+    /// the selected rows there (of the cursor's row without a selection), in order.
+    fn picked_values(&self, row: usize, col: usize) -> Option<(Cells, Cells)> {
+        let rows = match self.selection() {
+            Some((r0, r1, _, _)) => r0..=r1,
+            None => row..=row,
+        };
+        let series = self
+            .view
+            .get_columns()
+            .get(col)?
+            .as_materialized_series()
+            .cast(&DataType::String)
+            .ok()?;
+        let cells: Vec<Option<String>> = series
+            .str()
+            .ok()?
+            .into_iter()
+            .map(|v| v.map(str::to_string))
+            .collect();
+        let mut values: Vec<Option<String>> = Vec::new();
+        for v in cells.get(rows)? {
+            if !values.contains(v) {
+                values.push(v.clone());
+            }
+        }
+        Some((cells, values))
+    }
+
+    /// Drops the rows whose value in the cursor's column is the one under the cursor
+    /// (`x`, the twin of `*`). With a selection, the rows holding any of the values of
+    /// the selected rows in that column. Pressed again on the same column, the filter it
+    /// made takes the new value too, so the column keeps one filter: `not in [a, b, c]`.
+    /// The cursor stays on its line, on the row that takes its row's place.
+    pub fn drop_by_cell(&mut self) {
+        let (Some(row), Some(col)) = (self.state.selected(), self.state.selected_column()) else {
+            return;
+        };
+        let Some((cells, values)) = self.picked_values(row, col) else {
+            return;
+        };
+        let first = self.selection().map_or(row, |(r0, _, _, _)| r0);
+        let name = self.headers[col].clone();
+        let column = self
+            .df
+            .column(&name)
+            .or_else(|_| self.view.column(&name))
+            .ok();
+        let has_empty = column.is_some_and(|c| c.null_count() > 0);
+        let numeric = column.is_some_and(|c| {
+            c.dtype().is_primitive_numeric() || matches!(c.dtype(), DataType::Decimal(_, _))
+        });
+        // The filter `x` made just before on this column, to add to.
+        let last = self
+            .filter
+            .filters
+            .last()
+            .filter(|(c, _)| *c == name)
+            .cloned()
+            .and_then(|f| Some((dropped_values(&f.1, has_empty)?, f)));
+        let mut dropped = last.as_ref().map(|(v, _)| v.clone()).unwrap_or_default();
+        for v in &values {
+            if !dropped.contains(v) {
+                dropped.push(v.clone());
+            }
+        }
+        let query = drop_query(&dropped, has_empty, numeric);
+        // The rows before the first one dropped that stay: the row after the dropped
+        // ones lands where the cursor was.
+        let landing = cells[..first.min(cells.len())]
+            .iter()
+            .filter(|v| !values.contains(v))
+            .count();
+        let line = row.saturating_sub(self.viewport.row);
+        let result = match &last {
+            Some((_, old)) => self.replace_filter(old, &name, Some(&query)),
+            None => self.add_filter(&name, &query),
+        };
+        match result {
+            Ok(()) => {
+                self.clear_selection();
+                let landing = landing.min(self.view.height().saturating_sub(1));
+                self.state.select(Some(landing));
+                self.viewport.row = landing.saturating_sub(line);
+            }
+            Err(e) => self.status = Some(format!(" ✗ {} ", e)),
+        }
+    }
+
+    /// The shape of the view now: what a step back puts back.
+    pub fn shape(&self) -> Shape {
+        let sorted = |aggs: &HashMap<usize, AggFunc>| {
+            let mut aggs: Vec<(usize, AggFunc)> =
+                aggs.iter().map(|(c, f)| (*c, f.clone())).collect();
+            aggs.sort_by_key(|(c, _)| *c);
+            aggs
+        };
+        let marks = Grouping {
+            keys: self.groupby.keys.clone(),
+            aggs: sorted(&self.groupby.aggs),
+        };
+        Shape {
+            filters: self.filter.filters.clone(),
+            sorts: self.sort.sorts.clone(),
+            layout: self.layout.clone(),
+            group: self
+                .groupby
+                .active
+                .then(|| (marks.clone(), self.groupby.saved_layout.clone())),
+            marks,
+            added: self
+                .df
+                .get_column_names()
+                .iter()
+                .map(|n| n.to_string())
+                .filter(|n| self.key_columns.contains_key(n))
+                .collect(),
+            headers: self.headers.clone(),
+        }
+    }
+
+    /// Records a change to the view as a step that `U` takes back. Every way the view
+    /// changes (a key, a click, a paste, a ctl request) passes here afterwards, so no
+    /// handler has to remember to; a key that changed nothing records nothing.
+    pub fn checkpoint(&mut self) {
+        let now = self.shape();
+        if now.same_view(&self.history.seen) {
+            // Marks made with `b` and `a` are not a step, but a step back keeps them.
+            self.history.seen = now;
+            return;
+        }
+        let label = describe(&self.history.seen, &now);
+        let before = std::mem::replace(&mut self.history.seen, now);
+        self.history.undo.push_back(Step {
+            shape: before,
+            label,
+        });
+        if self.history.undo.len() > HISTORY_STEPS {
+            self.history.undo.pop_front();
+        }
+        self.history.redo.clear();
+    }
+
+    /// Whether no change has been recorded yet.
+    #[cfg(test)]
+    pub fn history_is_empty(&self) -> bool {
+        self.history.undo.is_empty() && self.history.redo.is_empty()
+    }
+
+    /// `U`: puts the view back as it was before the last change.
+    pub fn undo(&mut self) {
+        self.checkpoint();
+        let Some(step) = self.history.undo.pop_back() else {
+            self.status = Some(" ✗ Nothing to undo ".to_string());
+            return;
+        };
+        let now = self.shape();
+        self.restore(&step.shape);
+        self.history.seen = self.shape();
+        self.status = Some(format!(" ✓ undid: {} ", step.label));
+        self.history.redo.push(Step {
+            shape: now,
+            label: step.label,
+        });
+    }
+
+    /// `Ctrl-r`: makes again the change `U` took back.
+    pub fn redo(&mut self) {
+        self.checkpoint();
+        let Some(step) = self.history.redo.pop() else {
+            self.status = Some(" ✗ Nothing to redo ".to_string());
+            return;
+        };
+        let now = self.shape();
+        self.restore(&step.shape);
+        self.history.seen = self.shape();
+        self.status = Some(format!(" ✓ redid: {} ", step.label));
+        self.history.undo.push_back(Step {
+            shape: now,
+            label: step.label,
+        });
+    }
+
+    /// The rows of the view as rows of the table as loaded, built the way
+    /// [`App::update_filter`] builds the view. `None` while grouped: a row is a group.
+    fn view_row_ids(&self) -> Option<Vec<IdxSize>> {
+        if self.groupby.active {
+            return None;
+        }
+        const ROW: &str = "\u{0}row";
+        let mut mask = lit(true);
+        for (col_name, query) in &self.filter.filters {
+            mask = mask.and(build_committed_filter_expr(col_name, query));
+        }
+        let rows = self
+            .df
+            .clone()
+            .with_row_index(ROW.into(), None)
+            .ok()?
+            .lazy()
+            .filter(mask)
+            .collect()
+            .ok()?;
+        let rows = apply_sorts(rows, &self.sort.sorts, &self.headers).ok()?;
+        let ids: Vec<IdxSize> = rows
+            .column(ROW)
+            .ok()?
+            .idx()
+            .ok()?
+            .into_no_null_iter()
+            .collect();
+        (ids.len() == self.view.height()).then_some(ids)
+    }
+
+    /// Where the cursor is, in a form that outlives the view being built again.
+    fn anchor(&self) -> Anchor {
+        let row = self.state.selected().unwrap_or(0);
+        let column = self.state.selected_column();
+        Anchor {
+            row,
+            line: row.saturating_sub(self.viewport.row),
+            column: column.and_then(|c| self.headers.get(c).cloned()),
+            position: self.cursor_position(),
+            ids: self.view_row_ids(),
+            values: self
+                .headers
+                .iter()
+                .cloned()
+                .zip(self.row_values())
+                .collect(),
+        }
+    }
+
+    /// The first row of the view whose values in `names` are those of `values`.
+    fn find_row(&self, names: &[String], values: &[(String, Option<String>)]) -> Option<usize> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut columns = Vec::new();
+        for name in names {
+            let wanted = values.iter().find(|(n, _)| n == name)?.1.clone();
+            let text = self
+                .view
+                .column(name)
+                .ok()?
+                .as_materialized_series()
+                .cast(&DataType::String)
+                .ok()?;
+            columns.push((text, wanted));
+        }
+        (0..self.view.height()).find(|&row| {
+            columns.iter().all(|(text, wanted)| {
+                text.str().ok().and_then(|ca| ca.get(row)) == wanted.as_deref()
+            })
+        })
+    }
+
+    /// The names of the keys of the grouping on screen.
+    fn group_key_names(&self) -> Vec<String> {
+        if !self.groupby.active {
+            return Vec::new();
+        }
+        self.groupby
+            .keys
+            .iter()
+            .filter_map(|&k| self.groupby.saved_headers.get(k).cloned())
+            .collect()
+    }
+
+    /// Puts the view in the shape `s`, and the cursor back on its row when that row is
+    /// still there (else on the row that took its place), on the same line of the screen.
+    fn restore(&mut self, s: &Shape) {
+        let anchor = self.anchor();
+        let mut keys = self.group_key_names();
+        let target = s.group.as_ref().map(|(g, _)| g);
+        let current = self.shape();
+        if current.group.as_ref().map(|(g, _)| g) != target {
+            self.clear_groupby();
+        }
+        if !self.groupby.active {
+            self.restore_added(&s.added);
+        }
+        if let (Some((g, raw_layout)), false) = (&s.group, self.groupby.active) {
+            self.layout = raw_layout.clone();
+            self.layout.rebuild(self.headers.len());
+            self.groupby.keys = g.keys.clone();
+            self.groupby.aggs = g.aggs.iter().cloned().collect();
+            self.apply_groupby();
+        }
+        self.filter.filters = s.filters.clone();
+        self.sort.sorts = s.sorts.clone();
+        self.sort.error = None;
+        self.layout = s.layout.clone();
+        self.layout.rebuild(self.headers.len());
+        if let Some((_, raw_layout)) = &s.group {
+            self.groupby.saved_layout = raw_layout.clone();
+        }
+        self.groupby.keys = s.marks.keys.clone();
+        self.groupby.aggs = s.marks.aggs.iter().cloned().collect();
+        self.update_filter();
+        if keys.is_empty() {
+            keys = self.group_key_names();
+        }
+
+        // The cursor: its row, else the row that took its place, on the same line.
+        let height = self.view.height();
+        let found = match (&anchor.ids, self.view_row_ids()) {
+            (Some(old), Some(new)) => old.get(anchor.row).and_then(|id| {
+                new.iter().position(|x| x == id).or_else(|| {
+                    let kept: HashSet<&IdxSize> = new.iter().collect();
+                    Some(
+                        old[..anchor.row]
+                            .iter()
+                            .filter(|x| kept.contains(x))
+                            .count(),
+                    )
+                })
+            }),
+            // Into or out of a grouping: the row of the cursor's group.
+            _ => self.find_row(&keys, &anchor.values),
+        };
+        let row = found.unwrap_or(anchor.row).min(height.saturating_sub(1));
+        self.state.select(Some(row));
+        self.viewport.row = row.saturating_sub(anchor.line);
+        let column = anchor
+            .column
+            .and_then(|name| self.headers.iter().position(|h| *h == name))
+            .filter(|&c| self.layout.position(c).is_some());
+        match column {
+            Some(c) => self.state.select_column(Some(c)),
+            None => self.select_position(anchor.position),
+        }
+        self.clear_selection();
+    }
+
+    /// Takes away the columns made from map keys that `added` does not name, and makes
+    /// again the ones it names that are not there. Only while the table is not grouped.
+    fn restore_added(&mut self, added: &[String]) {
+        let present: Vec<String> = self.shape().added;
+        for name in present.iter().rev().filter(|n| !added.contains(n)) {
+            // Columns made from keys are the last ones, so no other index moves.
+            if self.headers.last() == Some(name) && self.df.drop_in_place(name).is_ok() {
+                self.headers.pop();
+                self.column_widths.pop();
+                self.layout.rebuild(self.headers.len());
+            }
+        }
+        for name in added.iter().filter(|n| !present.contains(n)) {
+            let Some((map, key)) = self.key_columns.get(name).cloned() else {
+                continue;
+            };
+            if let Some(map_col) = self.headers.iter().position(|h| *h == map) {
+                self.add_key_column(map_col, &key);
+            }
         }
     }
 
@@ -2014,17 +2672,14 @@ impl App {
         } else {
             base.clone()
         };
-        if self.groupby.keys.contains(&col_idx) {
+        // The marks name columns of the table as loaded; the grouped table's names
+        // already say what each column is (`amount_sum`).
+        if self.groupby.active {
+            label
+        } else if self.groupby.keys.contains(&col_idx) {
             format!("{} [K]", label)
         } else if let Some(func) = self.groupby.aggs.get(&col_idx) {
-            let sym = match func {
-                AggFunc::Sum => "Σ",
-                AggFunc::Mean => "μ",
-                AggFunc::Count => "#",
-                AggFunc::Min => "↓",
-                AggFunc::Max => "↑",
-            };
-            format!("{} [{}]", label, sym)
+            format!("{} [{}]", label, func.symbol())
         } else {
             label
         }
@@ -2099,7 +2754,20 @@ impl App {
         stats
     }
 
+    /// While grouped, the keys and summaries name columns of the table under it, not
+    /// of the one on screen: they change after `B` ungroups.
+    fn refuse_while_grouped(&mut self) -> bool {
+        if self.groupby.active {
+            self.status =
+                Some(" ✗ B ungroups first: keys and summaries are set on the rows ".into());
+        }
+        self.groupby.active
+    }
+
     pub fn toggle_groupby_key(&mut self) {
+        if self.refuse_while_grouped() {
+            return;
+        }
         let col = self.state.selected_column().unwrap_or(0);
         if let Some(pos) = self.groupby.keys.iter().position(|&k| k == col) {
             self.groupby.keys.remove(pos);
@@ -2107,20 +2775,32 @@ impl App {
             self.groupby.keys.push(col);
             self.groupby.aggs.remove(&col);
         }
+        self.widen_to_header(col);
+    }
+
+    /// Widen a column so its header shows the mark just put on it: `a` cycles through
+    /// seven summaries, and a mark cut at the edge would not say which one is on.
+    fn widen_to_header(&mut self, col: usize) {
+        let Some(width) = self.column_widths.get(col).copied() else {
+            return;
+        };
+        let need = self.header_label(col).chars().count() as u16;
+        if need > width {
+            self.column_widths[col] = need.min(self.max_column_width());
+        }
     }
 
     pub fn cycle_groupby_agg(&mut self) {
+        if self.refuse_while_grouped() {
+            return;
+        }
         let col = self.state.selected_column().unwrap_or(0);
         if self.groupby.keys.contains(&col) {
             return;
         };
         let next = match self.groupby.aggs.get(&col) {
             None => Some(AggFunc::Sum),
-            Some(AggFunc::Sum) => Some(AggFunc::Mean),
-            Some(AggFunc::Mean) => Some(AggFunc::Count),
-            Some(AggFunc::Count) => Some(AggFunc::Min),
-            Some(AggFunc::Min) => Some(AggFunc::Max),
-            Some(AggFunc::Max) => None,
+            Some(func) => func.next(),
         };
         match next {
             Some(f) => {
@@ -2130,6 +2810,7 @@ impl App {
                 self.groupby.aggs.remove(&col);
             }
         };
+        self.widen_to_header(col);
     }
 
     pub fn apply_groupby(&mut self) {
@@ -2146,9 +2827,11 @@ impl App {
         // raw-column filters will be re-applied below via `update_filter`.
         let grouped_df = match self.run_groupby_agg(self.df.clone()) {
             Ok(df) => df,
-            Err(_) => {
+            Err(e) => {
                 self.groupby.saved_headers.clear();
                 self.groupby.saved_column_widths.clear();
+                // A sum of a text column, say: the summary cannot be made, and B says so.
+                self.status = Some(format!(" ✗ Group-by: {} ", error_line(&e)));
                 return;
             }
         };
@@ -2179,6 +2862,8 @@ impl App {
         // Rebuild view through the pipeline so raw-column filters reshape the
         // input before aggregation.
         self.update_filter();
+        // The grouped table opens fitted, as any table does.
+        self.autofit_all_columns();
     }
 
     pub fn build_unique_values(&mut self) {

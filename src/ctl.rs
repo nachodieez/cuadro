@@ -47,7 +47,7 @@ Examples:
 
 Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pass):
   state                                 file, columns and dtypes, filters, sorts, hidden
-                                        and pinned columns, cursor
+                                        and pinned columns, cursor, partial
   rows           {"offset":0,"limit":50}
                                         rows of the current view, at most 1000 per call
   filter         {"column":"region","query":"= North"}
@@ -63,13 +63,16 @@ Methods (PARAMS_JSON is a JSON object; leave it out when there is nothing to pas
 
 Tabs (the plain viewer; every method here returns the list that `tabs` returns):
   tabs                                  the open tabs: index, title, file, pinned, rows,
-                                        and which one is active. Indexes start at 0
-  open           {"path":"/tmp/r.csv","title":"orders","at":"14:55:02"}
+                                        partial, and which one is active. Indexes start
+                                        at 0
+  open           {"path":"/tmp/r.csv","title":"orders","at":"14:55:02","partial":true}
                                         show a file (absolute path) in the viewer. It
                                         replaces the newest tab that is not pinned, or
                                         opens a new tab when there is none or the user
-                                        is typing in it. title, at and fit are optional:
-                                        at is shown on the tab once pinned, fit sizes
+                                        is typing in it. title, at, partial and fit are
+                                        optional: at is shown on the tab once pinned,
+                                        partial says the result was cut at a row limit
+                                        (the tab says "first N rows only"), fit sizes
                                         every column to its content
   tab            {"index":1}  or  {"step":-1}
                                         show that tab, or the one step tabs to the right
@@ -167,6 +170,9 @@ struct OpenParams {
     path: String,
     title: Option<String>,
     at: Option<String>,
+    /// The sender cut the result at a row limit.
+    #[serde(default)]
+    partial: bool,
 }
 
 #[derive(Deserialize)]
@@ -198,6 +204,8 @@ pub fn serve_tabs(rx: &Receiver<Request>, tabs: &mut Tabs) -> bool {
     let mut served = false;
     for (line, reply) in rx.try_iter() {
         let _ = reply.send(respond_tabs(tabs, &line));
+        // A change made from outside is one step for `U` too.
+        tabs.app().checkpoint();
         served = true;
     }
     served
@@ -313,6 +321,7 @@ fn open(tabs: &mut Tabs, p: OpenParams) -> Result<(), Error> {
     let mut app = App::new(df, p.path.clone(), tabs.theme());
     // Every table opens fitted (a `fit` field from older callers is ignored).
     app.autofit_all_columns();
+    app.partial = p.partial;
     let title = p.title.unwrap_or_else(|| crate::tabs::title_of(&p.path));
     tabs.open(app, title, p.at)
         .map(drop)
@@ -332,6 +341,7 @@ fn tab_list(tabs: &Tabs) -> Value {
                 "pinned": tab.pinned,
                 "at": tab.at,
                 "rows": tab.app.view.height(),
+                "partial": tab.app.partial,
             })
         })
         .collect();
@@ -440,6 +450,7 @@ fn state(app: &App) -> Value {
         "mode": format!("{:?}", app.mode),
         "rows": app.view.height(),
         "total_rows": app.df.height(),
+        "partial": app.partial,
         "columns": columns,
         "filters": filters,
         "sorts": sorts,
@@ -893,6 +904,40 @@ mod tests {
             "the file name when untitled"
         );
         assert_eq!(list["tabs"][1]["at"], "10:00:05");
+    }
+
+    #[test]
+    fn a_result_sent_as_partial_says_so_and_a_new_one_starts_its_own_history() {
+        let (_dir, path) = csv("orders.csv", "id,city\n1,Rome\n2,Oslo\n3,Rome\n");
+        let mut tabs = make_tabs();
+        assert_eq!(
+            tab_call(&mut tabs, "state", json!({}))["result"]["partial"],
+            false
+        );
+        let reply = tab_call(&mut tabs, "open", json!({"path": path, "partial": true}));
+        assert_eq!(reply["result"]["tabs"][0]["partial"], true);
+        assert_eq!(
+            tab_call(&mut tabs, "state", json!({}))["result"]["partial"],
+            true
+        );
+        // A change from ctl is a step the user can take back, as serve_tabs records it.
+        tab_call(
+            &mut tabs,
+            "filter",
+            json!({"column": "city", "query": "= Rome"}),
+        );
+        tabs.app().checkpoint();
+        tabs.app().undo();
+        assert_eq!(
+            tabs.app().status.as_deref(),
+            Some(" ✓ undid: filter city = Rome ")
+        );
+        assert_eq!(tabs.app().view.height(), 3);
+        // The next result replaces it: not partial unless it says so, and nothing to undo.
+        let reply = tab_call(&mut tabs, "open", json!({"path": path}));
+        assert_eq!(reply["result"]["tabs"][0]["partial"], false);
+        tabs.app().undo();
+        assert_eq!(tabs.app().status.as_deref(), Some(" ✗ Nothing to undo "));
     }
 
     #[test]

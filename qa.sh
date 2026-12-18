@@ -401,7 +401,7 @@ click_row "B2/click-west-back" "[ ] West"
 # The OK button is covered by unit tests against the real layout; Enter is the same action.
 enter 0.30
 assert_contains "B2/ticks-filter" 'region: in \["East","West"\]'
-assert_contains "B2/ticks-rows"   "/48 |"
+assert_contains "B2/ticks-rows"   "/48 of 100 rows"
 send "F" 0.25
 
 # A click outside the list closes it without filtering.
@@ -666,6 +666,30 @@ assert_contains "I/groupby-cleared" "order_id"
 # no key/agg — no crash
 send "B" 0.25
 assert_contains "I/no-key-no-crash" "order_id"
+quit
+
+# ── Suite I2: Median and different values ─────────────────────────────────────
+echo ""
+echo "=== Suite I2: Median and different values ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.15      # region
+send "b" 0.15
+send "hh" 0.15        # customer_id: a text column
+send "aaaaaaa" 0.20   # Σ μ # ↓ ↑ ½ ≠: the seventh is different values
+assert_contains "I2/distinct-mark" "customer_id \[≠\]"
+send "llllll" 0.15    # unit_price
+send "aaaaaa" 0.20    # the sixth is the median
+assert_contains "I2/median-mark" "unit_price \[½\]"
+send "B" 0.40
+assert_contains "I2/grouped-status" "Grouped by region · customer_id\[≠\] unit_price\[½\]"
+assert_contains "I2/columns-in-table-order" "region *customer_id_distinct *unit_price_median"
+assert_not_contains "I2/no-raw-marks" "\[K\]"
+# b and a wait while grouped: they mark columns of the table under the grouping.
+send "a" 0.20
+assert_contains "I2/a-waits" "B ungroups first"
+send "B" 0.40
+assert_contains "I2/ungrouped" "order_id"
 quit
 
 # ── Suite J: Histogram ────────────────────────────────────────────────────────
@@ -1332,7 +1356,7 @@ else
   FAILURES+=("[FEEL/key-bar-stays] key bar changed")
 fi
 # The status line starts with where the cursor is, then what shapes the view, with the key that clears it.
-assert_contains     "FEEL/status-row-first" " Row 1/[0-9]* | Col 1/12 | Filter order_id"
+assert_contains     "FEEL/status-row-first" " Row 1/[0-9]* of 100 rows ([0-9.]*%) | Col 1/12 | Filter order_id"
 assert_contains     "FEEL/status-clear-key" "F clears"
 assert_contains     "FEEL/status-sort-too"  "Sort: order_id"
 assert_not_contains "FEEL/no-help-twice"    "? help"
@@ -1393,7 +1417,78 @@ send "llll" 0.20     # region
 send "jj" 0.20       # row 3: East
 send "*" 0.30
 assert_contains "STAR/filter"     "Filter region: = East"
-assert_contains "STAR/cursor-row" " Row 1/25 | Col 5/12"
+assert_contains "STAR/cursor-row" " Row 1/25 of 100 rows (25.0%) | Col 5/12"
+quit
+
+# ── Suite DROP: drop the rows with the cell under the cursor ─────────────────
+echo ""
+echo "=== Suite DROP: drop the rows with the cell under the cursor ==="
+
+start_app "tests/fixtures/orders.csv"
+send "llll" 0.20     # region
+send "jj" 0.20       # row 3: East
+send "x" 0.30
+assert_contains "DROP/filter"     "Filter region: != East"
+# North and South before it stay: the cursor is on the row after it, on its line.
+assert_contains "DROP/cursor-row" " Row 3/75 of 100 rows (75.0%) | Col 5/12"
+assert_not_contains "DROP/no-east" "1003 "
+# Row 3 is now North: x again makes one filter of the two.
+send "x" 0.30
+assert_contains "DROP/one-filter" 'Filter region: not in \["East","North"\]'
+assert_contains "DROP/rows-left"  " of 100 rows (50.0%)"
+# With a selection: every value of the block.
+send "F" 0.25
+send "vj" 0.20       # the cursor is on row 2: rows 2 to 3, South and East
+send "x" 0.30
+assert_contains "DROP/block" 'Filter region: not in \["South","East"\]'
+quit
+
+# ── Suite UNDO: step back and forth ──────────────────────────────────────────
+echo ""
+echo "=== Suite UNDO: step back and forth ==="
+
+start_app "tests/fixtures/orders.csv"
+send "U" 0.20
+assert_contains "UNDO/nothing" "Nothing to undo"
+send "llll" 0.20     # region
+send "jj" 0.20       # row 3: East
+send "*" 0.30
+assert_contains "UNDO/filtered" " Row 1/25 of 100 rows"
+send "U" 0.30
+assert_contains "UNDO/says-what"   "undid: filter region = East"
+# Back on the row it was on, with every row back.
+assert_contains "UNDO/cursor-back" " Row 3/100 | Col 5/12"
+rx send-key -s "$QA_SESSION" ctrl+r; sleep 0.30
+assert_contains "UNDO/redo"        "redid: filter region = East"
+assert_contains "UNDO/redo-rows"   " Row 1/25 of 100 rows"
+send "U" 0.30
+# A sort, a hidden column and a group-by are steps too.
+send "lllll" 0.20    # total_amount
+send "s" 0.25
+send "U" 0.30
+assert_contains "UNDO/sort" "undid: sort total_amount ▲"
+send "H" 0.25
+assert_contains "UNDO/hidden" "Hid total_amount"
+send "U" 0.30
+assert_contains "UNDO/shown" "undid: hide total_amount"
+send "hhhhhh" 0.20   # region (the cursor went on to payment_method when the column hid)
+send "b" 0.15
+send "lllll" 0.15    # total_amount
+send "a" 0.15
+send "B" 0.40
+assert_contains "UNDO/grouped" "total_amount_sum"
+send "U" 0.40
+assert_contains "UNDO/ungrouped" "undid: group by region"
+assert_contains "UNDO/marks-kept" "| Group by region · "
+# A new change drops what could be redone.
+send "s" 0.25
+rx send-key -s "$QA_SESSION" ctrl+r; sleep 0.30
+assert_contains "UNDO/redo-dropped" "Nothing to redo"
+# In a prompt, U is a letter.
+send "f" 0.20
+send "U" 0.20
+assert_contains "UNDO/typed-in-prompt" "Filter region: U_"
+esc
 quit
 
 # ── Suite PASTE: a pasted list filters the column ────────────────────────────
@@ -1603,6 +1698,41 @@ quit
 sleep 0.2
 [ ! -e "$SOCK" ] && ok "CTL13/socket-removed" || bad "CTL13/socket-removed" "$SOCK left behind after q"
 
+# ── Suite CUT: a result cut at a row limit ──────────────────────────────────
+echo ""
+echo "=== Suite CUT: a result cut at a row limit ==="
+
+ORDERS_PATH="$PWD/tests/fixtures/orders.csv"
+start_app "tests/fixtures/orders.csv"
+find_socket && ok "CUT1/socket" || bad "CUT1/socket" "no socket for the qa pane's cuadro"
+assert_not_contains "CUT1/file-not-partial" "rows only"
+assert_ctl "CUT1/state-not-partial" '"partial":false' state
+assert_ctl "CUT2/open-partial" '"partial":true' open "{\"path\":\"$ORDERS_PATH\",\"partial\":true}"
+assert_contains "CUT2/says-so" " Row 1/100 | Col 1/12 | first 100 rows only"
+assert_ctl "CUT2/state-partial" '"partial":true' state
+# 100 cells, two filters and a sort: the line keeps the count, the share and the cut.
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null; sleep 0.30
+send "llll" 0.20     # region
+send "*" 0.30
+send "lllll" 0.20    # total_amount
+send "f" 0.20
+send "> 100" 0.20
+enter 0.30
+send "s" 0.25
+assert_contains "CUT3/narrow-count" " Row 1/19 of 100 rows (19.0%) | Col 10/12 | "
+assert_contains "CUT3/narrow-cut"   "| first 100 rows only"
+# The next result is not partial unless it says so, and its history starts afresh.
+assert_ctl "CUT4/open-whole" '"partial":false' open "{\"path\":\"$ORDERS_PATH\"}"
+assert_not_contains "CUT4/no-notice" "rows only"
+send "U" 0.20
+assert_contains "CUT4/new-history" "Nothing to undo"
+quit
+
+# From the command line: --partial marks the first result, which no `open` sends.
+start_app "--partial tests/fixtures/orders.csv"
+assert_contains "CUT5/flag" " Row 1/100 | Col 1/12 | first 100 rows only"
+quit
+
 # ── Suite TAB: tabs ───────────────────────────────────────────────────────────
 echo ""
 echo "=== Suite TAB: tabs ==="
@@ -1627,7 +1757,7 @@ cap | head -1 | grep -q "orders.csv" && ok "TAB1/no-strip" || bad "TAB1/no-strip
 
 # TAB2: a new table replaces the tab that is not pinned.
 assert_tab "TAB2/open-replaces" '"title":"second"' open "{\"path\":\"$SMALL\",\"title\":\"second\"}"
-assert_tab "TAB2/still-one" '"index":0,"pinned":false' tabs
+assert_tab "TAB2/still-one" '"index":0,"partial":false,"pinned":false' tabs
 assert_not_contains "TAB2/no-strip-yet" "● "
 
 # TAB3: P pins, the strip appears, and the next table opens beside the pinned one.

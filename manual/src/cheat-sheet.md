@@ -16,12 +16,14 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>f</kbd> | Filter the current column |
 | <kbd>F</kbd> | Clear all filters |
 | <kbd>*</kbd> | Keep the rows with the value under the cursor (with a selection: any value of the selected rows) |
+| <kbd>x</kbd> | Drop the rows with the value under the cursor (again on the same column: one `not in` filter) |
+| <kbd>U</kbd> / <kbd>Ctrl-r</kbd> | Undo / redo the last change to the table: a filter, sort, hidden or pinned column, group-by |
 | Paste | Filter the column by a pasted list (one per line, or `('a', 'b')`); <kbd>Enter</kbd> keeps it |
 | <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
 | <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
 | <kbd>S</kbd> | Clear all sorts |
 | <kbd>b</kbd> | Make the column a group key |
-| <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ |
+| <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
 | <kbd>p</kbd> | Chart: a histogram of a number column, rows per day of a date column; on a block, a scatter of two numbers or a number over time |
 | <kbd>e</kbd> | Numbers of the column: rows, empty, distinct, min, percentiles, max, mean, sum |
@@ -116,6 +118,7 @@ cuadro [FILE]                 open a file, or read from a pipe
 cuadro -d ';' FILE            use another separator
 cuadro --theme nord FILE      pick a theme, by name or as a path to your own .toml
 cuadro --no-mouse FILE        leave the mouse to the terminal (text selection)
+cuadro --partial FILE         the file is the first rows of a longer result: the status line says so
 cuadro ctl METHOD [JSON]      drive a running cuadro (see Agents and scripts)
 cuadro --skill                print the Claude Code skill
 cuadro --version
