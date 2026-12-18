@@ -280,6 +280,37 @@ impl SelectionStats {
     }
 }
 
+/// How well `name` answers `query`, typed to narrow a list: 0 the name itself, 1 a name
+/// that starts with it, 2 a name that holds it, `None` neither. Upper and lower case
+/// count as equal.
+pub(crate) fn name_match(name: &str, query: &str) -> Option<u8> {
+    let (name, query) = (name.to_lowercase(), query.to_lowercase());
+    if name == query {
+        Some(0)
+    } else if name.starts_with(&query) {
+        Some(1)
+    } else if name.contains(&query) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// The places of the `names` that hold `query`: the name as typed first, then the
+/// names that start with it, then the others ([`name_match`]), each group in the
+/// order of `names`. So `Enter` on the first line takes the name that was typed.
+pub(crate) fn narrowed<'a>(names: impl Iterator<Item = &'a str>, query: &str) -> Vec<usize> {
+    if query.is_empty() {
+        return names.enumerate().map(|(i, _)| i).collect();
+    }
+    let mut found: Vec<(u8, usize)> = names
+        .enumerate()
+        .filter_map(|(i, name)| Some((name_match(name, query)?, i)))
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, i)| i).collect()
+}
+
 /// `-1234567.5` → `-1,234,567.5`: commas between groups of three digits before the point.
 pub(crate) fn group_digits(number: &str) -> String {
     let (sign, rest) = match number.strip_prefix('-') {
@@ -419,8 +450,22 @@ pub struct ColumnsViewState {
     pub read: HashMap<usize, (u64, Option<crate::kind::Kind>, crate::glance::Glance)>,
     /// Some line was unread when the list opened: its shape keeps the widest room.
     pub wide: bool,
-    /// The lines on screen at the last frame (first, how many, in `filtered`): read first.
+    /// The lines on screen at the last frame (first, how many, in `lines`): read first.
     pub on_screen: (usize, usize),
+    /// The maps opened in the list with `(`, by name: each key is a line under its map.
+    /// Kept between openings.
+    pub open: Vec<String>,
+    /// The lines of the list after narrowing: the columns of `filtered`, each map open
+    /// in the list followed by its keys. The cursor (`state`) is on one of them.
+    pub lines: Vec<crate::glance::ListLine>,
+    /// The lines of the whole list, narrowed or not: the list keeps this height.
+    pub all_lines: usize,
+    /// The keys of each map open in the list over the rows of the view: map column →
+    /// the view version, the keys, the most rows first.
+    pub keys: HashMap<usize, (u64, Vec<String>)>,
+    /// The lines of keys read: (map column, key) → the view version, the kind chosen
+    /// with `t` then, and what the line shows.
+    pub key_read: HashMap<(usize, String), (u64, Option<crate::kind::Kind>, crate::glance::Glance)>,
 }
 
 #[derive(Default)]
@@ -524,7 +569,10 @@ fn describe(before: &Shape, after: &Shape) -> String {
     let named = |filters: &[&(String, String)]| {
         filters
             .iter()
-            .map(|(c, q)| format!("{c} {}", filter_label(q)))
+            .map(|(c, q)| {
+                let key = after.added.contains(c) || before.added.contains(c);
+                format!("{c} {}", filter_words(q, key))
+            })
             .collect::<Vec<_>>()
             .join(" · ")
     };
@@ -630,6 +678,10 @@ pub struct History {
     redo: Vec<Step>,
     /// The shape after the last change that was recorded.
     seen: Shape,
+    /// The last step is the key column a pick made (`f` on a closed map, the map's
+    /// column here), and the filter prompt it opened is still open: the filter joins
+    /// that step, and `Esc` takes it back.
+    pick: Option<usize>,
 }
 
 /// Where the cursor was before a step back, to find its row again afterwards.
@@ -766,6 +818,9 @@ pub struct App {
     pub row_card: Option<crate::row_card::RowCard>,
     /// The column whose value the value viewer shows.
     pub value_view_col: Option<usize>,
+    /// The path of the key of `value_view_col` whose value the viewer shows (opened on
+    /// a key's line of the row card); empty for the whole cell.
+    pub value_view_path: Vec<String>,
     /// The key list of a map column, while it is open (`Mode::MapKeys`).
     pub map_keys: Option<crate::maps::KeyList>,
     /// When and where the left button last went down on a cell, to tell a double click.
@@ -951,6 +1006,27 @@ pub fn filter_label(query: &str) -> String {
             list.values.len()
         ),
         _ => query.to_string(),
+    }
+}
+
+/// `has` and `no` in a filter on a key column: the words for `!= (null)` (the rows whose
+/// map has the key, with a value that is not null and not empty text, which the reader
+/// makes an empty cell) and `= (null)` (the rows without it). `None` for anything else.
+pub(crate) fn presence_query(query: &str) -> Option<&'static str> {
+    match query.trim() {
+        "has" => Some("!= (null)"),
+        "no" => Some("= (null)"),
+        _ => None,
+    }
+}
+
+/// A filter as the status bar shows it: on a key column, `!= (null)` reads `has` and
+/// `= (null)` reads `no`; anything else as [`filter_label`] writes it.
+pub fn filter_words(query: &str, key_column: bool) -> String {
+    match (key_column, query) {
+        (true, "!= (null)") => "has".to_string(),
+        (true, "= (null)") => "no".to_string(),
+        _ => filter_label(query),
     }
 }
 
@@ -1191,6 +1267,7 @@ impl App {
             value_view_from_card: false,
             row_card: None,
             value_view_col: None,
+            value_view_path: Vec::new(),
             map_keys: None,
             last_click: None,
             double_click_pending: false,
@@ -1250,6 +1327,8 @@ impl App {
     /// other filter would silently vanish from the view. Both failure kinds (a dtype
     /// mismatch, a malformed regex) surface at plan time, so zero rows is enough.
     pub fn add_filter(&mut self, col_name: &str, query: &str) -> Result<(), String> {
+        let query = self.query_for(col_name, query);
+        let query = query.as_str();
         let fq = match FilterQuery::parse(query) {
             Some(fq) if !query.trim().is_empty() => fq,
             _ => return Err(format!("incomplete filter '{}'", query.trim())),
@@ -1280,6 +1359,25 @@ impl App {
             self.update_filter();
         }
         Ok(())
+    }
+
+    /// A filter as it is kept: on a key column, `has` and `no` are the words for
+    /// `!= (null)` and `= (null)` ([`presence_query`]); anything else as typed.
+    fn query_for(&self, col_name: &str, query: &str) -> String {
+        match presence_query(query) {
+            Some(kept) if self.is_key_column(col_name) => kept.to_string(),
+            _ => query.to_string(),
+        }
+    }
+
+    /// Whether a column was made from a key of a map (not a `map.…` column).
+    pub fn is_key_column(&self, name: &str) -> bool {
+        self.key_columns.contains_key(name)
+    }
+
+    /// A kept filter on `col_name` as the bar says it: [`filter_words`].
+    pub fn filter_text(&self, col_name: &str, query: &str) -> String {
+        filter_words(query, self.is_key_column(col_name))
     }
 
     /// Rebuilds `self.view` from `self.df` through the pipeline
@@ -1334,18 +1432,19 @@ impl App {
         // In-progress filter (user is still typing). It targets `self.headers`,
         // which matches `base`'s schema, so it always joins the post-agg mask.
         if !self.filter.query.is_empty() {
-            match FilterQuery::parse(&self.filter.query) {
+            let col_idx = self
+                .filter
+                .col
+                .unwrap_or_else(|| self.state.selected_column().unwrap_or(0))
+                .min(self.headers.len().saturating_sub(1));
+            let col_name = self.headers[col_idx].clone();
+            let typed = self.query_for(&col_name, &self.filter.query);
+            match FilterQuery::parse(&typed) {
                 None => {
                     // Incomplete operator (e.g. ">") — suppress errors while typing
                     self.filter.error = None;
                 }
                 Some(fq) => {
-                    let col_idx = self
-                        .filter
-                        .col
-                        .unwrap_or_else(|| self.state.selected_column().unwrap_or(0))
-                        .min(self.headers.len().saturating_sub(1));
-                    let col_name = self.headers[col_idx].clone();
                     self.filter.error = fq.validate(&col_name, &base);
                     if self.filter.error.is_none() {
                         agg_mask = agg_mask.and(fq.build_expr(&col_name));
@@ -1746,6 +1845,22 @@ impl App {
         let title = format!("{} · row {}", self.headers[col], row + 1);
         self.value_view = Some(crate::value_view::ValueView::open(title, value.as_deref()));
         self.value_view_col = Some(col);
+        self.value_view_path = Vec::new();
+        self.value_view_from_card = self.mode == Mode::RowCard;
+        self.mode = Mode::ValueView;
+    }
+
+    /// Opens the value viewer on the value of a key of the map column `map` in the
+    /// cursor's row (a key's line of the row card).
+    pub fn open_key_value(&mut self, map: usize, path: Vec<String>, value: Option<String>) {
+        let row = self.state.selected().unwrap_or(0);
+        let name = path.iter().fold(self.headers[map].clone(), |name, key| {
+            crate::maps::key_name(&name, key)
+        });
+        let title = format!("{name} · row {}", row + 1);
+        self.value_view = Some(crate::value_view::ValueView::open(title, value.as_deref()));
+        self.value_view_col = Some(map);
+        self.value_view_path = path;
         self.value_view_from_card = self.mode == Mode::RowCard;
         self.mode = Mode::ValueView;
     }
@@ -1772,9 +1887,38 @@ impl App {
     /// Opens the key list of a map column: every key found in the rows of the view,
     /// counted from what the reader made of the map (read first when it was not yet).
     pub fn open_map_keys(&mut self, col: usize) {
-        let Some(read) = self.map_read(col, crate::maps::Then::Keys) else {
+        self.open_key_list(col, None);
+    }
+
+    /// `f`, `s` or `b` on a closed map: the key list, to pick the key the command runs
+    /// on.
+    pub fn open_key_picker(&mut self, col: usize, pick: crate::maps::Pick) {
+        self.open_key_list(col, Some(pick));
+    }
+
+    fn open_key_list(&mut self, col: usize, pick: Option<crate::maps::Pick>) {
+        let then = match pick {
+            Some(pick) => crate::maps::Then::Pick(pick),
+            None => crate::maps::Then::Keys,
+        };
+        if self.map_read(col, then).is_none() {
+            return;
+        }
+        let Some(summary) = self.map_summary(col) else {
             return;
         };
+        let name = self.headers[col].clone();
+        self.map_keys = Some(match pick {
+            Some(pick) => crate::maps::KeyList::picking(col, name, summary, pick),
+            None => crate::maps::KeyList::new(col, name, summary),
+        });
+        self.mode = Mode::MapKeys;
+    }
+
+    /// Every key of the map column `col` found in the rows of the view, with its rows,
+    /// values and type, from what the reader made of the map. `None` until it is read.
+    pub fn map_summary(&self, col: usize) -> Option<crate::maps::Summary> {
+        let read = self.maps.reads.get(self.headers.get(col)?)?;
         let all_rows = self.filter.filters.is_empty() && self.view.height() == self.df.height();
         let summary = if all_rows {
             read.summary(None)
@@ -1782,17 +1926,11 @@ impl App {
             self.view_row_ids().and_then(|ids| read.summary(Some(&ids)))
         };
         // A map keyed by data keeps no values: its keys are counted from the text.
-        let summary = summary.or_else(|| {
+        summary.or_else(|| {
             let column = self.view.get_columns().get(col)?;
             let text = column.as_materialized_series().str().ok()?.clone();
             Some(crate::maps::summarize(text.into_iter()))
-        });
-        let Some(summary) = summary else {
-            return;
-        };
-        let name = self.headers[col].clone();
-        self.map_keys = Some(crate::maps::KeyList::new(col, name, summary));
-        self.mode = Mode::MapKeys;
+        })
     }
 
     /// Makes a column of its own out of a key of a map column and returns it: see
@@ -1861,6 +1999,30 @@ impl App {
         (0..self.headers.len())
             .map(|col| self.cell_value(row, col).flatten())
             .collect()
+    }
+
+    /// The map columns of the cursor's row the row card shows key by key, each with
+    /// the order of its keys in the table (the order of its reader, the most common
+    /// first; empty while a large map is still being read: then as written).
+    pub fn card_maps(&mut self, values: &[Option<String>]) -> HashMap<usize, Vec<String>> {
+        let mut maps = HashMap::new();
+        if self.groupby.active {
+            return maps;
+        }
+        for (col, value) in values.iter().enumerate() {
+            let starts = value
+                .as_deref()
+                .is_some_and(|v| v.trim_start().starts_with('{'));
+            if !starts || self.layout.folded.contains(&col) || !self.is_map_column(col) {
+                continue;
+            }
+            let order = self
+                .map_read(col, crate::maps::Then::List)
+                .map(|read| read.keys.iter().map(|(k, _)| k.clone()).collect())
+                .unwrap_or_default();
+            maps.insert(col, order);
+        }
+        maps
     }
 
     /// Puts `text` on the clipboard and says so: ` ✓ Copied <what> `.
@@ -2330,16 +2492,23 @@ impl App {
         }
     }
 
-    /// Records a change to the view as a step that `U` takes back. Every way the view
-    /// changes (a key, a click, a paste, a ctl request) passes here afterwards, so no
-    /// handler has to remember to; a key that changed nothing records nothing.
-    pub fn checkpoint(&mut self) {
+    /// Records a change to the view as a step that `U` takes back, and says whether
+    /// there was one. Every way the view changes (a key, a click, a paste, a ctl
+    /// request) passes here afterwards, so no handler has to remember to; a key that
+    /// changed nothing records nothing.
+    pub fn checkpoint(&mut self) -> bool {
+        if self.mode != Mode::Filter {
+            self.history.pick = None;
+        }
         let now = self.shape();
         if now.same_view(&self.history.seen) {
             // Marks made with `b` and `a` are not a step, but a step back keeps them.
             self.history.seen = now;
-            return;
+            return false;
         }
+        // Anything else that changes the view (a ctl request while the prompt is open)
+        // is a step of its own: the pick's step is no longer the last.
+        self.history.pick = None;
         let label = describe(&self.history.seen, &now);
         let before = std::mem::replace(&mut self.history.seen, now);
         self.history.undo.push_back(Step {
@@ -2350,6 +2519,50 @@ impl App {
             self.history.undo.pop_front();
         }
         self.history.redo.clear();
+        true
+    }
+
+    /// The key column a pick made for the filter prompt (`f` on a closed map, `map`
+    /// the map's column) is recorded as a step that the filter will join.
+    pub fn pick_step(&mut self, map: usize) {
+        if self.checkpoint() {
+            self.history.pick = Some(map);
+        }
+    }
+
+    /// The filter typed after a pick is committed: it joins the pick's step, so one `U`
+    /// takes back both. Nothing when another step came in between.
+    pub fn join_pick(&mut self) {
+        if self.history.pick.take().is_none() {
+            return;
+        }
+        let now = self.shape();
+        if now.same_view(&self.history.seen) {
+            return;
+        }
+        if let Some(step) = self.history.undo.back_mut() {
+            step.label = describe(&step.shape, &now);
+        }
+        self.history.seen = now;
+        self.history.redo.clear();
+    }
+
+    /// `Esc` at the filter prompt after a pick: the key column the pick made goes
+    /// away (a column there before stays as it was), the cursor back on the map, and
+    /// nothing is left to undo. Nothing when another step came in between.
+    pub fn drop_pick(&mut self) {
+        let Some(map) = self.history.pick.take() else {
+            return;
+        };
+        if !self.shape().same_view(&self.history.seen) {
+            return;
+        }
+        let Some(step) = self.history.undo.pop_back() else {
+            return;
+        };
+        self.restore(&step.shape);
+        self.history.seen = self.shape();
+        self.state.select_column(Some(map));
     }
 
     /// Whether no change has been recorded yet.
@@ -3227,17 +3440,12 @@ impl App {
     }
 
     pub fn filter_unique_values(&mut self) {
-        let q = self.unique_values.query.to_lowercase();
-        self.unique_values.filtered = if q.is_empty() {
-            self.unique_values.values.clone()
-        } else {
-            self.unique_values
-                .values
-                .iter()
-                .filter(|(v, _)| v.to_lowercase().contains(&q))
-                .cloned()
-                .collect()
-        };
+        let uv = &self.unique_values;
+        let names = uv.values.iter().map(|(v, _)| v.as_str());
+        self.unique_values.filtered = narrowed(names, &uv.query)
+            .into_iter()
+            .map(|i| uv.values[i].clone())
+            .collect();
         self.unique_values
             .state
             .select(if self.unique_values.filtered.is_empty() {
@@ -3380,40 +3588,51 @@ impl App {
         self.columns_view.on_screen = (0, 0);
         self.columns_view.query.clear();
         self.columns_view.searching = false;
-        // A column folded away by a map is in its map's place, not in the list; a key
-        // column is listed where it is drawn, after its map.
-        self.columns_view.filtered = self.layout.order_of(
-            (0..self.columns_view.profile.len()).filter(|c| !self.layout.folded.contains(c)),
-        );
+        self.list_lines();
         self.columns_view
             .state
-            .select(if self.columns_view.filtered.is_empty() {
+            .select(if self.columns_view.lines.is_empty() {
                 None
             } else {
                 Some(0)
             });
     }
 
+    /// The list narrowed to the query, the cursor on the line that answers it best
+    /// ([`name_match`]: a key line by its key or its column's name), not on a map kept
+    /// above its keys.
     pub fn filter_columns_profile(&mut self) {
-        let q = self.columns_view.query.to_lowercase();
-        self.columns_view.filtered = self.layout.order_of(
-            self.columns_view
-                .profile
-                .iter()
-                .enumerate()
-                .filter(|(i, p)| {
-                    !self.layout.folded.contains(i)
-                        && (q.is_empty() || p.name.to_lowercase().contains(&q))
-                })
-                .map(|(i, _)| i),
-        );
-        self.columns_view
-            .state
-            .select(if self.columns_view.filtered.is_empty() {
-                None
-            } else {
-                Some(0)
-            });
+        self.list_lines();
+        let query = self.columns_view.query.clone();
+        let best = self
+            .columns_view
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let names = match line {
+                    crate::glance::ListLine::Column(c) => {
+                        let key = self.key_columns.get(&self.headers[*c]).map(|(_, k)| k);
+                        vec![self.headers[*c].clone()]
+                            .into_iter()
+                            .chain(key.cloned())
+                            .collect()
+                    }
+                    crate::glance::ListLine::Key { map, key } => {
+                        vec![key.clone(), self.key_line_name(*map, key)]
+                    }
+                };
+                let rank = names.iter().filter_map(|n| name_match(n, &query)).min()?;
+                Some((rank, i))
+            })
+            .min()
+            .map(|(_, i)| i);
+        let first = (!self.columns_view.lines.is_empty()).then_some(0);
+        self.columns_view.state.select(if query.is_empty() {
+            first
+        } else {
+            best.or(first)
+        });
     }
 
     pub fn is_typing(&self) -> bool {

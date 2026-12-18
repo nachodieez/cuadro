@@ -137,7 +137,9 @@ list. The bottom line says what was copied. A list of more than 500 values is re
 as for the table's <kbd>M</kbd>.
 
 Long list? Press <kbd>/</kbd> and type to narrow it, then <kbd>↑</kbd> / <kbd>↓</kbd>
-and <kbd>Enter</kbd> as before. While you type, <kbd>Tab</kbd> ticks, because
+and <kbd>Enter</kbd> as before. The value as typed comes first, then the values that
+start with it, then the others (upper and lower case alike), so <kbd>Enter</kbd> on the
+first line keeps the value you typed. While you type, <kbd>Tab</kbd> ticks, because
 <kbd>Space</kbd> is part of what you are typing. <kbd>Esc</kbd> stops typing. Ticks
 stay when you narrow the list again, so you can collect values from several searches.
 

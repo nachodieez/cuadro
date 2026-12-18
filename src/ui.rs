@@ -104,6 +104,11 @@ fn format_cell<'a>(value: Option<&str>, theme: &Theme, numeric: bool, width: usi
                 None => Cell::from(fit_text(s, width)),
             }
         }
+        // A JSON list too long for its column is said by how many items it has.
+        Some(s) if !numeric && s.starts_with('[') => match crate::maps::list_line(s, width) {
+            Some(items) => Cell::from(items).style(Style::default().fg(theme.fg_dim)),
+            None => Cell::from(fit_text(s, width)),
+        },
         Some(s) => Cell::from(fit_text(s, width)),
     }
 }
@@ -452,6 +457,8 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
                 app.state.selected().map_or(0, |r| r + 1),
                 app.view.height()
             );
+            let values = app.row_values();
+            let maps = app.card_maps(&values);
             card.render(
                 frame,
                 theme,
@@ -460,7 +467,8 @@ pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
                 title,
                 &app.headers,
                 &app.layout,
-                &app.row_values(),
+                &values,
+                &maps,
                 app.state.selected_column(),
             );
         }
@@ -651,6 +659,20 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             &[("j / k", "Navigate"), ("Enter", "Keep"), ("Esc", "Cancel")],
             &[],
         ),
+        Mode::MapKeys if app.map_keys.as_ref().is_some_and(|k| k.pick.is_some()) => {
+            let verb = app
+                .map_keys
+                .as_ref()
+                .and_then(|k| k.pick)
+                .map_or("Pick", |p| p.verb());
+            let keys = [
+                ("type", "Narrow", 8),
+                ("↑ ↓", "Move", 7),
+                ("Enter", verb, 10),
+                ("Esc", "Cancel", 10),
+            ];
+            return ranked_bar(&keys, theme, width);
+        }
         Mode::MapKeys if app.map_keys.as_ref().is_some_and(|k| k.searching) => (
             &[("Tab", "Tick"), ("Enter", "Keep"), ("Esc", "Clear")][..],
             &[][..],
@@ -660,6 +682,8 @@ fn shortcut_bar<'a>(app: &App, theme: &Theme, width: u16) -> Line<'a> {
             let keys = [
                 ("Enter", "Values of the key", 9),
                 ("c", "As a column", 8),
+                ("f", "Filter", 6),
+                ("p", "Chart", 6),
                 ("Space", "Tick", 7),
                 ("a", "All", 4),
                 ("/", "Narrow", 3),
@@ -987,7 +1011,7 @@ fn filters_text(app: &App) -> Option<String> {
         .filter
         .filters
         .iter()
-        .map(|(col, q)| format!("{}: {}", col, crate::app::filter_label(q)))
+        .map(|(col, q)| format!("{}: {}", col, app.filter_text(col, q)))
         .collect::<Vec<_>>()
         .join(" · ");
     Some(format!("Filter {}", filters))
@@ -1003,6 +1027,7 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     ])
     .split(area);
     app.chart_all_rows();
+    app.chart_map_keys();
     let Some(mut chart) = app.plot.chart.take() else {
         return;
     };
@@ -1187,10 +1212,18 @@ fn get_bar(app: &App, theme: &Theme) -> (String, Style) {
                 )
             } else if app.filter.query.is_empty() {
                 (
-                    format!(
-                        " Filter {}: _   (a text, or > < >= <= = != and a number; or paste a list) ",
-                        filter_column(app),
-                    ),
+                    // A key of a map has two more words: has it, or not.
+                    if app.is_key_column(filter_column(app)) {
+                        format!(
+                            " Filter {}: _   (has, no, a text, or > < >= <= = != and a number; or paste a list) ",
+                            filter_column(app),
+                        )
+                    } else {
+                        format!(
+                            " Filter {}: _   (a text, or > < >= <= = != and a number; or paste a list) ",
+                            filter_column(app),
+                        )
+                    },
                     Style::default()
                         .bg(theme.info)
                         .fg(theme.bg)
@@ -1384,7 +1417,34 @@ fn help_text(theme: &Theme) -> Text<'static> {
             "",
             "  that have each; Enter opens a key's values to tick and",
         ),
-        key("", "  filter by; Space ticks, c makes columns, y / M copy"),
+        key("", "  filter by; Space ticks, c makes columns, y / M copy;"),
+        key("", "  each key's type; p charts a key, f filters on it"),
+        key(
+            "f s b",
+            "On a closed map: which key? Type to narrow, Enter; the",
+        ),
+        key("", "  key's column comes beside the map and is filtered,"),
+        key("", "  sorted or grouped as any column"),
+        key(
+            "has / no",
+            "In the filter of a key: rows whose map has it / not",
+        ),
+        key(
+            "p",
+            "On a closed map: a bar per key, its share of the rows;",
+        ),
+        key("", "  Tab the sums of number keys; Enter charts the key"),
+        key("", "  (Esc back to the keys), f keeps the rows with it"),
+        key(
+            "i (",
+            "On a map's line: a line per key under it; Space shows",
+        ),
+        key("", "  the key as a column, ) closes; e has a map's keys"),
+        key(
+            "K",
+            "A map in the row card: a line per key; Enter goes to its",
+        ),
+        key("", "  column"),
         Line::raw(""),
         section("Search"),
         key("/", "Enter search mode"),

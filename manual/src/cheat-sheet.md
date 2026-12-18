@@ -13,7 +13,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>PageDown</kbd> / <kbd>PageUp</kbd> | 20 rows down / up |
 | <kbd>/</kbd> | Search the current column |
 | <kbd>n</kbd> / <kbd>N</kbd> | Next / previous match |
-| <kbd>f</kbd> | Filter the current column |
+| <kbd>f</kbd> | Filter the current column. On a closed map: pick a key first (type to narrow, <kbd>Enter</kbd>); its column comes after the map. On a key column, `has` / `no` keep the rows whose map has the key / not |
 | <kbd>F</kbd> | Clear all filters |
 | <kbd>*</kbd> | Keep the rows with the value under the cursor (with a selection: any value of the selected rows) |
 | <kbd>x</kbd> | Drop the rows with the value under the cursor (again on the same column: one `not in` filter) |
@@ -22,18 +22,18 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>u</kbd> | Unique values: <kbd>Space</kbd> ticks, <kbd>Enter</kbd> filters. On a column of maps: its keys |
 | <kbd>(</kbd> | Open a column of maps: its keys become columns in its place (those in 10% of the rows or more, at most 30; the rest in one `map.…` column). On a key that holds maps: one level deeper |
 | <kbd>)</kbd> | On a key column: close its map, the map is back |
-| <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker |
+| <kbd>s</kbd> | Sort: ▲ → ▼ → off. On another column: add a tie-breaker. On a closed map: pick a key first |
 | <kbd>S</kbd> | Clear all sorts |
-| <kbd>b</kbd> | Make the column a group key |
+| <kbd>b</kbd> | Make the column a group key. On a closed map: pick a key first |
 | <kbd>a</kbd> | Summarise the column: Σ μ # ↓ ↑ ½ (median) ≠ (different values) |
 | <kbd>B</kbd> | Group / ungroup |
-| <kbd>p</kbd> | Chart: a histogram of a number column (bars when its kind is a category, a flag or an id), bars of a text column, rows per day of a date column; on a block, the chart of the two columns |
+| <kbd>p</kbd> | Chart: a histogram of a number column (bars when its kind is a category, a flag or an id), bars of a text column, rows per day of a date column; on a block, the chart of the two columns. On a closed map: a bar per key (<kbd>Tab</kbd> sums, <kbd>Enter</kbd> charts the key, <kbd>f</kbd> keeps its rows) |
 | <kbd>e</kbd> | Info box: the facts of the column for its kind (id, measure, category, flag, date). <kbd>j</kbd> <kbd>k</kbd> move, <kbd>h</kbd> <kbd>l</kbd> pick a value of a line of several (else the next column; <kbd>Tab</kbd> always), <kbd>Enter</kbd> acts on a line (go to the row, keep the rows), <kbd>y</kbd> copies a value, <kbd>M</kbd> the box, <kbd>t</kbd> switches the kind. With a filter on: these rows beside all rows |
-| <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin |
+| <kbd>i</kbd> | Column inspector: every column at a glance (kind, empty, different values, a shape by kind), to go to, hide, show or pin. A map's line names its keys |
 | <kbd>H</kbd> | Hide this column |
 | <kbd>!</kbd> | Pin this column to the left, or unpin it |
 | <kbd>Enter</kbd> | The whole value of this cell; a map is shown one line per key |
-| <kbd>K</kbd> | Row card: this row as a list of column and value |
+| <kbd>K</kbd> | Row card: this row as a list of column and value; a map as a line per key |
 | <kbd>=</kbd> | Fit all columns, up to 40 cells each |
 | <kbd>_</kbd> | Fit this column (again: reset) |
 | <kbd>-</kbd> / <kbd>+</kbd> | Narrower / wider |
@@ -74,6 +74,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | <kbd>Space</kbd> / <kbd>!</kbd> | Column inspector: hide or show the column / pin it |
 | <kbd>a</kbd> | Column inspector: show every hidden column |
 | <kbd>e</kbd> | Column inspector: the column's info box; <kbd>Esc</kbd> comes back to the list |
+| <kbd>(</kbd> / <kbd>)</kbd> | Column inspector, on a map's line: its keys as lines under it / closed again. <kbd>Space</kbd> on a key line shows the key as a column after the map, or hides it |
 | <kbd>Esc</kbd> | Close |
 
 ## Value viewer, row card and key list
@@ -81,10 +82,11 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | Key | Does |
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd>, <kbd>g</kbd> / <kbd>G</kbd> | Move. A map in the value viewer takes <kbd>gg</kbd> for the top (as Vim, <kbd>g</kbd> waits for the next key), a count (<kbd>3</kbd><kbd>j</kbd>) and <kbd>Ctrl-d</kbd> / <kbd>Ctrl-u</kbd> |
-| <kbd>/</kbd> | Narrow: the keys of a map, the fields of the card, the keys of the list |
+| <kbd>/</kbd> | Narrow: the keys of a map, the fields of the card, the keys of the list. The name as typed comes first, then names that start with it |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Value viewer: copy the value on this line / the whole value |
 | <kbd>c</kbd> | Value viewer and key list: make the key a column (in the viewer, a nested key too; in the list, the ticked keys in list order) |
-| <kbd>Enter</kbd> | Row card: go to the column. Key list: the values of the key |
+| <kbd>Enter</kbd> | Row card: go to the column (on a key's line, the key's column, after its map). Key list: the values of the key |
+| <kbd>p</kbd> / <kbd>f</kbd> | Key list: chart the key / filter on it |
 | <kbd>l</kbd> | Row card: open the whole value of the field |
 | <kbd>Space</kbd>, <kbd>a</kbd> | Key list: tick the key, tick all or none |
 | <kbd>y</kbd> / <kbd>M</kbd> | Key list: copy the key / the keys as a Markdown table |

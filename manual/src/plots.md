@@ -11,6 +11,7 @@ the cursor, whatever it holds:
 | A number read as an id | Bars, opened on "values by rows" |
 | A text, or true and false | Bars: the rows of each value |
 | A date | Rows per day (or week, month, hour) |
+| A map (a column of key and value), closed | A bar per key: the share of rows with it ([below](#the-keys-of-a-map)) |
 
 What a number column is read as is its kind, the one the
 [info box](moving-around.md#a-quick-look-at-a-column) shows: cuadro's guess, or the one you chose
@@ -61,7 +62,8 @@ same measure, step and view, the same colours or lines of <kbd>b</kbd>.
 
 <kbd>v</kbd> lists every other column, with its kind beside it (number, text, date).
 Columns named like an id (`id`, `order_id`) come last. <kbd>/</kbd> narrows the list
-as you type; <kbd>Enter</kbd> draws the column under the cursor. <kbd>Esc</kbd> first
+as you type, the column named as typed first, then the names that start with it;
+<kbd>Enter</kbd> draws the column under the cursor. <kbd>Esc</kbd> first
 clears what you typed, then closes the list.
 
 When the two columns have no chart, the bottom line says so and the list stays open.
@@ -344,6 +346,37 @@ so and nothing is kept. <kbd>o</kbd> goes to the first row of those values.
 When <kbd>p</kbd> opens bars on a column where 90% or more of the values appear once,
 they open on this view, and the title says "most values appear once".
 <kbd>Tab</kbd> goes to the plain bars, and the chart opens there the next time.
+
+## The keys of a map
+
+<kbd>p</kbd> on a closed map column ([Maps](maps.md)) draws one bar per key: the rows
+on screen whose map has a value under the key, and their share of the rows, the most
+common first. Each line also says the key's type: number, text, flag, map or list. The
+title reads `keys of details · share of rows with each · 2,000 rows · 7 keys`.
+
+<kbd>Tab</kbd> turns the bars into the sum of each key's values, the largest first, for
+the keys that hold numbers (numbers written as text count). A key whose values the
+column's kind guess calls an id (or that <kbd>t</kbd> made one on its column) is not
+summed. The other keys are left out of that view, and the title says how many and why:
+`sums of 2 keys of details · 5 left out: not numbers · 2,000 rows`. That count stays in
+the title in a narrow pane: the rows give way first, then the map's name is cut. A sum of
+whole numbers is exact, every digit of it. A bar is as long as its sum's size; a sum
+below zero has its minus sign and a bar in the warning colour, and comes after the sums
+above zero. Each line has its share of the total only when no sum is below zero; else
+the line at the bottom gives the sum alone. This is the view for a map of counts by
+category, where each key is a category and its value a count.
+
+| Key | Does |
+|---|---|
+| <kbd>j</kbd> / <kbd>k</kbd> | Move from key to key; the line at the bottom reads the one under the cursor |
+| <kbd>Enter</kbd> | Chart that key as <kbd>p</kbd> charts its column: a histogram for a measure, bars for a text or a flag, the keys of a key that holds maps. Its column is made, right after the map; <kbd>Esc</kbd> comes back to the keys, and <kbd>Esc</kbd> again closes |
+| <kbd>f</kbd> | Keep the rows whose map has the key: its column after the map, filtered with `has` |
+| <kbd>o</kbd> | Go to the first row that has it |
+| <kbd>Tab</kbd> | The sums, or back to the shares |
+| <kbd>Y</kbd> / <kbd>M</kbd> | Copy the chart, or the keys with their rows or sums as a Markdown table |
+
+A map keyed by data (ids or dates as its keys, hundreds of them) is not drawn this way:
+<kbd>p</kbd> says it is keyed by data and draws nothing.
 
 ## Grid of counts
 

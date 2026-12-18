@@ -52,7 +52,7 @@ about the rows in view: filter the table and the list describes what is left.
 | <kbd>a</kbd> | Show every hidden column; the bottom line says how many came back |
 | <kbd>!</kbd> | Pin the column |
 | <kbd>e</kbd> | Open the column's info box; <kbd>h</kbd> / <kbd>l</kbd> there move along the list, <kbd>Esc</kbd> comes back to the list |
-| <kbd>/</kbd> | Narrow the list by name. While you type, <kbd>Tab</kbd> hides or shows |
+| <kbd>/</kbd> | Narrow the list by name; the cursor goes to the name as typed, else the first that starts with it. While you type, <kbd>Tab</kbd> hides or shows |
 | <kbd>Esc</kbd> / <kbd>i</kbd> | Close |
 
 On a result of many rows the list opens at once and fills in its lines while it is
@@ -141,7 +141,7 @@ row without scrolling sideways. In a narrow pane the card opens over the table.
 | Key in the card | Does |
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd> | Move between fields |
-| <kbd>/</kbd> | Narrow the fields by name |
+| <kbd>/</kbd> | Narrow the fields by name; the cursor goes to the name as typed, else the first that starts with it |
 | <kbd>Enter</kbd> | Go to that column in the table |
 | <kbd>l</kbd> | Open the whole value of the field |
 | <kbd>y</kbd> | Copy the value |

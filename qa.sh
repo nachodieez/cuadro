@@ -135,6 +135,22 @@ with open(sys.argv[2], "w") as f:
         f.write(json.dumps({k: r[k] for k in ["order_id", "customer", "details"]}) + "\n")
 PY
 
+# A shop's orders with a JSON list of tags (40 rows: one to five tags each) and a small
+# map, for the list cells and the row card.
+python3 - "$QA_TMP/shop_tags.csv" <<'PY'
+import csv, json, random, sys
+random.seed(11)
+tags = ["gift", "rush", "fragile", "oversize", "returning", "wholesale"]
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["order_id", "customer", "tags", "details"])
+    for i in range(40):
+        picked = tags[: 1 + i % 5]
+        d = {"channel": random.choice(["web", "app"]), "lines": picked[:2]}
+        w.writerow([7000 + i, random.choice(["ana", "ben", "cai"]),
+                    json.dumps(picked), json.dumps(d, separators=(",", ":"))])
+PY
+
 # Helpers
 # send: type text exactly as given.
 send()   { rx send -s "$QA_SESSION" -- "$1"; sleep "${2:-0.10}"; }
@@ -2751,7 +2767,8 @@ start_app "tests/fixtures/maps.csv"
 send "K" 0.35
 assert_contains "W/card-title" "Row 1/40"
 assert_contains "W/card-field" "status  *closed"
-assert_contains "W/card-map"   "attrs  *plan: free"
+assert_contains "W/card-map"   "attrs  *{3 keys}"
+assert_contains "W/card-key"   "  plan  *free"
 send "/stat" 0.25
 enter 0.25
 assert_contains "W/card-narrowed" "1 of 16 fields"
@@ -2829,7 +2846,7 @@ assert_buffer_contains "MAP/keys-y-text" "count"
 drop_buffers
 send "M" 0.25
 assert_contains        "MAP/keys-M"      "Copied 5 keys of attrs as a Markdown table"
-assert_buffer_contains "MAP/keys-M-head" "| key of attrs | rows | share of rows with a map |"
+assert_buffer_contains "MAP/keys-M-head" "| key of attrs | type | rows | share of rows with a map |"
 esc
 quit
 
@@ -2978,6 +2995,235 @@ esc
 send "h" 0.20        # latency
 send "(" 0.40
 assert_contains     "FOLD/percentiles-open"    "latency: 3 keys opened"
+quit
+
+# ── Suite CLOSED: working with a closed map ──────────────────────────────────
+echo ""
+echo "=== Suite CLOSED: working with a closed map ==="
+
+start_app "$QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "llll" 0.20     # details
+
+# CLOSED1: f on a closed map asks which key; the key's column comes beside the map and
+# the usual prompt takes `has`; the filter and the column are one step for U.
+send "f" 0.40
+assert_contains "CLOSED/pick-title"     "Filter on which key of details · 7 keys"
+assert_contains "CLOSED/pick-bar"       "Enter  Filter on it"
+send "coup" 0.30
+assert_contains "CLOSED/pick-narrowed"  "1 of 7 keys"
+enter 0.40
+assert_contains "CLOSED/prompt"         "Filter details.coupon: _   (has, no,"
+send "has" 0.30
+assert_contains "CLOSED/prompt-rows"    "Filter details.coupon: has_   80 rows"
+enter 0.40
+assert_contains "CLOSED/has-bar"        "Filter details.coupon: has"
+assert_contains "CLOSED/has-rows"       "Row 1/80 of 2,000 rows"
+assert_contains "CLOSED/beside-map"     "details  *details.coupon"
+send "U" 0.40
+assert_contains "CLOSED/one-undo"       "undid: column details.coupon, filter details.coupon has"
+assert_not_contains "CLOSED/undo-column" "│order_id.*details\.coupon"
+rx send-key -s "$QA_SESSION" ctrl+r; sleep 0.40
+assert_contains "CLOSED/redo"           "redid: column details.coupon, filter details.coupon has"
+send "F" 0.30
+# Esc at the prompt after the picker takes the key's column away again.
+send "0" 0.20
+send "llll" 0.20
+send "f" 0.40
+send "gift" 0.30
+enter 0.40
+assert_contains "CLOSED/esc-prompt-open" 'Filter details\["gift wrap"\]: _'
+esc
+assert_not_contains "CLOSED/esc-prompt-gone" 'details\["gift wrap"\]'
+
+# CLOSED2: s and b pick a key the same way; Esc leaves the picker with nothing done.
+send "0" 0.20
+send "llll" 0.20     # details
+send "s" 0.40
+assert_contains "CLOSED/sort-title"     "Sort by which key of details"
+esc
+assert_not_contains "CLOSED/sort-esc"   "Sort:"
+send "s" 0.40
+send "total" 0.30
+enter 0.40
+assert_contains "CLOSED/sorted"         "Sort: details.total▲"
+send "0" 0.20
+send "llll" 0.20
+send "b" 0.40
+assert_contains "CLOSED/group-title"    "Group by which key of details"
+send "chan" 0.30
+enter 0.40
+assert_contains "CLOSED/group-key"      "Group by details.channel"
+send "S" 0.30
+send "U" 0.40
+send "U" 0.40
+
+# CLOSED3: p on a closed map: a bar per key; Tab the sums of the number keys; Enter
+# charts a key, Esc back to the keys, Esc closes; f keeps the rows with a key.
+send "0" 0.20
+send "llll" 0.20
+send "p" 0.50
+assert_contains "CLOSED/keys-title"     "keys of details · share of rows with each · 2,000 rows · 7 keys"
+assert_contains "CLOSED/keys-bar"       "coupon *text .* 80 *4.0%"
+assert_contains "CLOSED/keys-bar-keys"  "Enter  Chart the key"
+key Tab 0.30
+assert_contains "CLOSED/keys-sums"      "sums of 2 keys of details · 5 left out: not numbers · 2,000 rows"
+assert_contains "CLOSED/keys-sum-total" "305,957.24"
+key Tab 0.30
+send "G" 0.20
+enter 0.50
+assert_contains "CLOSED/key-chart"      "details.gift_note"
+esc
+assert_contains "CLOSED/key-chart-back" "keys of details · share of rows"
+esc
+assert_contains "CLOSED/key-chart-shown" "details  *details.gift_note"
+send "0" 0.20
+send "llll" 0.20
+send "p" 0.50
+send "G" 0.20
+send "f" 0.40
+assert_contains "CLOSED/keep-key"       "details.gift_note has: 20 rows"
+send "F" 0.30
+
+# CLOSED4: a map keyed by data is not drawn as bars; it says why. The sums of device
+# leave out its tracking id (no 36,893,… made of digits a float does not hold).
+send '$' 0.20        # device
+send "p" 0.50
+key Tab 0.30
+assert_contains "CLOSED/sums-ids"       "sums of 0 keys of device · 2 left out: not numbers or ids"
+assert_not_contains "CLOSED/sums-no-id" "36,893"
+esc
+send "hhhh" 0.20     # qty_by_product
+send "p" 0.40
+assert_contains "CLOSED/by-data"        "qty_by_product is keyed by data (300 keys)"
+
+# CLOSED5: the key list has a Type column; p charts the key under the cursor and closing
+# comes back to the list; f filters on it.
+send "0" 0.20
+send "llll" 0.20
+send "u" 0.40
+assert_contains "CLOSED/list-type"      "Key .*Type .*Rows"
+assert_contains "CLOSED/list-number"    "items .*number"
+send "j" 0.15
+send "p" 0.50
+assert_contains "CLOSED/list-chart"     "details.items"
+esc
+assert_contains "CLOSED/list-back"      "Keys of details · 7 keys"
+send "f" 0.40
+assert_contains "CLOSED/list-filter"    "Filter details.items: _"
+esc
+# From the list, the keys of shipping, a key of them, and Esc twice: back to the list.
+# The chart above left the cursor on details.items: back to the map first.
+send "0" 0.20
+send "llll" 0.20     # details
+send "u" 0.40
+send "jjj" 0.20      # shipping
+send "p" 0.50
+assert_contains "CLOSED/list-nested"    "keys of details.shipping"
+enter 0.50
+esc
+esc
+assert_contains "CLOSED/list-nested-back" "Keys of details · 7 keys"
+esc
+
+# CLOSED6: the column list names a map's keys; ( opens them inside the list as lines of
+# their own, ) closes them; Space shows a key as a column beside the map.
+quit
+start_app "$QA_TMP/shop_maps.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "i" 0.60
+assert_contains "CLOSED/list-map-line"  "7 keys  channel 100% · items 100% · total 100%"
+assert_contains "CLOSED/list-empty-map" "extra_b .*map .*50%"
+assert_contains "CLOSED/list-by-data"   "300 keys, keyed by data"
+send "jjjj" 0.20     # details
+send "(" 0.50
+assert_contains "CLOSED/list-keys"      "· coupon .*category .*96%"
+send "jjjjjj" 0.20   # · coupon
+send " " 0.40
+assert_contains "CLOSED/list-space"     "details.coupon is now a column"
+assert_contains "CLOSED/list-key-stays" "· coupon .*category"
+send ")" 0.40
+assert_not_contains "CLOSED/list-closed" "· coupon"
+esc
+assert_contains "CLOSED/list-column"    "details  *details.coupon"
+send "U" 0.40
+# / finds a key of an open map: the cursor on its line, not on the map, so Enter goes
+# to its column.
+send "i" 0.60
+send "jjjj" 0.20     # details
+send "(" 0.50
+send "/coup" 0.40
+enter 0.40
+assert_contains "CLOSED/list-find-key"  "details  *details.coupon"
+send "U" 0.40
+
+# CLOSED7: the info box of a map: its keys, keys per map, each key's type and share.
+send "0" 0.20
+send "llll" 0.20
+send "e" 0.50
+assert_contains "CLOSED/info-keys"      "Keys .*7"
+assert_contains "CLOSED/info-per-map"   "Keys per map .*median 4 · most 6"
+assert_contains "CLOSED/info-key"       "gift wrap .*text .*30.0%"
+esc
+# Beside all rows: Different values once, and each key keeps its type.
+send "hh" 0.20       # customer
+send "f" 0.40
+send "ana" 0.20
+enter 0.40
+send "ll" 0.20       # details
+send "e" 0.50
+assert_contains "CLOSED/info-all-type"  "channel · text .*100"
+N_DIFF="$(cap | grep -c 'Different values')"
+if [ "$N_DIFF" -eq 1 ]; then ok "CLOSED/info-all-once"; else bad "CLOSED/info-all-once" "Different values $N_DIFF times"; fi
+esc
+send "F" 0.30
+
+# CLOSED8: the row card shows a map as a line per key; Enter goes to a key's column.
+send "0" 0.20
+send "K" 0.50
+assert_contains "CLOSED/card-map"       "details  *{5 keys}"
+assert_contains "CLOSED/card-nested"    "    method  *post"
+send "jjjjj" 0.20    # details, then channel
+send "jj" 0.20       # total
+enter 0.40
+assert_contains "CLOSED/card-goto"      "details  *details.total"
+quit
+
+# CLOSED9: the picker, the keys and the column list at 100x25 and 80x24.
+for size in "100 25" "80 24"; do
+  set -- $size
+  start_app "$QA_TMP/shop_maps.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  send "llll" 0.20
+  send "f" 0.40
+  assert_contains "CLOSED/pick-$1"      "Filter on which key of details"
+  assert_contains "CLOSED/pick-enter-$1" "Enter  Filter on it"
+  esc
+  send "p" 0.50
+  assert_contains "CLOSED/keys-$1"      "keys of details · share of rows with each"
+  assert_contains "CLOSED/keys-enter-$1" "Enter  Chart the key"
+  key Tab 0.30
+  assert_contains "CLOSED/keys-out-$1"  "sums of 2 keys of details · 5 left out: not numbers"
+  esc
+  send "0" 0.20
+  send "i" 0.60
+  assert_contains "CLOSED/map-line-$1"  "7 keys  channel 100%"
+  quit
+done
+
+# CLOSED10: a JSON list too long for its column says how many items it has; in the row
+# card it is drawn whole when it fits.
+start_app "$QA_TMP/shop_tags.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":150,"rows":30}' >/dev/null
+sleep 0.3
+send "ll" 0.20
+send "------" 0.30
+assert_contains "CLOSED/list-items"     "\[5 items\]"
+assert_contains "CLOSED/list-short"     '\["gift"\]'
+assert_contains "CLOSED/list-in-map"    "lines: \[2 items\]"
 quit
 
 # ── Suite VIM: a plain value moves with Vim's keys ───────────────────────────

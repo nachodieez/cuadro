@@ -183,7 +183,11 @@ impl App {
                 match then {
                     Then::Open => self.open_with(col, &read),
                     Then::Keys => self.open_map_keys(col),
-                    Then::Path(path) => self.add_path_column(col, &path),
+                    Then::Path(path) => {
+                        self.add_path_column(col, &path);
+                    }
+                    Then::Pick(pick) => self.open_key_picker(col, pick),
+                    Then::Chart => self.chart_map(col),
                     Then::List => {}
                 }
                 self.checkpoint();
@@ -213,7 +217,7 @@ impl App {
 
     /// The map a column's keys belong to: the map itself, or for a `map.…` column the
     /// map whose keys it holds.
-    fn parent_of(&self, name: &str) -> String {
+    pub(crate) fn parent_of(&self, name: &str) -> String {
         self.maps
             .rest
             .get(name)
@@ -223,7 +227,7 @@ impl App {
     /// The name of the column of `key` in `parent`: `parent.key` (or `parent["key"]`),
     /// unless a column of the table that is not this key already has that name: a real
     /// column is never taken for a key column.
-    fn key_column_name(&self, parent: &str, key: &str) -> String {
+    pub(crate) fn key_column_name(&self, parent: &str, key: &str) -> String {
         let same = |name: &String| {
             self.key_columns
                 .get(name)
@@ -500,20 +504,14 @@ impl App {
     /// `c` on a line of the value viewer: makes the key at `path` in the map column
     /// `map_col` a column (`details.shipping.method`), drawn right after the map. The
     /// maps on the way are read as they come, and are not added.
-    pub fn add_path_column(&mut self, map_col: usize, path: &[String]) {
-        let Some((first, deeper)) = path.split_first() else {
-            return;
-        };
+    pub fn add_path_column(&mut self, map_col: usize, path: &[String]) -> Option<usize> {
+        let (first, deeper) = path.split_first()?;
         if self.groupby.active {
             self.status = Some(" ✗ Ungroup first (B): a key becomes a column of the rows ".into());
-            return;
+            return None;
         }
-        let Some(map) = self.headers.get(map_col).cloned() else {
-            return;
-        };
-        if self.map_read(map_col, Then::Path(path.to_vec())).is_none() {
-            return;
-        }
+        let map = self.headers.get(map_col).cloned()?;
+        self.map_read(map_col, Then::Path(path.to_vec()))?;
         let made = if deeper.is_empty() {
             self.add_key_column(map_col, first)
         } else {
@@ -555,6 +553,7 @@ impl App {
                 }
             }
         }
+        made
     }
 
     /// A column made from a map, made again from what was read: a key column (also of
@@ -684,13 +683,13 @@ impl<'a> Typed<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     /// Twelve orders of a made-up shop. `details` has channel, items and total in every
     /// row, a nested `shipping` map in ten, `gift wrap` in four, and two rare keys.
-    fn shop() -> App {
+    pub(crate) fn shop() -> App {
         let details = [
             r#"{"channel":"web","items":2,"total":"12.50","shipping":{"method":"post","days":2},"gift wrap":"yes"}"#,
             r#"{"channel":"app","items":1,"total":"8","shipping":{"method":"pickup","days":0}}"#,
@@ -718,7 +717,7 @@ mod tests {
     }
 
     /// A key as the event loop takes it, with the step it makes for `U`.
-    fn press(app: &mut App, c: char) {
+    pub(crate) fn press(app: &mut App, c: char) {
         let modifiers = if c == 'r' {
             KeyModifiers::CONTROL
         } else {
@@ -728,7 +727,7 @@ mod tests {
         app.checkpoint();
     }
 
-    fn shown(app: &App) -> Vec<&str> {
+    pub(crate) fn shown(app: &App) -> Vec<&str> {
         app.layout
             .display()
             .iter()
@@ -736,11 +735,11 @@ mod tests {
             .collect()
     }
 
-    fn at(app: &App, name: &str) -> usize {
+    pub(crate) fn at(app: &App, name: &str) -> usize {
         app.headers.iter().position(|h| h == name).unwrap()
     }
 
-    fn go_to(app: &mut App, name: &str) {
+    pub(crate) fn go_to(app: &mut App, name: &str) {
         let col = at(app, name);
         app.state.select_column(Some(col));
     }
@@ -1232,9 +1231,12 @@ mod tests {
         press(&mut app, 'u');
         let (markdown, keys) = app.map_keys.as_ref().unwrap().markdown();
         assert_eq!(keys, 2);
-        assert!(markdown.contains("| coupon | 0 | 0.0% | 0 |"), "{markdown}");
         assert!(
-            markdown.contains("| channel | 3 | 100.0% | 2 | web (2) |"),
+            markdown.contains("| coupon | text | 0 | 0.0% | 0 |"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("| channel | text | 3 | 100.0% | 2 | web (2) |"),
             "{markdown}"
         );
         press(&mut app, 'q');

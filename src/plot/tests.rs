@@ -3331,3 +3331,24 @@ fn the_percentile_table_drops_whole_columns_in_a_narrow_pane() {
         assert_eq!(head.contains("of all rows"), w >= 80, "{w}: {head}");
     }
 }
+
+#[test]
+fn the_column_picker_puts_the_column_named_as_typed_first() {
+    let df = df! {
+        "amount" => [1.0f64, 5.0, 2.5, 8.0],
+        "subtotal" => [1.0f64, 4.0, 2.0, 7.0],
+        "total" => [1.2f64, 4.4, 2.2, 7.7],
+    }
+    .unwrap();
+    let mut app = App::new(df, "o.csv".to_string(), crate::theme::default_theme());
+    column_on(&mut app, "amount");
+    keys(&mut app, "pv/TOTAL");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.plot.chart.as_ref().unwrap().kind,
+        Kind::Scatter {
+            x: "amount".into(),
+            y: "total".into()
+        }
+    );
+}

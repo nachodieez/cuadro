@@ -92,6 +92,8 @@ Filter queries (each applies to one column):
   = North     exact text match                 != North   anything but North
   = 500       exact number, numeric columns    > 500      also <, >=, <= (numeric columns)
   = (null)    empty cells                      != (null)  non-empty cells
+  has / no    on a column of a map's key (details.coupon): the map has the key
+              (a value, not null or empty text) / has not
   in ["North","South"]      one of these, compared as text; any column
   not in ["North", null]    none of these; null is an empty cell, and is kept
                             by "not in" unless listed

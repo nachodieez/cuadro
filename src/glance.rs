@@ -57,6 +57,20 @@ pub struct Glance {
     /// Different values, the empty cell left out.
     pub distinct: usize,
     pub shape: Shape,
+    /// Empty cells, when the line counts more than the column's nulls: a map's line
+    /// counts its empty maps (`{}`) too, and a key's line the rows without the key.
+    pub empty: Option<usize>,
+}
+
+/// A line of the list: a column, or a key of a map opened in the list with `(`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ListLine {
+    Column(usize),
+    /// The key `key` of the map column `map`.
+    Key {
+        map: usize,
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +82,9 @@ pub enum Shape {
     /// left out: the line already says how much is empty.
     Shares(Vec<(String, f64)>),
     Words(Vec<Part>),
+    /// A map: how many keys, then each key with its share of the rows, the most rows
+    /// first, as many as fit, and `…` when some do not.
+    Keys(usize, Vec<(String, f64)>),
 }
 
 /// A piece of the words of a shape: a value, or a word around it (drawn dim).
@@ -195,11 +212,11 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
         Kind::Measure => (info::distinct(series), measure_shape(series)),
         Kind::Date => (info::distinct(series), date_shape(series)),
         Kind::Map => {
-            let keys = series
+            let summary = series
                 .str()
-                .map(|t| crate::maps::summarize(t.into_iter()).keys.len())
-                .unwrap_or(0);
-            return map_glance(series, keys);
+                .map(|t| crate::maps::summarize(t.into_iter()))
+                .unwrap_or_default();
+            return map_glance(series, &summary);
         }
         Kind::Other => (info::distinct(series), Shape::Nothing),
     };
@@ -207,17 +224,31 @@ pub fn glance(series: &Series, kind: Kind) -> Glance {
         kind,
         distinct,
         shape,
+        empty: None,
     }
 }
 
-/// The line of a map column whose keys were counted: `8 keys`.
-pub fn map_glance(series: &Series, keys: usize) -> Glance {
-    let word = if keys == 1 { " key" } else { " keys" };
+/// The line of a map column whose keys were counted over its rows: `8 keys  channel
+/// 100% · total 100% · coupon 5% …`. Its empty cells count its empty maps (`{}`) too.
+pub fn map_glance(series: &Series, summary: &crate::maps::Summary) -> Glance {
+    let rows = series.len();
+    let shares = summary
+        .keys
+        .iter()
+        .filter(|k| k.rows > 0)
+        .map(|k| (k.key.clone(), pct(k.rows, rows)))
+        .collect();
     Glance {
         kind: Kind::Map,
         distinct: info::distinct(series),
-        shape: Shape::Words(vec![Part::Value(count(keys)), Part::Word(word.to_string())]),
+        shape: Shape::Keys(summary.keys.len(), shares),
+        empty: Some(crate::maps::empty_maps(series)),
     }
+}
+
+/// `8 keys`.
+fn keys_word(n: usize) -> String {
+    format!(" {}", if n == 1 { "key" } else { "keys" })
 }
 
 /// Eight bars over the values, then the median with its usual range (p10 to p90, from
@@ -321,6 +352,10 @@ pub fn natural_width(shape: &Shape) -> usize {
             })
             .sum(),
         Shape::Words(parts) => parts_width(parts),
+        Shape::Keys(n, list) => {
+            let shares = natural_width(&Shape::Shares(list.clone()));
+            width(&count(*n)) + width(&keys_word(*n)) + if shares > 0 { 2 + shares } else { 0 }
+        }
     }
 }
 
@@ -457,11 +492,38 @@ pub fn fit(shape: &Shape, room: usize) -> Vec<(String, Role)> {
             out
         }
         Shape::Words(parts) => fit_parts(parts, room),
+        Shape::Keys(n, list) => {
+            let words = vec![Part::Value(count(*n)), Part::Word(keys_word(*n))];
+            let mut out = fit_parts(&words, room);
+            let used: usize = out.iter().map(|(t, _)| width(t)).sum();
+            if list.is_empty() || used + 2 >= room {
+                return out;
+            }
+            // Room for ` …` when some keys do not fit.
+            let all = natural_width(&Shape::Shares(list.clone()));
+            let left = room - used - 2;
+            let shown = if all <= left {
+                fit(&Shape::Shares(list.clone()), left)
+            } else {
+                fit(&Shape::Shares(list.clone()), left.saturating_sub(2))
+            };
+            if shown.is_empty() {
+                return out;
+            }
+            out.push(("  ".to_string(), Role::Word));
+            out.extend(shown);
+            if all > left {
+                out.push((" …".to_string(), Role::Word));
+            }
+            out
+        }
     }
 }
 
 /// The width of a mark.
 const MARK_W: usize = 10;
+/// What a key's line starts with, under its map.
+const KEY_INDENT: &str = "  · ";
 
 /// How a column stands in the layout, said after its name.
 pub fn mark(layout: &ColumnLayout, col: usize) -> &'static str {
@@ -531,6 +593,7 @@ pub fn key_bar(searching: bool) -> Vec<(&'static str, &'static str, u8)> {
             ("!", "Pin", 3),
             ("a", "Show all", 6),
             ("e", "Info", 5),
+            ("( )", "Keys", 4),
             ("Esc", "Close", 10),
         ]
     }
@@ -556,9 +619,282 @@ impl App {
     }
 
     fn columns_unread(&self) -> bool {
-        (0..self.columns_view.profile.len())
+        let keys = self.columns_view.lines.iter().any(|line| match line {
+            ListLine::Key { map, key } => self.key_glance(*map, key).is_none(),
+            ListLine::Column(_) => false,
+        });
+        keys || (0..self.columns_view.profile.len())
             .filter(|col| !self.layout.folded.contains(col))
             .any(|col| self.column_glance(col).is_none())
+    }
+
+    /// What the line of the key `key` of the map `map` shows, once it is read for this
+    /// view.
+    pub fn key_glance(&self, map: usize, key: &str) -> Option<&Glance> {
+        let (version, chosen, glance) = self.columns_view.key_read.get(&(map, key.to_string()))?;
+        let name = self.key_line_name(map, key);
+        (*version == self.view_version && *chosen == self.info.chosen.get(&name).copied())
+            .then_some(glance)
+    }
+
+    /// The name of the column of a key of the map column `map`: `details.total`.
+    pub fn key_line_name(&self, map: usize, key: &str) -> String {
+        let parent = self.parent_of(self.headers.get(map).map_or("", |h| h.as_str()));
+        self.key_column_name(&parent, key)
+    }
+
+    /// The column made of the key `key` of the map column `map`, if there is one.
+    pub fn key_column_of(&self, map: usize, key: &str) -> Option<usize> {
+        let parent = self.parent_of(self.headers.get(map)?);
+        self.headers.iter().position(|h| {
+            self.key_columns
+                .get(h)
+                .is_some_and(|(p, k)| *p == parent && k == key)
+        })
+    }
+
+    /// The values of the key `key` of the map column `map` over the rows of the view:
+    /// its column when it has one, else what the map's reader made of it.
+    pub fn key_series(&self, map: usize, key: &str) -> Option<Series> {
+        if let Some(col) = self.key_column_of(map, key) {
+            let column = self.view.get_columns().get(col)?;
+            return Some(column.as_materialized_series().clone());
+        }
+        let read = self.maps.reads.get(self.headers.get(map)?)?;
+        let column = read.column(key)?;
+        let all_rows = self.filter.filters.is_empty() && self.view.height() == self.df.height();
+        let taken = if all_rows && self.sort.sorts.is_empty() {
+            column.clone()
+        } else {
+            let ids = self.view_row_ids()?;
+            column.take(&IdxCa::from_vec("rows".into(), ids)).ok()?
+        };
+        let name = self.key_line_name(map, key);
+        Some(
+            taken
+                .as_materialized_series()
+                .clone()
+                .with_name(name.as_str().into()),
+        )
+    }
+
+    /// Reads the line of a key of a map open in the list: like a column's, its empty
+    /// cells the rows without the key.
+    fn read_key_line(&mut self, map: usize, key: &str) {
+        let Some(series) = self.key_series(map, key) else {
+            return;
+        };
+        let name = series.name().to_string();
+        let chosen = self.info.chosen.get(&name).copied();
+        let kind = match chosen {
+            Some(kind) => kind,
+            None => {
+                let nested = crate::maps::is_map_column(&series.clone().into());
+                crate::kind::guess(&series, &name, nested)
+            }
+        };
+        let mut line = glance(&series, kind);
+        line.empty = Some(series.null_count());
+        self.columns_view
+            .key_read
+            .insert((map, key.to_string()), (self.view_version, chosen, line));
+    }
+
+    /// The keys of the map column `map` open in the list, the most rows of the view
+    /// first; read when the view has changed.
+    fn list_keys(&mut self, map: usize) -> Vec<String> {
+        if let Some((version, keys)) = self.columns_view.keys.get(&map) {
+            if *version == self.view_version {
+                return keys.clone();
+            }
+        }
+        let keys: Vec<String> = self
+            .map_summary(map)
+            .map(|s| s.keys.into_iter().map(|k| k.key).collect())
+            .unwrap_or_default();
+        self.columns_view
+            .keys
+            .insert(map, (self.view_version, keys.clone()));
+        keys
+    }
+
+    /// The maps open in the list that are drawn as one column, with their keys: those
+    /// of the rows of the view, then those that have a column but no row in the view,
+    /// so a key column is always listed as a key line under its map.
+    fn open_in_list(&mut self) -> Vec<(usize, Vec<String>)> {
+        let open: Vec<usize> = self
+            .columns_view
+            .open
+            .iter()
+            .filter_map(|name| self.headers.iter().position(|h| h == name))
+            .filter(|c| !self.layout.folded.contains(c))
+            .filter(|c| {
+                self.maps
+                    .reads
+                    .get(&self.headers[*c])
+                    .is_some_and(|r| !r.by_data)
+            })
+            .collect();
+        open.into_iter()
+            .map(|c| {
+                let mut keys = self.list_keys(c);
+                let parent = self.parent_of(&self.headers[c]);
+                for (col, name) in self.headers.iter().enumerate() {
+                    if self.layout.folded.contains(&col) {
+                        continue;
+                    }
+                    if let Some((p, key)) = self.key_columns.get(name) {
+                        if *p == parent && !keys.contains(key) {
+                            keys.push(key.clone());
+                        }
+                    }
+                }
+                (c, keys)
+            })
+            .collect()
+    }
+
+    /// The lines of the list: every column not folded away by a map, in the order they
+    /// are drawn (a key column after its map), narrowed by the query; under a map open
+    /// in the list, its keys, and a key column of that map only as its key line. A key
+    /// line is listed when its name (`details.channel`) holds the query, with its map.
+    pub(crate) fn list_lines(&mut self) {
+        let open = self.open_in_list();
+        let q = self.columns_view.query.to_lowercase();
+        let columns = self.layout.order_of(
+            (0..self.columns_view.profile.len()).filter(|c| !self.layout.folded.contains(c)),
+        );
+        let lines_for = |q: &str| -> Vec<ListLine> {
+            let holds = |name: &str| q.is_empty() || name.to_lowercase().contains(q);
+            let mut lines = Vec::new();
+            for &col in &columns {
+                let name = &self.headers[col];
+                let shown_as_key = self.key_columns.get(name).is_some_and(|(parent, key)| {
+                    open.iter().any(|(m, keys)| {
+                        self.parent_of(&self.headers[*m]) == *parent && keys.contains(key)
+                    })
+                });
+                if shown_as_key {
+                    continue;
+                }
+                let own = holds(name);
+                let keys: Vec<ListLine> = open
+                    .iter()
+                    .filter(|(m, _)| *m == col)
+                    .flat_map(|(_, keys)| keys.iter())
+                    .filter(|key| own || holds(&self.key_line_name(col, key)))
+                    .map(|key| ListLine::Key {
+                        map: col,
+                        key: key.clone(),
+                    })
+                    .collect();
+                if own || !keys.is_empty() {
+                    lines.push(ListLine::Column(col));
+                    lines.extend(keys);
+                }
+            }
+            lines
+        };
+        let lines = lines_for(&q);
+        self.columns_view.all_lines = if q.is_empty() {
+            lines.len()
+        } else {
+            lines_for("").len()
+        };
+        self.columns_view.filtered = lines
+            .iter()
+            .filter_map(|l| match l {
+                ListLine::Column(c) => Some(*c),
+                ListLine::Key { .. } => None,
+            })
+            .collect();
+        self.columns_view.lines = lines;
+    }
+
+    /// The line under the cursor of the list. The cursor may be past the last line
+    /// until the list is drawn (`G`): it is on the last one.
+    pub fn list_line(&self) -> Option<ListLine> {
+        let cv = &self.columns_view;
+        let sel = cv.state.selected()?;
+        let last = cv.lines.len().checked_sub(1)?;
+        cv.lines.get(sel.min(last)).cloned()
+    }
+
+    /// `(` in the list on a map's line: its keys as lines under it, the table as it is.
+    pub fn open_map_in_list(&mut self) {
+        let Some(line) = self.list_line() else {
+            return;
+        };
+        let ListLine::Column(col) = line else {
+            self.status = Some(" ✗ The keys of a key open in the table: ( on its column ".into());
+            return;
+        };
+        let name = self.headers[col].clone();
+        if self.groupby.active || !self.is_map_column(col) {
+            self.status = Some(format!(
+                " ✗ {name} holds no maps: ( opens a column of maps "
+            ));
+            return;
+        }
+        if self.columns_view.open.contains(&name) {
+            return;
+        }
+        let Some(read) = self.map_read(col, crate::maps::Then::List) else {
+            self.status = Some(format!(" reading {name}… press ( again when it is read "));
+            return;
+        };
+        if read.by_data {
+            self.status = Some(format!(
+                " ✗ {name} has {} keys, keyed by data: not opened ",
+                group_digits(&read.keys.len().to_string())
+            ));
+            return;
+        }
+        self.columns_view.open.push(name);
+        self.relist_on(col);
+        self.read_columns(OPEN_BUDGET);
+        self.columns_view.wide = self.columns_unread();
+    }
+
+    /// `)` in the list on a map's line or one of its key lines: the keys go.
+    pub fn close_map_in_list(&mut self) {
+        let map = match self.list_line() {
+            Some(ListLine::Key { map, .. }) => map,
+            Some(ListLine::Column(col)) => col,
+            None => return,
+        };
+        let name = self.headers[map].clone();
+        if !self.columns_view.open.contains(&name) {
+            self.status = Some(format!(" ✗ {name} is not open in the list: ( opens it "));
+            return;
+        }
+        self.columns_view.open.retain(|n| *n != name);
+        self.relist_on(map);
+    }
+
+    /// The lines made again, the cursor on the line of the column `col`.
+    fn relist_on(&mut self, col: usize) {
+        self.list_lines();
+        let at = self
+            .columns_view
+            .lines
+            .iter()
+            .position(|l| *l == ListLine::Column(col));
+        if at.is_some() {
+            self.columns_view.state.select(at);
+        }
+    }
+
+    /// `Space` on a key line: its column shown beside the map, or hidden again.
+    pub fn toggle_key_column(&mut self, map: usize, key: &str) {
+        match self.key_column_of(map, key) {
+            Some(col) if self.layout.position(col).is_some() => self.toggle_hidden(col),
+            _ => {
+                if let Some(col) = self.add_key_column(map, key) {
+                    self.status = Some(format!(" ✓ {} is now a column ", self.headers[col]));
+                }
+            }
+        }
     }
 
     /// Reads the lines not read yet, those on screen first, until `budget` is spent (one
@@ -566,17 +902,42 @@ impl App {
     pub fn read_columns(&mut self, budget: Duration) -> bool {
         let start = Instant::now();
         let (from, shown) = self.columns_view.on_screen;
-        let order: Vec<usize> = self
+        let on_screen: Vec<ListLine> = self
             .columns_view
-            .filtered
+            .lines
             .iter()
             .skip(from)
             .take(shown)
-            .copied()
-            .chain(0..self.columns_view.profile.len())
+            .cloned()
+            .collect();
+        let keys: Vec<ListLine> = self
+            .columns_view
+            .lines
+            .iter()
+            .filter(|l| matches!(l, ListLine::Key { .. }))
+            .cloned()
+            .collect();
+        let order: Vec<ListLine> = on_screen
+            .into_iter()
+            .chain((0..self.columns_view.profile.len()).map(ListLine::Column))
+            .chain(keys)
             .collect();
         let mut done = false;
-        for col in order {
+        for line in order {
+            let col = match line {
+                ListLine::Column(col) => col,
+                ListLine::Key { map, key } => {
+                    if self.key_glance(map, &key).is_some() {
+                        continue;
+                    }
+                    if done && start.elapsed() >= budget {
+                        break;
+                    }
+                    self.read_key_line(map, &key);
+                    done = true;
+                    continue;
+                }
+            };
             if self.column_glance(col).is_some() || self.layout.folded.contains(&col) {
                 continue;
             }
@@ -596,9 +957,22 @@ impl App {
             // keeps what it found; a large map is read off the screen's thread, and its
             // line waits for it.
             let line = if kind == Kind::Map && !self.groupby.active {
-                match self.map_read(col, crate::maps::Then::List) {
-                    Some(read) => map_glance(&series, read.keys.len()),
-                    None => continue,
+                let Some(read) = self.map_read(col, crate::maps::Then::List) else {
+                    continue;
+                };
+                // Keyed by data: its keys are data, not names to list.
+                if read.by_data {
+                    let mut line = map_glance(&series, &crate::maps::Summary::default());
+                    line.shape = Shape::Words(vec![
+                        Part::Value(count(read.keys.len())),
+                        Part::Word(" keys, keyed by data".to_string()),
+                    ]);
+                    line
+                } else {
+                    match self.map_summary(col) {
+                        Some(summary) => map_glance(&series, &summary),
+                        None => continue,
+                    }
                 }
             } else {
                 glance(&series, kind)
@@ -630,7 +1004,7 @@ impl App {
         self.columns_view.query = query;
         self.filter_columns_profile();
         self.columns_view.searching = searching;
-        if !self.columns_view.filtered.is_empty() {
+        if !self.columns_view.lines.is_empty() {
             self.columns_view.state.select(at);
         }
         self.read_columns(OPEN_BUDGET);
@@ -663,10 +1037,6 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     };
     app.refresh_columns_list();
     let rows = app.columns_view.rows;
-    // A column folded away by a map is not in the list.
-    let total = (0..app.columns_view.profile.len())
-        .filter(|c| !app.layout.folded.contains(c))
-        .count();
     let names: Vec<(String, &'static str)> = app
         .columns_view
         .profile
@@ -674,16 +1044,31 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         .enumerate()
         .map(|(col, p)| (p.name.clone(), mark(&app.layout, col)))
         .collect();
+    // The keys of the maps open in the list, as their lines name them: indented.
+    let key_names: Vec<String> = app
+        .columns_view
+        .keys
+        .values()
+        .flat_map(|(_, keys)| keys.iter().map(|k| format!("{KEY_INDENT}{k}")))
+        .collect();
     // Measured on every column, not only the narrowed ones, so the list keeps its size
     // while a name is typed; and with room for a mark, so hiding or showing a column
     // does not move the list.
-    let name_need = names.iter().map(|(n, _)| width(n)).max().unwrap_or(0) + MARK_W;
+    let name_need = names
+        .iter()
+        .map(|(n, _)| width(n))
+        .chain(key_names.iter().map(|n| width(n)))
+        .max()
+        .unwrap_or(0)
+        + MARK_W;
     let values_w = width(&count(rows)).max(width("values"));
     let shape_need = if app.columns_view.wide {
         SHAPE_MAX
     } else {
+        let keys = app.columns_view.key_read.values().map(|(_, _, g)| g);
         (0..app.columns_view.profile.len())
             .filter_map(|col| app.column_glance(col))
+            .chain(keys)
             .map(|g| natural_width(&g.shape))
             .max()
             .unwrap_or(0)
@@ -692,14 +1077,15 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let room = area.width.saturating_sub(2) as usize;
     let w = widths(name_need, values_w, shape_need, room);
 
-    let shown = app.columns_view.filtered.len();
+    let shown = app.columns_view.lines.len();
+    let total = app.columns_view.all_lines;
     let title = if shown == total {
         format!(" Columns · {} rows ", count(rows))
     } else {
         format!(
             " Columns · {} of {} · {} rows ",
-            count(shown),
-            count(total),
+            count(app.columns_view.filtered.len()),
+            count(app.columns_view.profile.len() - app.layout.folded.len()),
             count(rows)
         )
     };
@@ -759,34 +1145,51 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     }
     text.push(Line::from(header));
 
-    let filtered: Vec<usize> = app
+    let lines: Vec<ListLine> = app
         .columns_view
-        .filtered
+        .lines
         .iter()
         .skip(offset)
         .take(page)
-        .copied()
+        .cloned()
         .collect();
-    for (i, col) in filtered.into_iter().enumerate() {
+    for (i, line) in lines.into_iter().enumerate() {
         let at = offset + i;
-        let (name, mark) = &names[col];
-        let p = &app.columns_view.profile[col];
-        let hidden = app.layout.hidden.contains(&col);
+        // A key line: its key, indented under its map; dim until it is a column drawn
+        // in the table.
+        let (name, mark, null_count, hidden, glance) = match &line {
+            ListLine::Column(col) => {
+                let (name, mark) = &names[*col];
+                let glance = app.column_glance(*col);
+                let nulls = glance
+                    .and_then(|g| g.empty)
+                    .unwrap_or(app.columns_view.profile[*col].null_count);
+                let hidden = app.layout.hidden.contains(col);
+                (name.clone(), *mark, nulls, hidden, glance)
+            }
+            ListLine::Key { map, key } => {
+                let glance = app.key_glance(*map, key);
+                let drawn = app
+                    .key_column_of(*map, key)
+                    .is_some_and(|c| app.layout.position(c).is_some());
+                let nulls = glance.and_then(|g| g.empty).unwrap_or(0);
+                (format!("{KEY_INDENT}{key}"), "", nulls, !drawn, glance)
+            }
+        };
         let name_style = if hidden {
             Style::default().fg(theme.fg_muted)
         } else {
             plain
         };
-        let name_cut = cut(name, w.name);
+        let name_cut = cut(&name, w.name);
         let mark_cut = cut(mark, w.name.saturating_sub(width(&name_cut)));
         let pad = w.name.saturating_sub(width(&name_cut) + width(&mark_cut));
         let empty = if rows == 0 {
             String::new()
         } else {
-            short_share(pct(p.null_count, rows))
+            short_share(pct(null_count, rows))
         };
-        let empty_style = if p.null_count > 0 { plain } else { dim };
-        let glance = app.column_glance(col);
+        let empty_style = if null_count > 0 { plain } else { dim };
         let (kind, values) = match glance {
             Some(g) => (g.kind.label().to_string(), count(g.distinct)),
             None => ("…".to_string(), "…".to_string()),

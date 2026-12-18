@@ -8,6 +8,7 @@
 
 use crate::app::{App, Mode, TableHit, UniqueValuesHit};
 use crate::config;
+use crate::glance::ListLine;
 use crate::tabs::Tabs;
 use crossterm::event;
 
@@ -508,11 +509,15 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
             event::KeyCode::Char('/') => enter_search_mode(app),
             event::KeyCode::Char('n') => go_to_next_search_result(app),
             event::KeyCode::Char('N') => go_to_previous_search_result(app),
+            // On a closed map, f, s and b first ask which key.
+            event::KeyCode::Char('f') if app.pick_on_map(crate::maps::Pick::Filter) => {}
             event::KeyCode::Char('f') => enter_filter_mode(app),
             event::KeyCode::Char('F') => clear_filters(app),
+            event::KeyCode::Char('s') if app.pick_on_map(crate::maps::Pick::Sort) => {}
             event::KeyCode::Char('s') => app.sort_by_column(),
             event::KeyCode::Char('S') => app.clear_sorts(),
             event::KeyCode::Char('e') => app.open_info(),
+            event::KeyCode::Char('b') if app.pick_on_map(crate::maps::Pick::Group) => {}
             event::KeyCode::Char('b') => app.toggle_groupby_key(),
             event::KeyCode::Char('a') => app.cycle_groupby_agg(),
             event::KeyCode::Char('B') => {
@@ -611,6 +616,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                 }
             }
             app.chart_all_rows();
+            app.chart_map_keys();
             let outcome = app.plot.handle_key(key, &app.view, app.view_version);
             plot_outcome(app, outcome);
         }
@@ -674,11 +680,7 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     event::KeyCode::Esc => app.columns_view.searching = false,
                     event::KeyCode::Enter => jump_to_selected_column(app),
                     // Space is a character here, so Tab hides and shows while typing.
-                    event::KeyCode::Tab => {
-                        if let Some(col) = inspected_column(app) {
-                            app.toggle_hidden(col);
-                        }
-                    }
+                    event::KeyCode::Tab => toggle_listed(app),
                     event::KeyCode::Down => app.columns_view.state.select_next(),
                     event::KeyCode::Up => app.columns_view.state.select_previous(),
                     event::KeyCode::Home => app.columns_view.state.select_first(),
@@ -699,22 +701,20 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                         app.mode = Mode::Normal
                     }
                     event::KeyCode::Enter => jump_to_selected_column(app),
-                    event::KeyCode::Char(' ') => {
-                        if let Some(col) = inspected_column(app) {
-                            app.toggle_hidden(col);
-                        }
-                    }
+                    event::KeyCode::Char(' ') => toggle_listed(app),
                     event::KeyCode::Char('!') => {
-                        if let Some(col) = inspected_column(app) {
+                        if let Some(col) = listed_column(app) {
                             app.toggle_pin(col);
                         }
                     }
                     event::KeyCode::Char('a') => app.show_all_columns(),
-                    event::KeyCode::Char('e') => {
-                        if let Some(col) = inspected_column(app) {
-                            app.open_info_from_list(col);
-                        }
-                    }
+                    event::KeyCode::Char('e') => match app.list_line() {
+                        Some(ListLine::Column(col)) => app.open_info_from_list(col),
+                        Some(ListLine::Key { map, key }) => app.open_key_info_from_list(map, &key),
+                        None => {}
+                    },
+                    event::KeyCode::Char('(') => app.open_map_in_list(),
+                    event::KeyCode::Char(')') => app.close_map_in_list(),
                     event::KeyCode::Down | event::KeyCode::Char('j') => {
                         app.columns_view.state.select_next()
                     }
@@ -777,6 +777,19 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
                     app.leave_row_card();
                 }
                 Outcome::OpenValue(col) => app.open_value_view_of(col),
+                Outcome::GoToKey(map, path) => {
+                    let made = match &path[..] {
+                        [key] => app.add_key_column(map, key),
+                        _ => app.add_path_column(map, &path),
+                    };
+                    if let Some(col) = made {
+                        app.show_column(col);
+                        app.state.select_column(Some(col));
+                        app.leave_row_card();
+                    }
+                }
+                Outcome::OpenKey(map, path, value) => app.open_key_value(map, path, value),
+                Outcome::CopyText(text, what) => app.copy_text(&text, &what),
                 Outcome::Copy(col) => {
                     let row = app.state.selected().unwrap_or(0);
                     let value = app.cell_value(row, col).flatten().unwrap_or_default();
@@ -812,8 +825,6 @@ fn dispatch_viewer_key_in_mode(app: &mut App, key: &event::KeyEvent) {
 /// third column of text one line per value. Anything else is said in the status line,
 /// with what works.
 fn open_chart(app: &mut App) {
-    use crate::plot::data::{self, Kind as Col};
-    use crate::plot::Kind;
     if app.view.height() == 0 {
         app.status = Some(" ✗ No rows to chart ".to_string());
         return;
@@ -822,6 +833,19 @@ fn open_chart(app: &mut App) {
     if block.len() < 2 {
         block = app.state.selected_column().into_iter().collect();
     }
+    // A closed map draws its keys.
+    if let [col] = block[..] {
+        if !app.groupby.active && app.is_map_column(col) {
+            return app.chart_map(col);
+        }
+    }
+    open_chart_on(app, block);
+}
+
+/// `p` on the columns `block`: see [`open_chart`].
+fn open_chart_on(app: &mut App, block: Vec<usize>) {
+    use crate::plot::data::{self, Kind as Col};
+    use crate::plot::Kind;
     let names: Vec<String> = block.iter().map(|&c| app.headers[c].clone()).collect();
     let kinds: Vec<Col> = names
         .iter()
@@ -929,13 +953,41 @@ fn open_chart(app: &mut App) {
 /// Act on what a key in a chart asked for.
 fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
     use crate::plot::Outcome;
+    // A chart opened from the key list goes back to it when it closes, and away with it
+    // when it acts on the table. Charting a key stacks a chart over it: still the list's.
+    if !matches!(
+        outcome,
+        Outcome::Stay
+            | Outcome::Say(_)
+            | Outcome::Copy { .. }
+            | Outcome::Close
+            | Outcome::ChartKey { .. }
+    ) {
+        app.map_keys = None;
+    }
     match outcome {
         Outcome::Stay => {}
         Outcome::Say(message) => app.status = Some(message),
         Outcome::Copy { text, what } => app.copy_text(&text, &what),
         Outcome::Close => {
             app.plot.close();
+            app.mode = match app.map_keys {
+                Some(_) => Mode::MapKeys,
+                None => Mode::Normal,
+            };
+        }
+        Outcome::ChartKey { map, key } => {
+            if let Some(map_col) = app.headers.iter().position(|h| *h == map) {
+                chart_key(app, map_col, &key);
+            }
+        }
+        Outcome::KeepKey { map, key } => {
+            app.plot.close();
             app.mode = Mode::Normal;
+            app.clear_selection();
+            if let Some(map_col) = app.headers.iter().position(|h| *h == map) {
+                app.keep_rows_with_key(map_col, &key);
+            }
         }
         Outcome::GoToRow(row) => {
             app.plot.close();
@@ -968,6 +1020,42 @@ fn plot_outcome(app: &mut App, outcome: crate::plot::Outcome) {
     }
 }
 
+/// The chart `p` draws for the key `key` of the map column `map_col`: its column is
+/// made (shown beside the map, the cursor where it was) and charted as any column. Over
+/// a chart already open (the keys of the map), `Esc` goes back to it; from the key list,
+/// closing goes back to the list. When the key cannot be charted, the chart before
+/// stays and says why.
+fn chart_key(app: &mut App, map_col: usize, key: &str) {
+    let under = app.plot.chart.take();
+    let mode = match (&under, &app.map_keys) {
+        (Some(_), _) => Mode::Plot,
+        (None, Some(_)) => Mode::MapKeys,
+        (None, None) => Mode::Normal,
+    };
+    let cursor = app.state.selected_column();
+    let Some(col) = app.add_key_column(map_col, key) else {
+        app.plot.chart = under;
+        return;
+    };
+    app.state.select_column(cursor);
+    app.mode = Mode::Normal;
+    // As p charts the column: a key that holds maps draws its own keys.
+    if app.is_map_column(col) {
+        app.chart_map(col);
+    } else {
+        open_chart_on(app, vec![col]);
+    }
+    if app.mode != Mode::Plot {
+        // Refused: the reason is in the status line.
+        app.plot.chart = under;
+        app.mode = mode;
+        return;
+    }
+    if let Some(under) = under {
+        app.plot.stack(under);
+    }
+}
+
 fn enter_export_mode(app: &mut App) {
     app.mode = Mode::Export;
     app.export_path = crate::export::default_filename(&app.file_path);
@@ -992,8 +1080,11 @@ fn value_view_outcome(app: &mut App, outcome: crate::value_view::Outcome) {
                 ));
                 return;
             }
+            // A key's value opened from the row card: its path starts at the map.
+            let mut full = std::mem::take(&mut app.value_view_path);
+            full.extend(path);
             app.close_value_view();
-            app.add_path_column(map_col, &path);
+            app.add_path_column(map_col, &full);
         }
     }
 }
@@ -1028,6 +1119,14 @@ fn map_keys_outcome(app: &mut App, outcome: crate::maps::Outcome) {
             });
         }
         Outcome::Say(message) => app.status = Some(message),
+        Outcome::Picked(pick, key) => app.run_on_key(map_col, pick, &key),
+        Outcome::Chart(key) => {
+            if app.view.height() == 0 {
+                app.status = Some(" ✗ No rows to chart ".to_string());
+                return;
+            }
+            chart_key(app, map_col, &key);
+        }
         Outcome::AddColumns(keys) => {
             let added = app.add_key_columns(map_col, &keys);
             if let Some(&first) = added.first() {
@@ -1108,6 +1207,7 @@ fn to_normal_mode_with_filter(app: &mut App) {
         }
     }
     app.mode = Mode::Normal;
+    app.join_pick();
 }
 
 fn from_search_to_normal_mode(app: &mut App) {
@@ -1122,6 +1222,8 @@ fn from_filter_to_normal_mode(app: &mut App) {
     app.filter.query = String::new();
     // The view was narrowed live while typing; rebuild it without the discarded query.
     app.update_filter();
+    // After a pick, the key column it made goes too.
+    app.drop_pick();
 }
 
 fn clear_filters(app: &mut App) {
@@ -1156,16 +1258,27 @@ fn go_to_previous_search_result(app: &mut App) {
         .select(Some(app.search.results[app.search.cursor]));
 }
 
-/// The column under the cursor of the column inspector. The cursor may be past the
-/// last line until the list is drawn (`G`): it is on the last one.
-fn inspected_column(app: &App) -> Option<usize> {
-    let sel = app.columns_view.state.selected()?;
-    let last = app.columns_view.filtered.len().checked_sub(1)?;
-    app.columns_view.filtered.get(sel.min(last)).copied()
+/// The column of the line under the cursor of the column list: a column's, or for a
+/// key line its key's column, made and shown beside the map when it has none.
+fn listed_column(app: &mut App) -> Option<usize> {
+    match app.list_line()? {
+        ListLine::Column(col) => Some(col),
+        ListLine::Key { map, key } => app.add_key_column(map, &key),
+    }
+}
+
+/// `Space` in the list: the column hidden or shown; a key's column shown beside its
+/// map, or hidden.
+fn toggle_listed(app: &mut App) {
+    match app.list_line() {
+        Some(ListLine::Column(col)) => app.toggle_hidden(col),
+        Some(ListLine::Key { map, key }) => app.toggle_key_column(map, &key),
+        None => {}
+    }
 }
 
 fn jump_to_selected_column(app: &mut App) {
-    if let Some(col) = inspected_column(app) {
+    if let Some(col) = listed_column(app) {
         // Going to a hidden column shows it.
         app.show_column(col);
         app.state.select_column(Some(col));
@@ -2926,5 +3039,21 @@ mod tests {
         assert!(!click(&mut app, 18, 5));
         assert!(!mouse(&mut app, event::MouseEventKind::ScrollDown, 5, 5));
         assert_eq!(app.state.selected(), Some(0));
+    }
+
+    #[test]
+    fn narrowing_the_values_puts_the_value_typed_first_and_enter_keeps_it() {
+        let df = df! {
+            "channel" => ["webshop", "webshop", "webshop", "web", "store"],
+        }
+        .unwrap();
+        let mut app = App::new(df, "test.csv".to_string(), crate::theme::default_theme());
+        app.state.select_column(Some(0));
+        type_keys(&mut app, "u/WEB");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.filter.filters,
+            [("channel".to_string(), "= web".to_string())]
+        );
     }
 }

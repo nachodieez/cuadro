@@ -27,6 +27,7 @@ pub mod data;
 pub mod draw;
 pub mod grid;
 pub mod hist;
+pub mod keys;
 pub mod ladder;
 pub(crate) mod measure;
 pub mod scale;
@@ -70,6 +71,17 @@ pub enum Outcome {
         text: String,
         what: String,
     },
+    /// The keys of a closed map: chart the key `key` of `map` as `p` charts its column,
+    /// with `Esc` back to the keys.
+    ChartKey {
+        map: String,
+        key: String,
+    },
+    /// The keys of a closed map: keep the rows whose map has `key`, and close.
+    KeepKey {
+        map: String,
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +113,10 @@ pub enum Kind {
         rows: String,
         cols: String,
     },
+    /// The keys of a closed map column: a bar per key ([`keys`]).
+    Keys {
+        map: String,
+    },
 }
 
 impl Kind {
@@ -117,13 +133,14 @@ impl Kind {
             Kind::Bars { col } => format!("bars\u{1f}{col}"),
             Kind::Boxes { value, by } => format!("boxes\u{1f}{value}\u{1f}{by}"),
             Kind::Grid { rows, cols } => format!("grid\u{1f}{rows}\u{1f}{cols}"),
+            Kind::Keys { map } => format!("keys\u{1f}{map}"),
         }
     }
 
     /// The column `v` crosses with another: the one the chart was opened on.
     fn first(&self) -> &str {
         match self {
-            Kind::Histogram { col } | Kind::Bars { col } => col,
+            Kind::Histogram { col } | Kind::Bars { col } | Kind::Keys { map: col } => col,
             Kind::Scatter { x, .. } => x,
             Kind::Timeline { time, .. } => time,
             Kind::Boxes { value, .. } => value,
@@ -134,7 +151,7 @@ impl Kind {
     /// Every column the chart draws.
     fn columns(&self) -> Vec<&str> {
         match self {
-            Kind::Histogram { col } | Kind::Bars { col } => vec![col],
+            Kind::Histogram { col } | Kind::Bars { col } | Kind::Keys { map: col } => vec![col],
             Kind::Scatter { x, y } => vec![x, y],
             Kind::Timeline { time, value, by } => std::iter::once(time.as_str())
                 .chain(value.as_deref())
@@ -264,6 +281,13 @@ impl PlotState {
         ));
     }
 
+    /// The open chart is drawn over `under`: `Esc` goes back to it.
+    pub fn stack(&mut self, under: Chart) {
+        if let Some(chart) = self.chart.as_mut() {
+            chart.back = Some(Box::new(under));
+        }
+    }
+
     /// Open a chart of `kind` as it was left, measuring `measure` when one is given.
     pub fn open_with(&mut self, kind: Kind, measure: Option<Measure>) {
         self.chart = Some(self.fresh(kind, measure));
@@ -331,6 +355,7 @@ enum Data {
     Bars(data::Bars),
     Boxes(data::Boxes),
     Grid(grid::Cross),
+    Keys(data::KeyBars),
 }
 
 /// What a list of columns is for.
@@ -373,11 +398,10 @@ impl Picker {
         }
     }
 
+    /// The columns that hold the query, the one named as typed first.
     fn narrow(&mut self) {
-        let q = self.query.to_lowercase();
-        self.shown = (0..self.items.len())
-            .filter(|i| self.items[*i].0.to_lowercase().contains(&q))
-            .collect();
+        let names = self.items.iter().map(|(name, _)| name.as_str());
+        self.shown = crate::app::narrowed(names, &self.query);
         self.cursor = 0;
     }
 
@@ -491,6 +515,8 @@ pub struct Chart {
     all: Option<AllRows>,
     /// The chart chose the log scale itself, for a long tail: the status line says so.
     auto_log: Option<f64>,
+    /// The first line of the keys of a map drawn, on the last frame.
+    top: usize,
 }
 
 /// The histogram's column over every row of the table, beside the filtered rows.
@@ -595,6 +621,7 @@ impl Chart {
             sums: None,
             all: None,
             auto_log: kept.auto_log,
+            top: 0,
         }
     }
 
@@ -644,6 +671,7 @@ impl Chart {
                 "Share of all",
             ],
             Kind::Histogram { .. } => &["Histogram", "Percentiles", "Share curve", "Running total"],
+            Kind::Keys { .. } => &[keys::SHARES, keys::SUMS],
             Kind::Timeline {
                 value: None,
                 by: Some(_),
@@ -699,6 +727,8 @@ impl Chart {
             Kind::Bars { col } => data::bars(view, col).map(Data::Bars),
             Kind::Boxes { value, by } => data::boxes(view, value, by).map(Data::Boxes),
             Kind::Grid { rows, cols } => grid::cross(view, rows, cols).map(Data::Grid),
+            // Given by the app (`set_keys`), from what the map's reader keeps.
+            Kind::Keys { map } => Err(format!("The keys of {map} are being counted")),
         });
         self.order_bars(view);
         self.grid_numbers = None;
@@ -972,6 +1002,9 @@ impl Chart {
                 Outcome::Stay
             }
             KeyCode::Esc | KeyCode::Char('p') => Outcome::Close,
+            KeyCode::Char('v' | 'b') if matches!(self.kind, Kind::Keys { .. }) => Outcome::Say(
+                " The keys are not a column to draw against: Enter charts the key ".to_string(),
+            ),
             KeyCode::Char('v') => self.versus(view),
             KeyCode::Char('b') => self.by_list(view),
             KeyCode::Tab => {
@@ -989,7 +1022,10 @@ impl Chart {
             KeyCode::Char('x')
                 if matches!(
                     self.kind,
-                    Kind::Timeline { .. } | Kind::Bars { .. } | Kind::Grid { .. }
+                    Kind::Timeline { .. }
+                        | Kind::Bars { .. }
+                        | Kind::Grid { .. }
+                        | Kind::Keys { .. }
                 ) || self.on("Share curve")
                     || self.on("Percentiles") =>
             {
@@ -1005,7 +1041,7 @@ impl Chart {
             KeyCode::Char('y')
                 if matches!(
                     self.kind,
-                    Kind::Bars { .. } | Kind::Boxes { .. } | Kind::Grid { .. }
+                    Kind::Bars { .. } | Kind::Boxes { .. } | Kind::Grid { .. } | Kind::Keys { .. }
                 ) || self.on("Running total")
                     || self.on("Share curve")
                     || self.on("Percentiles")
@@ -1025,6 +1061,7 @@ impl Chart {
                 Kind::Bars { col } => self.bars_key(key, &col, view),
                 Kind::Boxes { by, .. } => self.boxes_key(key, &by),
                 Kind::Grid { rows, cols } => self.grid_key(key, &rows, &cols, view),
+                Kind::Keys { map } => self.keys_key(key, &map),
             },
         }
     }
@@ -1989,6 +2026,7 @@ impl Chart {
             format!("{} {}", count(n), if n == 1 { one } else { many })
         };
         match self.kind.clone() {
+            Kind::Keys { map } => self.keys_table(&map),
             Kind::Histogram { .. } if self.on("Share curve") => {
                 let curve = match self.curve() {
                     Some(Ok(c)) => c.clone(),
@@ -2514,6 +2552,7 @@ impl Chart {
                 ("x", "Log X", 6),
                 ("v", "Versus", 8),
             ],
+            Kind::Keys { .. } => keys::key_bar(self.on(keys::SUMS)),
             Kind::Grid { .. } => vec![
                 ("h j k l", "Cell", 1),
                 ("Enter", "Filter", 10),
@@ -2621,6 +2660,7 @@ impl Chart {
                 let logs = if share { "" } else { logs };
                 format!(" Time series{}{}", per, logs)
             }
+            Kind::Keys { .. } => format!(" Keys · {}", self.view_name().unwrap_or_default()),
             Kind::Bars { .. } if self.on("Values by rows") => " Values by rows".to_string(),
             Kind::Bars { .. } => format!(" Bars · sorted by {}", self.sort.name()),
             Kind::Boxes { .. } => format!(
@@ -2661,7 +2701,7 @@ impl Chart {
         // The lines of bars or boxes that fit: the title counts the boxes drawn.
         let height = Block::default().borders(Borders::ALL).inner(area).height as usize;
         self.lines_room = match self.kind {
-            Kind::Bars { .. } => height.saturating_sub(2).max(1),
+            Kind::Bars { .. } | Kind::Keys { .. } => height.saturating_sub(2).max(1),
             Kind::Boxes { .. } => height.saturating_sub(3).max(1),
             _ => 0,
         };
@@ -2702,6 +2742,7 @@ impl Chart {
             Kind::Bars { .. } => self.render_bars(buf, inner, theme),
             Kind::Boxes { .. } => self.render_boxes(buf, inner, theme),
             Kind::Grid { .. } => self.render_grid(buf, inner, theme),
+            Kind::Keys { .. } => self.render_keys(buf, inner, theme),
         }
         self.render_picker(buf, inner, theme);
     }
@@ -2813,6 +2854,8 @@ impl Chart {
                 }
             }
             (Kind::Grid { rows, cols }, _) => parts.push(format!("{rows} × {cols}")),
+            (Kind::Keys { .. }, Some(Ok(Data::Keys(k)))) => parts.extend(self.keys_title(k, room)),
+            (Kind::Keys { map }, _) => parts.push(format!("keys of {map}")),
             (Kind::Histogram { col }, _) => parts.push(col.clone()),
             (Kind::Bars { col }, _) => parts.push(col.clone()),
             (Kind::Boxes { value, by }, _) => parts.push(format!("{value} by {by}")),

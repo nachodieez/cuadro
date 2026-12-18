@@ -1122,3 +1122,167 @@ fn the_ends_of_all_rows_stay_beside_these_rows_without_them() {
     assert_eq!(high.all.as_deref(), Some("990"));
     assert_eq!(high.fact.action, Action::None);
 }
+
+/// The box of the map `details` of the shop of the map tests.
+fn map_box(app: &mut App) -> &InfoBox {
+    app.state.select_column(Some(1));
+    press(app, KeyCode::Char('e'));
+    app.info.open.as_ref().unwrap()
+}
+
+#[test]
+fn a_maps_box_counts_its_keys_and_lists_them_with_type_and_share() {
+    let mut app = crate::maps::fold::tests::shop();
+    let info = map_box(&mut app);
+    let lines = info.lines.clone();
+    assert_eq!(info.kind, Kind::Map);
+    // An empty map counts as empty: order 12 is `{}`.
+    let empty = line(&lines, "Empty or {}");
+    assert_eq!(empty.fact.value, "1");
+    assert_eq!(
+        empty.fact.action,
+        Action::Filter(r#"in [null,"{}"]"#.into())
+    );
+    assert_eq!(line(&lines, "Keys").fact.value, "7");
+    // Keys with a value per map: 0 ({}), 3, four maps of 4, six of 5.
+    assert_eq!(line(&lines, "Keys per map").fact.value, "median 4 · most 5");
+    let channel = &line(&lines, "channel").fact;
+    assert_eq!(
+        (channel.value.as_str(), channel.pct),
+        ("text", Some(11.0 * 100.0 / 12.0))
+    );
+    assert_eq!(line(&lines, "shipping").fact.value, "map");
+    assert_eq!(line(&lines, "total").fact.value, "number");
+    // The most common first.
+    let keys: Vec<&str> = lines
+        .iter()
+        .skip_while(|l| !l.fact.is_gap())
+        .skip(1)
+        .map(|l| l.fact.label.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "channel",
+            "items",
+            "total",
+            "shipping",
+            "gift wrap",
+            "coupon",
+            "gift_note"
+        ]
+    );
+    let s = screen(&mut app, 120, 30);
+    assert!(s.contains("details · map · 12 rows"), "{s}");
+    let coupon = s.lines().find(|l| l.contains("│ coupon")).unwrap();
+    assert!(coupon.contains("text") && coupon.contains("8.3%"), "{s}");
+    // Enter on a key keeps the rows that have it, its column beside the map.
+    let info = app.info.open.as_mut().unwrap();
+    info.cursor = info
+        .lines
+        .iter()
+        .position(|l| l.fact.label == "coupon")
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(
+        app.filter.filters,
+        [("details.coupon".to_string(), "!= (null)".to_string())]
+    );
+    assert_eq!(app.view.height(), 1);
+}
+
+#[test]
+fn a_maps_box_lists_as_many_keys_as_fit_and_says_how_many_more() {
+    let maps: Vec<String> = (0..20)
+        .map(|i| {
+            let keys: Vec<String> = (0..15)
+                .filter(|k| k <= &(i % 15))
+                .map(|k| format!(r#""field_{k:02}":{k}"#))
+                .collect();
+            format!("{{{}}}", keys.join(","))
+        })
+        .collect();
+    let mut app = app_of(df! { "id" => (0..20i64).collect::<Vec<_>>(), "attrs" => maps }.unwrap());
+    let lines = map_box(&mut app).lines.clone();
+    assert_eq!(line(&lines, "Keys").fact.value, "15");
+    let more = line(&lines, "4 more keys");
+    assert_eq!(more.fact.note, "u lists them");
+    assert_eq!(more.fact.action, Action::OpenValues);
+    assert_eq!(
+        lines.iter().filter(|l| l.fact.value == "number").count(),
+        11
+    );
+    // field_00 is in every map, field_14 in one of twenty.
+    assert_eq!(line(&lines, "field_00").fact.pct, Some(100.0));
+}
+
+#[test]
+fn a_maps_box_beside_all_rows_while_a_filter_is_on_and_a_keys_box_is_its_kinds() {
+    let mut app = crate::maps::fold::tests::shop();
+    app.add_filter("customer", "^(ana|ben|cai|dov)$").unwrap();
+    let lines = map_box(&mut app).lines.clone();
+    assert_eq!(line(&lines, "Keys").fact.value, "6");
+    assert_eq!(line(&lines, "Keys").all.as_deref(), Some("7"));
+    // Gift wrap: 2 of these 4 rows, 4 of all 12.
+    let gift = line(&lines, "gift wrap");
+    assert_eq!(gift.fact.pct, Some(50.0));
+    assert_eq!(gift.all.as_deref(), Some("33.3%"));
+    press(&mut app, KeyCode::Esc);
+    // A key's column has the box of its kind: total is a measure.
+    let total = app.add_key_column(1, "total").unwrap();
+    app.state.select_column(Some(total));
+    press(&mut app, KeyCode::Char('e'));
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!(info.kind, Kind::Measure);
+    assert!(info.lines.iter().any(|l| l.fact.label == "Median"));
+}
+
+#[test]
+fn a_maps_box_beside_all_rows_says_different_values_once_and_keeps_the_key_types() {
+    let mut app = crate::maps::fold::tests::shop();
+    app.add_filter("customer", "^(ana|ben|lu)$").unwrap();
+    let lines = map_box(&mut app).lines.clone();
+    let different = lines
+        .iter()
+        .filter(|l| l.fact.label == "Different values")
+        .count();
+    assert_eq!(different, 1, "{lines:#?}");
+    let s = screen(&mut app, 120, 30);
+    let channel = s.lines().find(|l| l.contains("│ channel")).unwrap();
+    assert!(channel.contains("text"), "{s}");
+    assert!(
+        channel.contains("66.7%") && channel.contains("91.7%"),
+        "{s}"
+    );
+}
+
+#[test]
+fn enter_on_empty_or_empty_map_keeps_every_row_it_counts_however_spaced() {
+    let df = df! {
+        "id" => [1i64, 2, 3, 4, 5, 6],
+        "m" => [Some(r#"{"a":1}"#), Some("{ }"), Some("{}"), Some(r#"{"a":2}"#), Some(" {}\n"), None],
+    }
+    .unwrap();
+    let mut app = app_of(df);
+    let lines = map_box(&mut app).lines.clone();
+    let empty = line(&lines, "Empty or {}");
+    assert_eq!(empty.fact.value, "4");
+    let info = app.info.open.as_mut().unwrap();
+    info.cursor = info
+        .lines
+        .iter()
+        .position(|l| l.fact.label == "Empty or {}")
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.view.height(), 4);
+    let ids: Vec<Option<i64>> = app
+        .view
+        .column("id")
+        .unwrap()
+        .i64()
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(ids, [Some(2), Some(3), Some(5), Some(6)]);
+}

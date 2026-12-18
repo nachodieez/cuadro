@@ -364,6 +364,33 @@ pub fn bars(view: &DataFrame, name: &str) -> Result<Bars, String> {
     })
 }
 
+/// One key of a closed map over the rows of the view: a bar of `p` on the map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyBar {
+    pub key: String,
+    pub kind: crate::maps::KeyType,
+    /// Rows of the view whose map has the key, with a value.
+    pub rows: usize,
+    /// The sum of its values, for a key that holds numbers.
+    pub sum: Option<f64>,
+    /// The same sum exactly, for a key of whole numbers (added as `i128`).
+    pub exact: Option<i128>,
+    /// The kind guess (or `t` on its column) calls the key an id: never summed.
+    pub id: bool,
+    /// The first row of the view that has it.
+    pub first: Option<usize>,
+}
+
+/// The keys of a closed map over the rows of the view, the most rows first. Made by
+/// the app from what the map's reader keeps (`App::key_bars`), not from the view.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyBars {
+    pub map: String,
+    /// Rows in the view.
+    pub rows: usize,
+    pub keys: Vec<KeyBar>,
+}
+
 /// The first row of the view whose `name` holds one of `keys` (keyed as the value list
 /// keys them), or with `negate`, none of them.
 pub fn first_row_of(view: &DataFrame, name: &str, keys: &[String], negate: bool) -> Option<usize> {

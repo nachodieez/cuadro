@@ -27,6 +27,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub mod closed;
 pub mod fold;
 pub mod read;
 
@@ -139,12 +140,58 @@ fn counted(n: usize, what: &str) -> String {
     }
 }
 
-/// A map with no keys: `{}`.
-fn is_empty_map(text: &str) -> bool {
+/// `{1 key}`, `{3 keys}`: a map said by how many keys it has.
+pub fn keys_count(n: usize) -> String {
+    format!("{{{}}}", counted(n, "key"))
+}
+
+/// A JSON list too long for `width` cells, said by how many items it has: `[3 items]`
+/// (cut with `…` when even that does not fit). `None` when the text is not a JSON list
+/// or fits as it is, flat on one line.
+pub fn list_line(text: &str, width: usize) -> Option<String> {
+    let trimmed = text.trim();
+    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
+        return None;
+    }
+    let flat = text.replace(['\n', '\r', '\t'], " ");
+    if flat.chars().count() <= width {
+        return None;
+    }
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(trimmed) else {
+        return None;
+    };
+    let said = format!("[{}]", counted(items.len(), "item"));
+    if said.chars().count() <= width {
+        return Some(said);
+    }
+    let mut cut: String = said.chars().take(width.saturating_sub(1)).collect();
+    if width > 0 {
+        cut.push('…');
+    }
+    Some(cut)
+}
+
+/// A JSON list: `["gift","rush"]`.
+fn is_list(text: &str) -> bool {
+    text.trim_start().starts_with('[')
+        && serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_array())
+}
+
+/// A map with no keys: `{}`, `{ }`.
+pub fn is_empty_map(text: &str) -> bool {
     text.trim()
         .strip_prefix('{')
         .and_then(|t| t.strip_suffix('}'))
         .is_some_and(|inside| inside.trim().is_empty())
+}
+
+/// The empty cells of a map column: the empty ones, and the maps with no key (`{}`).
+pub fn empty_maps(series: &Series) -> usize {
+    let empty = series
+        .str()
+        .map(|t| t.into_iter().flatten().filter(|v| is_empty_map(v)).count())
+        .unwrap_or(0);
+    series.null_count() + empty
 }
 
 /// Whether a column holds maps: a text column where nearly every value of a sample is a
@@ -209,6 +256,42 @@ pub enum Then {
     Path(Vec<String>),
     /// The column list: draw its line. Never waits for its turn: the list asks again.
     List,
+    /// `f`, `s` or `b` on the closed map: ask which key.
+    Pick(Pick),
+    /// `p` on the closed map: its keys as bars.
+    Chart,
+}
+
+/// What a key is picked for: the column command pressed on a closed map, which then
+/// runs on the key's column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// `f`: the filter prompt.
+    Filter,
+    /// `s`: sort by it.
+    Sort,
+    /// `b`: a key of the group-by.
+    Group,
+}
+
+impl Pick {
+    /// What the list is for, in its title: `Filter on which key of details`.
+    fn asks(self) -> &'static str {
+        match self {
+            Pick::Filter => "Filter on",
+            Pick::Sort => "Sort by",
+            Pick::Group => "Group by",
+        }
+    }
+
+    /// What `Enter` does, for the key bar.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Pick::Filter => "Filter on it",
+            Pick::Sort => "Sort by it",
+            Pick::Group => "Group by it",
+        }
+    }
 }
 
 /// A map being read off the screen's thread.
@@ -250,6 +333,84 @@ impl Default for MapsState {
     }
 }
 
+/// What the values under a key are: the type of the key's column, as the reader made
+/// it, with a text column of maps or of lists named for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyType {
+    Number,
+    #[default]
+    Text,
+    Flag,
+    Map,
+    List,
+}
+
+impl KeyType {
+    pub fn word(self) -> &'static str {
+        match self {
+            KeyType::Number => "number",
+            KeyType::Text => "text",
+            KeyType::Flag => "flag",
+            KeyType::Map => "map",
+            KeyType::List => "list",
+        }
+    }
+
+    /// The type of a key column: numbers and flags by the column's type; a text
+    /// column of maps as [`is_map_column`] (and the column list) sees one, and a text
+    /// column whose values are JSON lists holds lists. Text in braces that is not
+    /// JSON (`{template}`) is text.
+    pub fn of(column: &Column) -> KeyType {
+        let series = column.as_materialized_series();
+        let dtype = series.dtype();
+        if dtype.is_primitive_numeric() {
+            return KeyType::Number;
+        }
+        if *dtype == DataType::Boolean {
+            return KeyType::Flag;
+        }
+        let Ok(text) = series.str() else {
+            return KeyType::Text;
+        };
+        if is_map_column(column) {
+            return KeyType::Map;
+        }
+        let mut sample = text.into_iter().flatten().take(SAMPLE_ROWS).peekable();
+        if sample.peek().is_some() && sample.all(is_list) {
+            KeyType::List
+        } else {
+            KeyType::Text
+        }
+    }
+
+    /// The type of one JSON value under a key, as the reader would type it: a
+    /// number written as text is a number.
+    fn of_value(value: &Value) -> Option<KeyType> {
+        Some(match value {
+            Value::Null => return None,
+            Value::String(s) if s.is_empty() => return None,
+            Value::Bool(_) => KeyType::Flag,
+            Value::Number(_) => KeyType::Number,
+            Value::Object(_) => KeyType::Map,
+            Value::Array(_) => KeyType::List,
+            Value::String(s) if s == "true" || s == "false" => KeyType::Flag,
+            Value::String(s) if read::is_number_text(s) => KeyType::Number,
+            Value::String(s) if pairs(s).is_some() || is_empty_map(s) => KeyType::Map,
+            Value::String(s) if is_list(s) => KeyType::List,
+            Value::String(_) => KeyType::Text,
+        })
+    }
+
+    /// The type of a key over two sets of its values: the same, or text.
+    fn and(seen: Option<KeyType>, other: KeyType) -> KeyType {
+        match seen {
+            None => other,
+            Some(t) if t == other => t,
+            Some(_) => KeyType::Text,
+        }
+    }
+}
+
 /// One key of a map column, over all the rows looked at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeySummary {
@@ -262,6 +423,8 @@ pub struct KeySummary {
     /// The value seen most often, and in how many rows.
     pub top: String,
     pub top_rows: usize,
+    /// What its values are.
+    pub kind: KeyType,
 }
 
 /// What [`summarize`] found in a column.
@@ -278,7 +441,8 @@ pub struct Summary {
 /// Count the keys of every map in a column: every key found, and under each the rows
 /// with a value that is not `null` and not an empty text, as [`read::MapRead`] counts.
 pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
-    let mut found: HashMap<String, (usize, HashMap<String, usize>)> = HashMap::new();
+    type Found = (usize, HashMap<String, usize>, Option<KeyType>);
+    let mut found: HashMap<String, Found> = HashMap::new();
     let mut summary = Summary::default();
     for value in values {
         summary.rows += 1;
@@ -287,10 +451,11 @@ pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
         };
         summary.maps += 1;
         for (key, value) in map {
-            let (rows, values) = found.entry(key).or_default();
-            if value.is_null() || value.as_str() == Some("") {
+            let (rows, values, kind) = found.entry(key).or_default();
+            let Some(this) = KeyType::of_value(&value) else {
                 continue;
-            }
+            };
+            *kind = Some(KeyType::and(*kind, this));
             *rows += 1;
             let text = value_text(&value);
             if values.len() < MAX_DISTINCT || values.contains_key(&text) {
@@ -300,7 +465,7 @@ pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
     }
     summary.keys = found
         .into_iter()
-        .map(|(key, (rows, values))| {
+        .map(|(key, (rows, values, kind))| {
             // The most common value; the smallest text among equals, so it is stable.
             let (top, top_rows) = values
                 .iter()
@@ -313,6 +478,7 @@ pub fn summarize<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Summary {
                 distinct: values.len(),
                 top,
                 top_rows,
+                kind: kind.unwrap_or_default(),
             }
         })
         .collect();
@@ -331,6 +497,10 @@ pub enum Outcome {
     Values(String),
     /// Add these keys as columns.
     AddColumns(Vec<String>),
+    /// The key was picked for this command: run it on the key's column.
+    Picked(Pick, String),
+    /// Chart this key, as `p` charts its column.
+    Chart(String),
     /// Copy the text; the words say what was copied.
     Copy(String, String),
     /// Say this in the bottom line.
@@ -351,6 +521,9 @@ pub struct KeyList {
     scroll: usize,
     /// Keys ticked with Space, to add several as columns at once.
     pub ticked: HashSet<String>,
+    /// Opened by `f`, `s` or `b` on the closed map to pick one key: typing narrows,
+    /// `Enter` picks, `Esc` leaves.
+    pub pick: Option<Pick>,
     page: usize,
     /// Where the popup and its rows were drawn, for the mouse.
     pub popup: Rect,
@@ -370,19 +543,54 @@ impl KeyList {
             cursor: 0,
             scroll: 0,
             ticked: HashSet::new(),
+            pick: None,
             page: 1,
             popup: Rect::default(),
             list: Rect::default(),
         }
     }
 
+    /// The list in pick-one mode, for `pick`: typed into at once.
+    pub fn picking(column: usize, name: String, summary: Summary, pick: Pick) -> Self {
+        Self {
+            pick: Some(pick),
+            searching: true,
+            ..Self::new(column, name, summary)
+        }
+    }
+
+    /// Keys in pick-one mode: every character narrows, `Enter` picks, `Esc` leaves.
+    fn pick_key(&mut self, pick: Pick, key: &KeyEvent) -> Outcome {
+        match key.code {
+            KeyCode::Esc => return Outcome::Close,
+            KeyCode::Enter => {
+                return match self.current() {
+                    Some(k) => Outcome::Picked(pick, k.key.clone()),
+                    None => Outcome::Say(format!(" ✗ No key of {} holds that ", self.name)),
+                }
+            }
+            KeyCode::Down => self.move_by(1),
+            KeyCode::Up => self.move_by(-1),
+            KeyCode::PageDown => self.move_by(self.page.max(1) as isize),
+            KeyCode::PageUp => self.move_by(-(self.page.max(1) as isize)),
+            KeyCode::Backspace => {
+                self.query.pop();
+                self.narrow();
+            }
+            KeyCode::Char(c) => {
+                self.query.push(c);
+                self.narrow();
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// The keys that hold the query: the key as typed first, then the keys that start
+    /// with it, then the others, the most rows first in each.
     fn narrow(&mut self) {
-        let query = self.query.to_lowercase();
-        self.shown = (0..self.summary.keys.len())
-            .filter(|&i| {
-                query.is_empty() || self.summary.keys[i].key.to_lowercase().contains(&query)
-            })
-            .collect();
+        let keys = self.summary.keys.iter().map(|k| k.key.as_str());
+        self.shown = crate::app::narrowed(keys, &self.query);
         self.cursor = 0;
         self.scroll = 0;
     }
@@ -458,10 +666,10 @@ impl KeyList {
         let maps = self.summary.maps;
         let mut out = vec![
             format!(
-                "| key of {} | rows | share of rows with a map | different values | most common |",
+                "| key of {} | type | rows | share of rows with a map | different values | most common |",
                 clean(&self.name)
             ),
-            "| --- | ---: | ---: | ---: | --- |".to_string(),
+            "| --- | --- | ---: | ---: | ---: | --- |".to_string(),
         ];
         for key in &picked {
             let share = if maps == 0 {
@@ -475,8 +683,9 @@ impl KeyList {
                 key.distinct.to_string()
             };
             out.push(format!(
-                "| {} | {} | {share:.1}% | {distinct} | {} ({}) |",
+                "| {} | {} | {} | {share:.1}% | {distinct} | {} ({}) |",
                 clean(&key.key),
+                key.kind.word(),
                 crate::app::group_digits(&key.rows.to_string()),
                 clean(&key.top),
                 key.top_rows
@@ -508,6 +717,9 @@ impl KeyList {
     }
 
     pub fn handle_key(&mut self, key: &KeyEvent) -> Outcome {
+        if let Some(pick) = self.pick {
+            return self.pick_key(pick, key);
+        }
         if self.searching {
             match key.code {
                 KeyCode::Esc => {
@@ -555,6 +767,16 @@ impl KeyList {
                 }
             }
             KeyCode::Char('M') => return self.copy_markdown(),
+            KeyCode::Char('p') => {
+                if let Some(key) = self.current() {
+                    return Outcome::Chart(key.key.clone());
+                }
+            }
+            KeyCode::Char('f') => {
+                if let Some(key) = self.current() {
+                    return Outcome::Picked(Pick::Filter, key.key.clone());
+                }
+            }
             KeyCode::Char('c') => {
                 let keys = self.chosen();
                 if !keys.is_empty() {
@@ -584,6 +806,12 @@ impl KeyList {
             // A click ticks the key, as it ticks a value in the value list.
             MouseEventKind::Down(MouseButton::Left) if self.list.contains(at) => {
                 let row = self.scroll + (mouse.row - self.list.y) as usize;
+                // Picking one key: the click picks it.
+                if let (Some(pick), true) = (self.pick, row < self.shown.len()) {
+                    self.cursor = row;
+                    let key = self.summary.keys[self.shown[row]].key.clone();
+                    return (Outcome::Picked(pick, key), true);
+                }
                 if row < self.shown.len() {
                     self.cursor = row;
                     self.tick();
@@ -632,13 +860,23 @@ impl KeyList {
                 counted(self.summary.keys.len(), "key")
             )
         };
-        let block = Block::default()
-            .title(format!(
+        let title = match self.pick {
+            Some(pick) => format!(
+                " {} which key of {} · {} · {} with a map ",
+                pick.asks(),
+                self.name,
+                counted,
+                counted_rows(maps)
+            ),
+            None => format!(
                 " Keys of {} · {} · {} with a map ",
                 self.name,
                 counted,
                 counted_rows(maps)
-            ))
+            ),
+        };
+        let block = Block::default()
+            .title(title)
             .title_style(Style::default().fg(theme.info).add_modifier(Modifier::BOLD))
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -650,6 +888,7 @@ impl KeyList {
         let header = Row::new([
             Cell::from(""),
             Cell::from("Key").style(head),
+            Cell::from("Type").style(head),
             Cell::from(Line::from("Rows").right_aligned()).style(head),
             Cell::from(Line::from("Share").right_aligned()).style(head),
             Cell::from(Line::from("Values").right_aligned()).style(head),
@@ -673,14 +912,16 @@ impl KeyList {
                 } else {
                     digits(key.distinct)
                 };
-                let mark = if self.ticked.contains(&key.key) {
-                    "[x]"
-                } else {
-                    "[ ]"
+                // Picking one key, there is nothing to tick.
+                let mark = match (self.pick, self.ticked.contains(&key.key)) {
+                    (Some(_), _) => "",
+                    (None, true) => "[x]",
+                    (None, false) => "[ ]",
                 };
                 let row = Row::new([
                     Cell::from(mark).style(Style::default().fg(theme.fg_dim)),
                     Cell::from(key.key.clone()),
+                    Cell::from(key.kind.word()).style(Style::default().fg(theme.fg_dim)),
                     Cell::from(Line::from(digits(key.rows)).right_aligned()),
                     Cell::from(Line::from(format!("{share:.0}%")).right_aligned()),
                     Cell::from(Line::from(distinct).right_aligned()),
@@ -699,6 +940,7 @@ impl KeyList {
             [
                 Constraint::Length(3),
                 Constraint::Min(16),
+                Constraint::Length(6),
                 Constraint::Length(10),
                 Constraint::Length(6),
                 Constraint::Length(7),
@@ -714,7 +956,9 @@ impl KeyList {
         frame.render_widget(table, table_area);
 
         // State only: the keys are in the key bar below.
-        let hint = if self.searching {
+        let hint = if self.pick.is_some() {
+            format!(" type to narrow: {}_ ", self.query)
+        } else if self.searching {
             format!(" / {}_ ", self.query)
         } else {
             match self.ticked.len() {
@@ -977,6 +1221,53 @@ mod tests {
     }
 
     #[test]
+    fn a_json_list_too_long_for_its_width_is_said_by_its_items() {
+        let tags = r#"["gift","rush","fragile"]"#;
+        assert_eq!(list_line(tags, 40), None, "fits: drawn as it is");
+        assert_eq!(list_line(tags, 12).as_deref(), Some("[3 items]"));
+        assert_eq!(
+            list_line(r#"["one long item"]"#, 10).as_deref(),
+            Some("[1 item]")
+        );
+        assert_eq!(list_line(tags, 6).as_deref(), Some("[3 it…"));
+        // Not a JSON list: drawn as text, cut as any text.
+        assert_eq!(list_line("[a, b, c, d, e, f]", 8), None);
+        assert_eq!(list_line("plain text that is long", 8), None);
+        assert_eq!(keys_count(1), "{1 key}");
+        assert_eq!(keys_count(2_000), "{2,000 keys}");
+    }
+
+    #[test]
+    fn a_keys_type_is_its_columns_type_and_a_text_of_maps_or_lists_is_named_for_them() {
+        let read = read::read(&StringChunked::new(
+            "m".into(),
+            [
+                r#"{"n":"412","t":"web","f":true,"m":{"a":1},"l":[1],"j":"{\"a\":1}","x":"[1]"}"#,
+                r#"{"n":4.5,"t":"7","f":"false","m":{"b":2},"l":[],"x":"no"}"#,
+            ],
+        ));
+        let kind = |key: &str| KeyType::of(read.column(key).unwrap()).word();
+        assert_eq!(
+            ["n", "t", "f", "m", "l", "j", "x"].map(kind),
+            ["number", "text", "flag", "map", "list", "map", "text"]
+        );
+        // From the text, for a map keyed by data, the same way.
+        let summary = summarize(
+            [
+                Some(r#"{"a":"12","b":"x","c":{"d":1}}"#),
+                Some(r#"{"a":3,"b":"y","c":{}}"#),
+            ]
+            .into_iter(),
+        );
+        let kinds: Vec<(&str, &str)> = summary
+            .keys
+            .iter()
+            .map(|k| (k.key.as_str(), k.kind.word()))
+            .collect();
+        assert_eq!(kinds, [("a", "number"), ("b", "text"), ("c", "map")]);
+    }
+
+    #[test]
     fn a_nested_map_of_one_key_says_key() {
         let pairs = preview(r#"{"shipping":{"city":"Lyon"},"tags":["gift"]}"#, 100).unwrap();
         assert_eq!(pairs[0].1, "{1 key}");
@@ -1026,10 +1317,10 @@ mod tests {
         assert_eq!(
             lines[..4],
             [
-                "| key of attrs | rows | share of rows with a map | different values | most common |",
-                "| --- | ---: | ---: | ---: | --- |",
-                "| plan | 4 | 100.0% | 3 | pro (2) |",
-                "| count | 3 | 75.0% | 2 | 80 (2) |",
+                "| key of attrs | type | rows | share of rows with a map | different values | most common |",
+                "| --- | --- | ---: | ---: | ---: | --- |",
+                "| plan | text | 4 | 100.0% | 3 | pro (2) |",
+                "| count | number | 3 | 75.0% | 2 | 80 (2) |",
             ]
         );
         let Outcome::Copy(_, what) = key(&mut list, KeyCode::Char('M')) else {
@@ -1043,7 +1334,7 @@ mod tests {
             panic!("M copies")
         };
         assert_eq!(what, "1 ticked key of attrs as a Markdown table");
-        assert!(text.ends_with("| count | 3 | 75.0% | 2 | 80 (2) |"));
+        assert!(text.ends_with("| count | number | 3 | 75.0% | 2 | 80 (2) |"));
         key(&mut list, KeyCode::Char(' '));
         key(&mut list, KeyCode::Char('/'));
         for c in "mo".chars() {

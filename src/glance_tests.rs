@@ -246,7 +246,13 @@ fn a_map_line_counts_its_keys_and_other_says_nothing() {
         &[Some(r#"{"a": 1, "b": 2}"#), Some(r#"{"a": 3}"#), None],
     );
     let g = glance(&s, Kind::Map);
-    assert_eq!(text(&fit(&g.shape, 40)), "2 keys");
+    // The keys with their share of the rows, the most common first.
+    assert_eq!(text(&fit(&g.shape, 40)), "2 keys  a 67% · b 33%");
+    // As many as fit, and `…` for the rest; the count alone when none fits.
+    assert_eq!(text(&fit(&g.shape, 18)), "2 keys  a 67% …");
+    assert_eq!(text(&fit(&g.shape, 8)), "2 keys");
+    // Empty cells and empty maps are its empty ones.
+    assert_eq!(g.empty, Some(1));
     let notes = Series::new("note".into(), &["call me", "late"]);
     let g = glance(&notes, Kind::Other);
     assert_eq!((g.distinct, g.shape), (2, Shape::Nothing));
@@ -556,4 +562,301 @@ fn a_cut_result_says_so_in_the_title() {
         text.contains("Columns · 4 rows · first 4 rows only"),
         "{text}"
     );
+}
+
+/// The shop of the map tests: 12 orders, `details` a map in each (one `{}`).
+fn map_shop() -> App {
+    let mut app = crate::maps::fold::tests::shop();
+    app.state.select_column(Some(0));
+    app
+}
+
+fn key_lines(app: &App) -> Vec<String> {
+    app.columns_view
+        .lines
+        .iter()
+        .map(|l| match l {
+            ListLine::Column(c) => app.headers[*c].clone(),
+            ListLine::Key { key, .. } => format!("· {key}"),
+        })
+        .collect()
+}
+
+/// The list's cursor on the line named `name` (`· key` for a key line).
+fn to_line(app: &mut App, name: &str) {
+    let at = key_lines(app).iter().position(|l| l == name).unwrap();
+    app.columns_view.state.select(Some(at));
+}
+
+#[test]
+fn a_map_line_names_its_keys_with_their_share_of_rows_and_counts_empty_maps() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    let g = app.column_glance(1).unwrap().clone();
+    assert_eq!(g.kind, Kind::Map);
+    // The `{}` of order 12 is an empty one.
+    assert_eq!(g.empty, Some(1));
+    let s = screen(&mut app, 150, 30);
+    let line = s.lines().find(|l| l.contains("│ details")).unwrap();
+    assert!(
+        line.contains("8.3%")
+            && line.contains("7 keys  channel 92% · items 92% · total 92% · shipping 83%"),
+        "{s}"
+    );
+    // Over the rows of a filter: Ana and Cai's maps.
+    press(&mut app, KeyCode::Esc);
+    app.add_filter("customer", "^(ana|cai)$").unwrap();
+    press(&mut app, KeyCode::Char('i'));
+    let Shape::Keys(n, shares) = &app.column_glance(1).unwrap().shape else {
+        panic!("a map's line names its keys")
+    };
+    assert_eq!(*n, 6);
+    assert_eq!(shares[0], ("channel".to_string(), 100.0));
+    assert!(shares.contains(&("coupon".to_string(), 50.0)));
+}
+
+#[test]
+fn a_map_keyed_by_data_says_so_in_its_line() {
+    let maps: Vec<String> = (0..50)
+        .map(|i| format!(r#"{{"P-{:04}":1,"P-{:04}":2}}"#, i, i + 50))
+        .collect();
+    let mut app = app_of(df! { "qty" => maps }.unwrap());
+    press(&mut app, KeyCode::Char('i'));
+    let s = screen(&mut app, 120, 12);
+    assert!(s.contains("100 keys, keyed by data"), "{s}");
+    // ( says why it does not open in the list either.
+    press(&mut app, KeyCode::Char('('));
+    assert!(app
+        .status
+        .as_deref()
+        .unwrap()
+        .contains("keyed by data: not opened"));
+    assert_eq!(app.columns_view.lines.len(), 1);
+}
+
+#[test]
+fn paren_opens_a_map_in_the_list_with_a_line_per_key_and_the_table_unchanged() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    assert_eq!(
+        key_lines(&app),
+        [
+            "order",
+            "details",
+            "· channel",
+            "· items",
+            "· total",
+            "· shipping",
+            "· gift wrap",
+            "· coupon",
+            "· gift_note",
+            "customer"
+        ]
+    );
+    // The table has not changed: no column made, nothing to undo.
+    assert_eq!(app.headers.len(), 3);
+    app.checkpoint();
+    assert!(app.history_is_empty());
+    // A key line reads like a column's: its kind, its empty share (the rows without
+    // the key), its values and its shape.
+    let s = screen(&mut app, 150, 30);
+    let coupon = s.lines().find(|l| l.contains("│   · coupon ")).unwrap();
+    assert!(coupon.contains("92%") && coupon.contains("SPRING"), "{s}");
+    let total = s.lines().find(|l| l.contains("│   · total ")).unwrap();
+    assert!(total.contains("measure") && total.contains("8.3%"), "{s}");
+    let shipping = s.lines().find(|l| l.contains("│   · shipping ")).unwrap();
+    assert!(
+        shipping.contains("map") && shipping.contains("2 keys"),
+        "{s}"
+    );
+    let g = app.key_glance(1, "coupon").unwrap();
+    assert_eq!((g.empty, g.distinct), (Some(11), 1));
+    // ) on a key line closes the map in the list, the cursor on its line.
+    to_line(&mut app, "· coupon");
+    press(&mut app, KeyCode::Char(')'));
+    assert_eq!(key_lines(&app), ["order", "details", "customer"]);
+    assert_eq!(app.columns_view.state.selected(), Some(1));
+    // It stays open when the list opens again.
+    press(&mut app, KeyCode::Char('('));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('i'));
+    assert_eq!(key_lines(&app).len(), 10);
+}
+
+#[test]
+fn space_on_a_key_line_shows_its_column_beside_the_map_and_enter_goes_to_it() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    to_line(&mut app, "· coupon");
+    press(&mut app, KeyCode::Char(' '));
+    let coupon = app
+        .headers
+        .iter()
+        .position(|h| h == "details.coupon")
+        .unwrap();
+    assert_eq!(app.layout.position(coupon), Some(2), "beside the map");
+    // Its column is its key line, not a line of its own; the cursor stays.
+    assert_eq!(key_lines(&app).len(), 10);
+    assert_eq!(
+        key_lines(&app)[app.columns_view.state.selected().unwrap()],
+        "· coupon"
+    );
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.layout.position(coupon), None, "hidden again");
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.layout.position(coupon), Some(2));
+    // Enter on another key line goes to its column in the table.
+    to_line(&mut app, "· total");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, Mode::Normal);
+    let total = app
+        .headers
+        .iter()
+        .position(|h| h == "details.total")
+        .unwrap();
+    assert_eq!(app.state.selected_column(), Some(total));
+    assert!(app.layout.position(total).is_some());
+}
+
+#[test]
+fn slash_narrows_the_key_lines_and_keeps_their_map() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    press(&mut app, KeyCode::Char('/'));
+    for c in "gift".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(key_lines(&app), ["details", "· gift wrap", "· gift_note"]);
+    let s = screen(&mut app, 150, 30);
+    // The list keeps its height while it is narrowed.
+    assert!(s.contains("Columns · 1 of 3"), "{s}");
+    // The cursor is on the first key that starts with it, not on the map: Enter goes
+    // to its column.
+    press(&mut app, KeyCode::Enter);
+    let gift = app
+        .headers
+        .iter()
+        .position(|h| h == "details[\"gift wrap\"]");
+    assert_eq!(app.state.selected_column(), gift);
+}
+
+#[test]
+fn a_map_open_in_the_list_and_then_in_the_table_lists_its_key_columns_as_today() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    press(&mut app, KeyCode::Esc);
+    app.state.select_column(Some(1));
+    press(&mut app, KeyCode::Char('('));
+    press(&mut app, KeyCode::Char('i'));
+    let lines = key_lines(&app);
+    assert!(!lines.iter().any(|l| l.starts_with('·')), "{lines:?}");
+    assert!(lines.contains(&"details.channel".to_string()), "{lines:?}");
+    assert!(!lines.contains(&"details".to_string()), "{lines:?}");
+    // Closed in the table again, the map is back in the list, still open there.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char(')'));
+    press(&mut app, KeyCode::Char('i'));
+    let lines = key_lines(&app);
+    assert_eq!(lines[1], "details");
+    assert_eq!(lines[2], "· channel");
+    assert_eq!(lines.len(), 10, "{lines:?}");
+}
+
+#[test]
+fn e_on_a_key_line_opens_the_keys_box_without_making_its_column() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    to_line(&mut app, "· total");
+    press(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.mode, Mode::Info);
+    let info = app.info.open.as_ref().unwrap();
+    assert_eq!(
+        (info.name.as_str(), info.kind),
+        ("details.total", Kind::Measure)
+    );
+    assert_eq!(app.headers.len(), 3);
+    let s = screen(&mut app, 150, 30);
+    assert!(s.contains("details.total · measure · 12 rows"), "{s}");
+    // l goes to the next line of the list: another key.
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.info.open.as_ref().unwrap().name, "details.shipping");
+    // Enter on a line acts on the key's column, made beside the map.
+    press(&mut app, KeyCode::Char('h'));
+    let info = app.info.open.as_mut().unwrap();
+    info.cursor = info
+        .lines
+        .iter()
+        .position(|l| l.fact.label == "Empty")
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.headers.len(), 4);
+    assert_eq!(
+        app.filter.filters,
+        [("details.total".to_string(), "= (null)".to_string())]
+    );
+    assert_eq!(app.view.height(), 1);
+}
+
+#[test]
+fn slash_puts_the_cursor_on_the_line_named_as_typed_not_on_its_map() {
+    let mut app = map_shop();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    press(&mut app, KeyCode::Char('/'));
+    for c in "coup".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(key_lines(&app), ["details", "· coupon"]);
+    assert_eq!(
+        app.list_line(),
+        Some(ListLine::Key {
+            map: 1,
+            key: "coupon".into()
+        })
+    );
+    press(&mut app, KeyCode::Enter);
+    let coupon = app.headers.iter().position(|h| h == "details.coupon");
+    assert_eq!(app.state.selected_column(), coupon);
+    // Among columns: the name as typed before a name that holds it.
+    let df = df! {
+        "subtotal" => [1i64, 2],
+        "total" => [3i64, 4],
+    }
+    .unwrap();
+    let mut app = app_of(df);
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('/'));
+    for c in "Total".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.state.selected_column(), Some(1));
+}
+
+#[test]
+fn a_key_column_whose_key_has_no_row_in_the_view_is_still_a_key_line() {
+    let mut app = map_shop();
+    app.add_key_column(1, "coupon").unwrap();
+    // Ana's order has no coupon.
+    app.add_filter("customer", "^ana$").unwrap();
+    press(&mut app, KeyCode::Char('i'));
+    to_line(&mut app, "details");
+    press(&mut app, KeyCode::Char('('));
+    let lines = key_lines(&app);
+    assert!(lines.contains(&"· coupon".to_string()), "{lines:?}");
+    assert!(!lines.contains(&"details.coupon".to_string()), "{lines:?}");
+    let s = screen(&mut app, 150, 30);
+    assert!(s.contains("│   · coupon "), "{s}");
 }

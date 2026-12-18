@@ -130,6 +130,33 @@ impl MapRead {
         self.columns.get(at)
     }
 
+    /// Whether row `row` of the table holds a map, an empty one (`{}`) included.
+    pub fn holds_map(&self, row: usize) -> bool {
+        self.map_rows.get(row) == Some(&true)
+    }
+
+    /// For each of `rows` of the table that holds a map, how many keys it has with a
+    /// value (not `null`, not an empty text), in that order. Empty for a map keyed by
+    /// data, whose values are not kept.
+    pub fn keys_per_map(&self, rows: &[IdxSize]) -> Vec<usize> {
+        let idx = IdxCa::from_vec("rows".into(), rows.to_vec());
+        let mut counts = vec![0usize; rows.len()];
+        for column in &self.columns {
+            let Ok(taken) = column.take(&idx) else {
+                continue;
+            };
+            let present = taken.as_materialized_series().is_not_null();
+            for (n, has) in counts.iter_mut().zip(&present) {
+                *n += usize::from(has == Some(true));
+            }
+        }
+        rows.iter()
+            .zip(counts)
+            .filter(|(&row, _)| self.holds_map(row as usize))
+            .map(|(_, n)| n)
+            .collect()
+    }
+
     /// What the key list shows, over `rows` of the table (all of them for `None`):
     /// every key found there, with its rows, different values and most common value.
     /// `None` for a map keyed by data, whose values are not kept.
@@ -221,7 +248,13 @@ fn key_summary(key: &str, column: &Column, idx: Option<&IdxCa>) -> KeySummary {
         distinct: values.len(),
         top,
         top_rows,
+        kind: super::KeyType::of(column),
     }
+}
+
+/// Whether a text is a number as the reader reads one: `"412"`, `"4.1"`, not `"007"`.
+pub fn is_number_text(s: &str) -> bool {
+    whole_text::<i64>(s).is_some() || whole_text::<u64>(s).is_some() || decimal_text(s).is_some()
 }
 
 /// Reads every map of a column: see the module's notes.

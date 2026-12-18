@@ -58,6 +58,9 @@ pub enum Action {
     Say(String),
     /// Open the value list (`u`), or the key list of a map.
     OpenValues,
+    /// Keep the rows whose map has this key: its column shown beside the map, with
+    /// the filter `has`.
+    KeepKey(String),
 }
 
 /// What a line shows in the column of all rows, beside these rows.
@@ -962,6 +965,101 @@ fn plain_facts(series: &Series, map: bool) -> Facts {
     }
 }
 
+/// The keys of a map listed in its box; past them, a line says how many more.
+pub const MAP_KEYS: usize = LIST_LINES;
+
+/// What is true of a map over some rows: how full it is (an empty map, `{}`, counts as
+/// empty), how many keys it has and how many each map holds (`per_map`: one count per
+/// row with a map), then its keys with their type and their share of the rows, the
+/// most common first, and how many more.
+pub fn map_facts(series: &Series, summary: &crate::maps::Summary, per_map: &[usize]) -> Facts {
+    let rows = series.len();
+    let nulls = series.null_count();
+    let empty = crate::maps::empty_maps(series);
+    let mut empty_line = Fact::count("Empty", empty, rows);
+    if empty > 0 {
+        // The rows counted, every spelling of an empty map (`{}`, `{ }`) by its text.
+        let mut spellings: Vec<&str> = series
+            .str()
+            .map(|t| {
+                t.into_iter()
+                    .flatten()
+                    .filter(|v| crate::maps::is_empty_map(v))
+                    .collect()
+            })
+            .unwrap_or_default();
+        spellings.sort_unstable();
+        spellings.dedup();
+        let values: Vec<Option<&str>> = std::iter::once(None)
+            .chain(spellings.into_iter().map(Some))
+            .collect();
+        empty_line.action = Action::Filter(if empty == nulls {
+            keep_value(None)
+        } else {
+            value_list_query(&values, false)
+        });
+    }
+    if empty > nulls {
+        empty_line.label = "Empty or {}".to_string();
+    }
+    let distinct = distinct(series);
+    let mut keys = Fact::new("Keys", count(summary.keys.len())).note("u lists them".to_string());
+    keys.action = Action::OpenValues;
+    let mut lines = vec![
+        empty_line,
+        Fact::new("Different values", count(distinct)),
+        keys,
+    ];
+    let mut sorted = per_map.to_vec();
+    sorted.sort_unstable();
+    if let (Some(i), Some(most)) = (nearest_rank(sorted.len(), 0.5), sorted.last()) {
+        lines.push(Fact::new(
+            "Keys per map",
+            format!("median {} · most {}", count(sorted[i]), count(*most)),
+        ));
+    }
+    let listed: Vec<&crate::maps::KeySummary> =
+        summary.keys.iter().filter(|k| k.rows > 0).collect();
+    let fits = listed.len() <= MAP_KEYS;
+    let shown = if fits { listed.len() } else { MAP_KEYS - 1 };
+    let shares = listed
+        .iter()
+        .map(|k| (value_key(Some(&k.key)), pct(k.rows, rows)))
+        .collect();
+    if !listed.is_empty() {
+        lines.push(Fact::gap());
+    }
+    for key in listed.iter().take(shown) {
+        let mut fact = Fact {
+            key: value_key(Some(&key.key)),
+            pct: Some(pct(key.rows, rows)),
+            unit: "of rows",
+            compare: Compare::Share,
+            action: Action::KeepKey(key.key.clone()),
+            // Beside all rows the columns hold shares: the type goes with the name.
+            compare_label: format!("{} · {}", key.key, key.kind.word()),
+            ..Fact::new(&key.key, key.kind.word().to_string())
+        };
+        fact.copy = key.key.clone();
+        lines.push(fact);
+    }
+    if !fits {
+        let more = listed.len() - shown;
+        let word = if more == 1 { "key" } else { "keys" };
+        let mut fact = Fact::new(&format!("{} more {word}", count(more)), String::new());
+        fact.key = "more".to_string();
+        fact.note = "u lists them".to_string();
+        fact.action = Action::OpenValues;
+        lines.push(fact);
+    }
+    Facts {
+        lines,
+        distinct,
+        shares,
+        spare: Vec::new(),
+    }
+}
+
 /// One line of the box: the fact over these rows, and over all rows when comparing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoxLine {
@@ -986,8 +1084,11 @@ pub fn compose(these: &Facts, rows: usize, all: Option<(&Facts, usize)>) -> Vec<
         fact: Fact::new("Rows", count(rows)),
         all: Some(count(all_rows)),
     }];
+    // A list of values (a category's) says how many there are; a box with a line of
+    // its own for it (a map's) does not say it twice.
     let listing = !these.shares.is_empty() || these.lines.iter().any(|f| f.key == "more");
-    if listing {
+    let said = these.lines.iter().any(|f| f.key == "Different values");
+    if listing && !said {
         lines.push(BoxLine {
             fact: Fact::new("Different values", count(these.distinct)),
             all: Some(count(all.distinct)),
@@ -1055,7 +1156,11 @@ pub struct InfoState {
 
 /// The box on screen.
 pub struct InfoBox {
+    /// The column; for the box of a key that has no column, its map.
     pub col: usize,
+    /// The key of the map `col`, for the box of a key that has no column yet (from a
+    /// key line of the column list).
+    pub key: Option<String>,
     pub name: String,
     pub kind: Kind,
     /// Rows of the view.
@@ -1638,6 +1743,28 @@ impl App {
         kind::allowed(kind::type_of(series.dtype()), shape)
     }
 
+    /// The facts of the map column `col` over `rows` of the table (all of them for
+    /// `None`), from what its reader keeps: `None` while it is not read, and for a map
+    /// keyed by data, whose values are not kept.
+    fn map_facts_of(&mut self, col: usize, rows: Option<&[IdxSize]>) -> Option<Facts> {
+        let read = self.map_read(col, crate::maps::Then::List)?;
+        let all: Vec<IdxSize>;
+        let (series, ids) = match rows {
+            Some(ids) => (self.view.get_columns().get(col)?, ids),
+            None => {
+                all = (0..read.rows as IdxSize).collect();
+                (self.df.get_columns().get(col)?, &all[..])
+            }
+        };
+        let summary = read.summary(rows)?;
+        let per_map = read.keys_per_map(ids);
+        Some(map_facts(
+            series.as_materialized_series(),
+            &summary,
+            &per_map,
+        ))
+    }
+
     /// The box for column `col` of the view.
     fn build_info(&mut self, col: usize) -> Option<InfoBox> {
         let name = self.headers.get(col)?.clone();
@@ -1648,17 +1775,28 @@ impl App {
             .ok()?
             .as_materialized_series()
             .clone();
-        let these = facts(&series, kind);
+        // A map's box names its keys, from what its reader keeps.
+        let map = kind == Kind::Map && !self.groupby.active;
+        let ids = if map { self.view_row_ids() } else { None };
+        let these = match ids.as_deref() {
+            Some(ids) => self.map_facts_of(col, Some(ids)),
+            None => None,
+        }
+        .unwrap_or_else(|| facts(&series, kind));
         let rows = self.view.height();
         // These rows against all rows, while a filter leaves fewer rows than the table
         // has. A grouped table is described as it is: its rows are groups.
         let compare = !self.groupby.active && rows < self.df.height();
         let all_rows = self.df.height();
-        let all = match self.df.column(&name) {
+        let all = match self.df.column(&name).cloned() {
             Ok(column) if compare => {
                 let key = (name.clone(), kind);
                 if !self.info.all_rows.contains_key(&key) {
-                    let all = facts(column.as_materialized_series(), kind);
+                    let all = match map {
+                        true => self.map_facts_of(col, None),
+                        false => None,
+                    }
+                    .unwrap_or_else(|| facts(column.as_materialized_series(), kind));
                     self.info.all_rows.insert(key.clone(), all);
                 }
                 self.info.all_rows.get(&key)
@@ -1668,6 +1806,7 @@ impl App {
         let lines = compose(&these, rows, all.map(|a| (a, all_rows)));
         Some(InfoBox {
             col,
+            key: None,
             name,
             kind,
             rows,
@@ -1684,6 +1823,70 @@ impl App {
             list: Rect::default(),
             from_list: false,
         })
+    }
+
+    /// The box of the key `key` of the map column `map`, from the column list: its
+    /// column's box when it has one, else the same box read from what the map's reader
+    /// keeps, the table as it is. Acting on one of its lines makes the key's column.
+    fn build_key_info(&mut self, map: usize, key: &str) -> Option<InfoBox> {
+        if let Some(col) = self.key_column_of(map, key) {
+            return self.build_info(col);
+        }
+        let series = self.key_series(map, key)?;
+        let name = series.name().to_string();
+        let kind = match self.info.chosen.get(&name) {
+            Some(kind) => *kind,
+            None => {
+                let nested = crate::maps::is_map_column(&series.clone().into());
+                kind::guess(&series, &name, nested)
+            }
+        };
+        let these = facts(&series, kind);
+        let rows = self.view.height();
+        let compare = !self.groupby.active && rows < self.df.height();
+        let all_rows = self.df.height();
+        let all = match self.maps.reads.get(&self.headers[map]).cloned() {
+            Some(read) if compare => {
+                let cache = (name.clone(), kind);
+                if !self.info.all_rows.contains_key(&cache) {
+                    let column = read.column(key)?.as_materialized_series().clone();
+                    self.info
+                        .all_rows
+                        .insert(cache.clone(), facts(&column, kind));
+                }
+                self.info.all_rows.get(&cache)
+            }
+            _ => None,
+        };
+        let lines = compose(&these, rows, all.map(|a| (a, all_rows)));
+        Some(InfoBox {
+            col: map,
+            key: Some(key.to_string()),
+            name,
+            kind,
+            rows,
+            all_rows: all.map(|_| all_rows),
+            partial: self.partial,
+            distinct: these.distinct,
+            lines,
+            cursor: 0,
+            part: 0,
+            shown: Vec::new(),
+            scroll: 0,
+            version: self.view_version,
+            popup: Rect::default(),
+            list: Rect::default(),
+            from_list: true,
+        })
+    }
+
+    /// `e` on a key line of the column list: the key's box, over the list.
+    pub fn open_key_info_from_list(&mut self, map: usize, key: &str) {
+        if let Some(mut info) = self.build_key_info(map, key) {
+            info.from_list = true;
+            self.info.open = Some(info);
+            self.mode = Mode::Info;
+        }
     }
 
     /// Opens the box on the cursor's column (`e`).
@@ -1714,7 +1917,11 @@ impl App {
             return;
         };
         let key = old.current().map(|f| f.key.clone());
-        match self.build_info(col) {
+        let built = match (&old.key, old.col == col) {
+            (Some(k), true) => self.build_key_info(col, &k.clone()),
+            _ => self.build_info(col),
+        };
+        match built {
             Some(mut info) => {
                 info.cursor = key
                     .and_then(|k| info.lines.iter().position(|l| l.fact.key == k))
@@ -1770,10 +1977,15 @@ impl App {
             return;
         };
         let (col, kind, name) = (info.col, info.kind, info.name.clone());
-        let Ok(column) = self.view.column(&name) else {
-            return;
+        let series = match (&info.key, self.view.column(&name)) {
+            (None, Ok(column)) => column.as_materialized_series().clone(),
+            (Some(key), _) => match self.key_series(col, &key.clone()) {
+                Some(series) => series,
+                None => return,
+            },
+            (None, Err(_)) => return,
         };
-        let allowed = self.kinds_allowed(column.as_materialized_series());
+        let allowed = self.kinds_allowed(&series);
         let next = kind::next(kind, &allowed);
         if next == kind {
             self.status = Some(format!(" {name} can only be read as a {} ", kind.label()));
@@ -1792,11 +2004,26 @@ impl App {
         let Some(info) = &self.info.open else {
             return;
         };
-        let (col, name) = (info.col, info.name.clone());
+        let (mut col, mut name) = (info.col, info.name.clone());
         let Some(action) = info.action().cloned() else {
             return;
         };
+        // The box of a key with no column: what it does needs the column, beside the map.
+        if let (Some(key), false) = (
+            info.key.clone(),
+            matches!(action, Action::None | Action::Say(_)),
+        ) {
+            let Some(made) = self.add_key_column(col, &key) else {
+                return;
+            };
+            col = made;
+            name = self.headers[made].clone();
+        }
         match action {
+            Action::KeepKey(key) => {
+                self.leave_info(col);
+                self.keep_rows_with_key(col, &key);
+            }
             Action::None => {}
             Action::Say(message) => self.status = Some(message),
             Action::GoToRow(row) => {
@@ -1871,7 +2098,7 @@ impl App {
     fn info_column(&mut self, forward: bool) {
         if self.info.open.as_ref().is_some_and(|i| i.from_list) {
             let cv = &mut self.columns_view;
-            let Some(last) = cv.filtered.len().checked_sub(1) else {
+            let Some(last) = cv.lines.len().checked_sub(1) else {
                 return;
             };
             let at = cv.state.selected().unwrap_or(0).min(last);
@@ -1881,8 +2108,21 @@ impl App {
                 at.saturating_sub(1)
             };
             cv.state.select(Some(next));
-            let col = cv.filtered[next];
-            self.rebuild_info(col);
+            match cv.lines[next].clone() {
+                crate::glance::ListLine::Column(col) => {
+                    if let Some(info) = self.info.open.as_mut() {
+                        info.key = None;
+                    }
+                    self.rebuild_info(col);
+                }
+                crate::glance::ListLine::Key { map, key } => {
+                    if let Some(info) = self.info.open.as_mut() {
+                        info.key = Some(key);
+                        info.col = map;
+                    }
+                    self.rebuild_info(map);
+                }
+            }
             return;
         }
         if forward {

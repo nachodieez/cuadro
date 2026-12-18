@@ -13,7 +13,9 @@ empty map, is still a map column.
 
 A map cell is drawn as `channel: web · items: 2 · total: 12.50`, with the keys dimmed,
 in the order the map is written. A map inside the map is `{2 keys}`, a list `[3 items]`.
-It is cut with `…` like any long value. What you copy or save is still the raw value.
+It is cut with `…` like any long value. A cell that is a JSON list (`["gift","rush"]`)
+is drawn as it is when it fits its column, and as `[2 items]` when it does not. What
+you copy or save is still the raw value.
 
 ## A map as a folder of columns
 
@@ -73,6 +75,74 @@ large map meanwhile waits its turn, says `reading` with that map's name, and ope
 when its read is done. Closing the tab, or the map the column belongs to, before then
 drops it.
 
+## A closed map: pick a key
+
+A map does not need to be open to work with its keys. The column commands ask which key
+when the cursor is on a closed map:
+
+- <kbd>f</kbd>, <kbd>s</kbd> and <kbd>b</kbd> open the key list to pick one key: type
+  to narrow it (the key named as typed comes first, then the keys that start with it,
+  then the others, upper and lower case alike), <kbd>Enter</kbd> picks the first line,
+  <kbd>Esc</kbd> leaves with nothing changed. The
+  key's column then appears right after the map, the cursor goes to it, and the command
+  runs there as on any column: the filter prompt, a sort (again on the same key: the
+  other way, then none) or a key of the group-by. So the filter, the sort or the group
+  has a name on screen.
+- In the filter prompt of a key column two more words work: `has` keeps the rows whose
+  map has the key (a value that is not `null` and not an empty text), `no` keeps the rows
+  without it. They are the words for `!= (null)` and `= (null)`, which work too, and the
+  status line says `Filter details.coupon: has`.
+- A filter made this way is one step for <kbd>U</kbd>: `column details.coupon, filter
+  details.coupon has`, which takes the filter and the column back together.
+  <kbd>Esc</kbd> in that prompt takes the key's column away again (a column that was on
+  screen before the pick stays), so nothing is left to undo.
+- <kbd>s</kbd> on a map that is itself sorted by its text, and <kbd>b</kbd> on a map that
+  is itself a group key, take that back as on any column. A grouped table has no maps to
+  pick from: there <kbd>f</kbd>, <kbd>s</kbd> and <kbd>b</kbd> act on the column itself.
+
+<kbd>p</kbd> on a closed map draws a bar per key: the share of the rows on screen that
+have it, the most common first. <kbd>Tab</kbd> turns the bars into the sum of each key's
+values, for the keys that hold numbers and are not ids; the title says how many keys
+are left out. On a bar, <kbd>Enter</kbd> charts that key as <kbd>p</kbd> charts its
+column (a histogram for a measure, bars for a text or a flag, the keys of a key that
+holds maps), with <kbd>Esc</kbd> back to the keys (and from a chart opened from the key
+list, back to the list);
+<kbd>f</kbd> keeps the rows that have the key, <kbd>o</kbd> goes to the first of them.
+See [Charts](plots.md#the-keys-of-a-map). A map keyed by data is not drawn as bars:
+<kbd>p</kbd> says so, and a view of its rows is for a later version.
+
+## Seeing a map without opening it
+
+- **Column list (<kbd>i</kbd>).** A map's line names its keys with their share of rows,
+  as many as fit: `7 keys  channel 92% · items 92% · total 92% …`. Its `empty` counts
+  the empty cells and the empty maps (`{}`). <kbd>(</kbd> on the map's line opens it
+  inside the list, the table as it is: each key gets its own line, indented under the
+  map (`· channel`), with its kind, `empty` (the share of rows without the key),
+  different values and shape, as a column's line has. <kbd>)</kbd> on the map's line or
+  on one of its keys closes it in the list; it stays open the next time the list opens.
+  On a key line <kbd>Space</kbd> shows the key as a column right after the map, or hides
+  it again; <kbd>Enter</kbd> goes to its column, <kbd>!</kbd> pins it, <kbd>e</kbd> shows
+  its info box, and <kbd>/</kbd> finds keys by their name (`details.coupon`), with their
+  map, the cursor on the line that answers best (the name as typed, then a name that
+  starts with it), not on the map. A key column whose key no row on screen has is still
+  listed as a key line. A key line is dim until its column is on screen. A map keyed by data says
+  `300 keys, keyed by data` and does not open in the list. A map that is open in the
+  table is listed as its key columns, as always.
+- **Info box (<kbd>e</kbd>).** On a map: how many keys, the keys per map (the median and
+  the most, counting the keys with a value), and the keys with their type (number, text,
+  flag, map, list) and share of the rows, the most common first, twelve at most, then
+  how many more (<kbd>Enter</kbd> there opens the key list). <kbd>Enter</kbd> on a key
+  keeps the rows that have it; on `Empty or {}` it keeps the empty cells and every empty
+  map, however it is spaced (`{ }`). Beside all rows a key's type goes with its name
+  (`channel · text`). On a key column, the usual box of its kind. A value in braces
+  that is not JSON (`{template}`) is text, not a map.
+- **Row card (<kbd>K</kbd>).** A map is one line per key, indented under the map's name
+  (whose line says `{5 keys}`), in the order of its keys in the table; a map inside a
+  key is indented once more, three levels down at most. <kbd>Enter</kbd> on a key's line
+  goes to that key's column, shown right after the map when it is not on screen;
+  <kbd>l</kbd> opens its value, <kbd>y</kbd> copies it, and <kbd>/</kbd> finds a key by
+  its path, the cursor on the line that answers best.
+
 ## One map: every key
 
 <kbd>Enter</kbd> on a map cell (or a double click) opens it with one line per key, in
@@ -94,6 +164,7 @@ applies), the most frequent first:
 
 | Column | Says |
 |---|---|
+| Type | What its values are: number (also when written as text, `"412"`), text, flag, map or list |
 | Rows | How many rows have a value under the key, one that is not `null` and not an empty text. A key whose values are all `null` or empty is listed with 0 |
 | Share | That number as a share of the rows that hold a map |
 | Values | How many different values the key has |
@@ -106,13 +177,17 @@ applies), the most frequent first:
 | <kbd>Space</kbd> | Tick the key (<kbd>Tab</kbd> while typing a search) |
 | <kbd>a</kbd> | Tick every key, or none |
 | <kbd>c</kbd> | Make the ticked keys columns, in the order of the list, or the one under the cursor |
+| <kbd>f</kbd> | Filter on the key under the cursor: its column after the map, and the filter prompt |
+| <kbd>p</kbd> | Chart the key under the cursor as <kbd>p</kbd> charts its column; closing the chart comes back to the list |
 | <kbd>y</kbd> | Copy the key under the cursor |
 | <kbd>M</kbd> | Copy the keys as a Markdown table: the ticked ones, else the ones listed |
 | <kbd>Esc</kbd> | Close |
 
-So "which rows have `channel` = `web`?" is: <kbd>(</kbd>, then <kbd>f</kbd> on
-`details.channel` and `= web`. Or, without opening the map: <kbd>u</kbd>, go to
-`channel`, <kbd>Enter</kbd>, tick `web`, <kbd>Enter</kbd>.
+So "which rows have `channel` = `web`?" is: <kbd>f</kbd> on the map, `chan`,
+<kbd>Enter</kbd>, `= web`, <kbd>Enter</kbd>. Or <kbd>(</kbd>, then <kbd>f</kbd> on
+`details.channel`. Or <kbd>u</kbd>, go to `channel`, <kbd>Enter</kbd>, tick `web`,
+<kbd>Enter</kbd>. "Which orders used a coupon?" is <kbd>f</kbd> on the map, `coup`,
+<kbd>Enter</kbd>, `has`.
 
 A key made into a column with <kbd>c</kbd> or <kbd>Enter</kbd> sits right after its map,
 which stays on screen; <kbd>H</kbd> hides the map if you no longer need it.
