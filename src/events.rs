@@ -1,6 +1,6 @@
 //! Main event loop and key-dispatch logic.
 //!
-//! [`run_app`] drives the terminal: it draws a frame via [`crate::ui::ui`] then
+//! [`run_app`] drives the terminal: it draws a frame via [`crate::ui::ui_named`] then
 //! blocks on the next crossterm key event. The outer `match` branches on
 //! [`crate::app::Mode`]; each arm delegates to small, focused helper functions
 //! (`enter_search_mode`, `go_to_next_search_result`, etc.) or mutates [`crate::app::App`]
@@ -8,7 +8,7 @@
 
 use crate::app::{App, Mode, TableHit, UniqueValuesHit};
 use crate::config;
-use crate::glance::ListLine;
+use crate::glance::{ListHit, ListLine};
 use crate::tabs::Tabs;
 use crossterm::event;
 
@@ -205,7 +205,31 @@ pub(crate) fn paste(tabs: &mut crate::tabs::Tabs, text: &str) {
 ///
 /// Positions are resolved against what the last frame drew: [`App::table_hit`]
 /// and [`App::unique_values_hit`] read the layouts `ui` recorded.
+///
+/// A press that closes a popup (a click outside it, or on its button) may be the
+/// first half of a double click. The second half was aimed at the popup, not at the
+/// table it uncovered, so the next press within `DOUBLE_CLICK_MS` is dropped.
 pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) -> bool {
+    let press = matches!(mouse.kind, event::MouseEventKind::Down(_));
+    if press {
+        let at = app.popup_closed_at.take();
+        if at.is_some_and(|at| at.elapsed().as_millis() <= config::DOUBLE_CLICK_MS) {
+            return false;
+        }
+    }
+    let popup = matches!(
+        app.mode,
+        Mode::ColumnsView | Mode::UniqueValues | Mode::ValueView | Mode::MapKeys | Mode::Info
+    );
+    let before = std::mem::discriminant(&app.mode);
+    let changed = act_on_mouse(app, mouse);
+    if press && popup && std::mem::discriminant(&app.mode) != before {
+        app.popup_closed_at = Some(std::time::Instant::now());
+    }
+    changed
+}
+
+fn act_on_mouse(app: &mut App, mouse: &event::MouseEvent) -> bool {
     use event::{MouseButton, MouseEventKind as Kind};
 
     let (x, y) = (mouse.column, mouse.row);
@@ -349,6 +373,27 @@ pub(crate) fn dispatch_viewer_mouse(app: &mut App, mouse: &event::MouseEvent) ->
         Mode::ColumnsView => match kind {
             Kind::ScrollDown => app.columns_view.state.select_next(),
             Kind::ScrollUp => app.columns_view.state.select_previous(),
+            Kind::Down(MouseButton::Left) => match app.columns_view.hit(x, y) {
+                // A click puts the cursor on the line, as in the info box; a second
+                // click there does what Enter does, as a double click on a cell.
+                ListHit::Line(at) => {
+                    app.columns_view.state.select(Some(at));
+                    if app.columns_view.clicked(at, std::time::Instant::now()) {
+                        jump_to_selected_column(app);
+                    }
+                }
+                // Closed, also while a name is typed (where Esc only ends the typing),
+                // as the value list is.
+                ListHit::Outside => {
+                    app.columns_view.searching = false;
+                    app.mode = Mode::Normal;
+                }
+                // Only two clicks on the same line make a double click.
+                ListHit::Popup => {
+                    app.columns_view.last_click = None;
+                    return false;
+                }
+            },
             _ => return false,
         },
         Mode::ValueView => {
@@ -381,6 +426,8 @@ pub(crate) fn dispatch_viewer_key(app: &mut App, key: &event::KeyEvent) {
     // Transient messages live for exactly one keystroke.
     app.status = None;
     app.end_drag();
+    // A key between two presses: they are no double click.
+    app.popup_closed_at = None;
 
     // A selection lasts while the cursor moves and while it is copied. Any other key
     // may change the rows or the columns under it, so it ends the selection.
@@ -1723,6 +1770,77 @@ mod tests {
             assert_eq!(app.mode, Mode::Normal);
             assert!(app.filter.filters.is_empty());
         }
+    }
+
+    #[test]
+    fn a_double_click_that_closes_a_popup_leaves_the_table_behind_alone() {
+        // The popup, the table it opens over, and the keys that open it.
+        type Case = (Mode, fn() -> App, fn(&mut App));
+        let cases: [Case; 4] = [
+            (Mode::UniqueValues, make_dept_app, |app| type_keys(app, "u")),
+            (Mode::ValueView, make_map_app, |app| {
+                press(app, KeyCode::Enter)
+            }),
+            (Mode::MapKeys, make_map_app, |app| type_keys(app, "u")),
+            (Mode::Info, make_dept_app, |app| type_keys(app, "e")),
+        ];
+        for (popup, make, open) in cases {
+            let mut app = make();
+            draw(&mut app);
+            // The first column's header: a click there opens its values.
+            let (x, y) = (app.table_layout.columns[0].0, app.table_layout.area.y + 1);
+            let column = app.state.selected_column();
+            open(&mut app);
+            assert_eq!(app.mode, popup);
+            draw(&mut app);
+            // A double click outside: the first press closes, the second is dropped.
+            assert!(click(&mut app, x, y), "{popup:?}");
+            assert_eq!(app.mode, Mode::Normal, "{popup:?}");
+            draw(&mut app);
+            assert!(!click(&mut app, x, y), "{popup:?}");
+            assert_eq!(app.mode, Mode::Normal, "{popup:?}");
+            assert_eq!(app.state.selected_column(), column, "{popup:?}");
+            // The press after it is a click of its own.
+            assert!(click(&mut app, x, y), "{popup:?}");
+            assert_eq!(app.mode, Mode::UniqueValues, "{popup:?}");
+            assert_eq!(app.state.selected_column(), Some(0), "{popup:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_after_a_double_clicks_time_or_after_a_key_acts_on_the_table() {
+        let late = std::time::Duration::from_millis(config::DOUBLE_CLICK_MS as u64 + 50);
+        for key_between in [false, true] {
+            let mut app = make_dept_app();
+            draw(&mut app);
+            let (x, y) = cell_xy(&app, 2, 1);
+            type_keys(&mut app, "u");
+            draw(&mut app);
+            // Cancel closes the list as a click outside does.
+            let layout = app.unique_values.layout;
+            assert!(click(&mut app, layout.cancel.x + 1, layout.cancel.y));
+            assert_eq!(app.mode, Mode::Normal);
+            draw(&mut app);
+            if key_between {
+                press(&mut app, KeyCode::Esc);
+            } else {
+                app.popup_closed_at = app.popup_closed_at.map(|at| at - late);
+            }
+            assert!(click(&mut app, x, y), "key between: {key_between}");
+            assert_eq!(app.state.selected(), Some(2));
+            assert_eq!(app.state.selected_column(), Some(1));
+        }
+        // At once and without a key, the press on the cell is dropped.
+        let mut app = make_dept_app();
+        draw(&mut app);
+        let (x, y) = cell_xy(&app, 2, 1);
+        type_keys(&mut app, "u");
+        draw(&mut app);
+        let layout = app.unique_values.layout;
+        assert!(click(&mut app, layout.cancel.x + 1, layout.cancel.y));
+        draw(&mut app);
+        assert!(!click(&mut app, x, y));
+        assert_eq!(app.state.selected_column(), Some(0));
     }
 
     #[test]

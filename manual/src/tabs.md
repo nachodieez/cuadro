@@ -16,7 +16,14 @@ The tab you are looking at is highlighted. `●` marks a pinned tab, followed by
 when its table was made if the sender said so.
 
 The frame of the table shows the tab's name when it was given one (`--title`, `open`
-with a `title`, or a rename); otherwise it shows the file.
+with a `title`, or a rename); otherwise it shows the file as it was opened. A control
+character in a name (a line break, a tab) is left out. A chart covers the frame, so
+with one tab and no strip the chart's status line says the tab's name at its right
+(`r7 · buyers`); a tab given no name is called there by its file's name without the
+folders (`orders.csv`), as in the strip. The name gives way first: in a narrow pane it
+is cut after a letter or a digit (`r7 · buy…`), and it is left out, below six
+characters, before any part of the line would be. A new name shows at once. With a
+strip the strip names the tabs, and the chart's line does not repeat them.
 
 ## Pin a table to keep it
 

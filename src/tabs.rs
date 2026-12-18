@@ -89,6 +89,18 @@ pub struct Tabs {
 /// What `q` says on a pinned tab, which it never closes.
 const PINNED_NOTICE: &str = " This tab is pinned: P unpins it, Q closes every tab ";
 
+/// A tab's name without its control characters (a line break, a tab, an escape): the
+/// screen drops them but counts their cells, so they would move the text after them.
+fn clean_title(title: &str) -> String {
+    title.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// The title a table opens with (`--title`, ctl `open`), cleaned; none when nothing
+/// but blanks is left, so the file names the tab.
+pub fn given_title(title: Option<&str>) -> Option<String> {
+    title.map(clean_title).filter(|t| !t.trim().is_empty())
+}
+
 /// The name of a file without its folders, for a tab that was given no title.
 pub fn title_of(path: &str) -> String {
     std::path::Path::new(path)
@@ -202,7 +214,7 @@ impl Tabs {
 
     /// Give a tab another name. An empty name, or a tab that is not there, changes nothing.
     pub fn rename(&mut self, index: usize, title: &str) -> bool {
-        let title: String = title.trim().chars().take(MAX_TITLE).collect();
+        let title: String = clean_title(title).trim().chars().take(MAX_TITLE).collect();
         match self.tabs.get_mut(index) {
             Some(tab) if !title.is_empty() => {
                 tab.app.title = Some(title.clone());
@@ -609,7 +621,11 @@ impl Tabs {
                 name.pop();
             }
             event::KeyCode::Char('u') if control => name.clear(),
-            event::KeyCode::Char(c) if !control && name.chars().count() < MAX_TITLE => name.push(c),
+            event::KeyCode::Char(c)
+                if !control && !c.is_control() && name.chars().count() < MAX_TITLE =>
+            {
+                name.push(c)
+            }
             _ => {}
         }
     }
@@ -672,7 +688,8 @@ impl Tabs {
 
     /// Draw the strip, when there is one, and the active table in the rest of `area`.
     pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let table_area = if self.strip_visible() && area.height > 1 {
+        let strip = self.strip_visible() && area.height > 1;
+        let table_area = if strip {
             let [strip, rest] =
                 Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
             self.render_strip(frame, strip);
@@ -682,7 +699,10 @@ impl Tabs {
             self.strip_row = None;
             area
         };
-        crate::ui::ui(frame, &mut self.tabs[self.active].app, table_area);
+        // Without a strip the tab's name is said by the table's frame, or by a chart.
+        let tab = &mut self.tabs[self.active];
+        let name = (!strip).then_some(tab.title.as_str());
+        crate::ui::ui_named(frame, &mut tab.app, table_area, name);
     }
 
     fn render_strip(&mut self, frame: &mut Frame, area: Rect) {
@@ -1844,6 +1864,174 @@ mod tests {
         assert!(labels[0].ends_with('…'));
         // Nothing is cut when there is room.
         assert_eq!(fit_labels(vec!["a".into(), "b".into()], 30), ["a", "b"]);
+    }
+
+    /// Every line of the screen as the viewer draws it in a pane of `w` × `h`.
+    fn screen(tabs: &mut Tabs, w: u16, h: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|frame| tabs.render(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..h)
+            .map(|y| (0..w).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// The bars of `dept` in the active tab: a chart, which covers the table's frame.
+    fn chart(tabs: &mut Tabs) {
+        let p = event::KeyEvent::new(event::KeyCode::Char('p'), event::KeyModifiers::NONE);
+        crate::events::dispatch_viewer_key(tabs.app(), &p);
+        assert_eq!(tabs.app().mode, Mode::Plot);
+    }
+
+    const SIZES: [(u16, u16); 4] = [(220, 50), (150, 30), (100, 25), (80, 24)];
+
+    #[test]
+    fn one_tab_names_itself_in_the_frame_and_at_the_right_of_a_charts_status_line() {
+        let mut tabs = Tabs::new(app("/tmp/r7.csv"), "r7 · buyers".to_string(), None);
+        tabs.app().title = Some("r7 · buyers".to_string());
+        // Over the table the frame says the name, and the bottom lines do not repeat it.
+        for (w, h) in SIZES {
+            let lines = screen(&mut tabs, w, h);
+            assert!(lines[0].starts_with("╭ r7 · buyers ─"), "{w}: {}", lines[0]);
+            let bottom = lines[h as usize - 2..].join("\n");
+            assert!(!bottom.contains("r7 · buyers"), "{w}: {bottom}");
+        }
+        // A chart takes the frame: its status line says the name at the right.
+        chart(&mut tabs);
+        for (w, h) in SIZES {
+            let lines = screen(&mut tabs, w, h);
+            let status = &lines[h as usize - 2];
+            assert!(
+                status.starts_with(" Bars · sorted by rows "),
+                "{w}: {status}"
+            );
+            assert!(status.ends_with("  r7 · buyers "), "{w}: {status:?}");
+        }
+        // A cut result keeps its notice in the parts, before the name.
+        tabs.app().partial = true;
+        let status = screen(&mut tabs, 80, 24)[22].clone();
+        assert!(
+            status.contains(" | first 3 rows only ") && status.ends_with("  r7 · buyers "),
+            "{status:?}"
+        );
+        // A status message is in the keys' line, not in this one.
+        tabs.app().status = Some(" ✓ copied ".to_string());
+        let lines = screen(&mut tabs, 80, 24);
+        assert!(lines[22].ends_with("  r7 · buyers ") && lines[23].contains("copied"));
+    }
+
+    #[test]
+    fn a_new_name_shows_at_once_and_a_strip_takes_the_names_over() {
+        let mut tabs = tabs();
+        chart(&mut tabs);
+        assert!(screen(&mut tabs, 80, 24)[22].ends_with("  first "));
+        // A rename, by R or by ctl, is drawn in the next frame.
+        assert!(tabs.rename(0, "r9 · the buyers of march by store and day"));
+        let status = screen(&mut tabs, 80, 24)[22].clone();
+        assert!(
+            status.ends_with("  r9 · the buyers of march by store and da "),
+            "{status:?}"
+        );
+        let status = screen(&mut tabs, 60, 24)[22].clone();
+        assert!(
+            status.ends_with("  r9 · the buyers of march by store… "),
+            "{status:?}"
+        );
+        // A pin shows the strip, which names the tab: the status line no longer does.
+        tabs.set_pinned(0, Some(true));
+        let lines = screen(&mut tabs, 80, 24);
+        assert!(lines[0].starts_with(" ● r9 · the buyers"), "{}", lines[0]);
+        assert!(!lines[22].contains("r9"), "{}", lines[22]);
+        // Two tabs: the strip names both, and no chart repeats them.
+        tabs.open(app("/tmp/b.csv"), "second".into(), None).unwrap();
+        tabs.set_pinned(0, Some(false));
+        chart(&mut tabs);
+        for (w, h) in SIZES {
+            let lines = screen(&mut tabs, w, h);
+            assert!(lines[0].contains(" second "), "{w}: {}", lines[0]);
+            let status = &lines[h as usize - 2];
+            assert!(
+                !status.contains("second") && !status.contains("r9"),
+                "{w}: {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_charts_name_goes_before_any_part_of_its_status_line() {
+        // The histogram of the amounts: its line has parts of several ranks to leave out.
+        let amounts: Vec<i64> = (1..=40).map(|i| i * i).collect();
+        let df = df! { "amount" => amounts }.unwrap();
+        let shop = App::new(df, "/tmp/r7.csv".into(), crate::theme::default_theme());
+        let mut tabs = Tabs::new(shop, "r7 · buyers".to_string(), None);
+        chart(&mut tabs);
+        let wide = screen(&mut tabs, 220, 24)[22].clone();
+        let parts = wide.trim_end().strip_suffix("r7 · buyers").unwrap();
+        let parts = parts.trim_end().to_string();
+        assert!(
+            parts.starts_with(" Histogram") && parts.contains("p90"),
+            "{wide}"
+        );
+        let (mut whole, mut cut, mut out, mut dropped) = (false, false, false, false);
+        for w in 30..=120 {
+            let status = screen(&mut tabs, w, 24)[22].clone();
+            let all = status.starts_with(&parts);
+            let named = status.contains("r7");
+            // While the name, or any piece of it, is on the line, every part is too.
+            assert!(
+                all || !named,
+                "{w}: a part went before the name: {status:?}"
+            );
+            whole |= status.ends_with("  r7 · buyers ");
+            cut |= all && named && status.ends_with("… ");
+            out |= all && !named;
+            dropped |= !all;
+        }
+        // Between the widest and the narrowest: whole, then cut, then left out, and only
+        // then a part.
+        assert!(whole && cut && out && dropped);
+    }
+
+    #[test]
+    fn an_untitled_tab_is_named_in_a_chart_by_its_files_name() {
+        let path = "/tmp/shop/orders.csv";
+        let mut tabs = Tabs::new(app(path), title_of(path), None);
+        // The frame shows the file as it was opened, the chart the file's name only.
+        assert!(screen(&mut tabs, 80, 24)[0].starts_with("╭ /tmp/shop/orders.csv ─"));
+        chart(&mut tabs);
+        let status = screen(&mut tabs, 80, 24)[22].clone();
+        assert!(status.ends_with("  orders.csv ") && !status.contains("/tmp"));
+    }
+
+    #[test]
+    fn control_characters_are_taken_out_of_a_title_wherever_it_comes_in() {
+        let raw = "ab\ncd\tef\u{1b}[31mred";
+        assert_eq!(given_title(Some(raw)).as_deref(), Some("abcdef[31mred"));
+        assert_eq!(given_title(Some(" \n\t")), None);
+        assert_eq!(given_title(None), None);
+        // A rename, by ctl or by R: one space after the name, as after any other.
+        let mut tabs = tabs();
+        assert!(tabs.rename(0, raw));
+        assert_eq!(tabs.tabs()[0].title, "abcdef[31mred");
+        assert_eq!(tabs.app().title.as_deref(), Some("abcdef[31mred"));
+        chart(&mut tabs);
+        let status = screen(&mut tabs, 80, 24)[22].clone();
+        assert!(status.ends_with("  abcdef[31mred "), "{status:?}");
+        assert!(!tabs.rename(0, "\n\u{1b}"));
+        // The R prompt takes no control character as it is typed.
+        tabs.app().mode = Mode::Normal;
+        hit(&mut tabs, event::KeyCode::Char('R'));
+        assert!(tabs.renaming());
+        tabs.handle_key(&event::KeyEvent::new(
+            event::KeyCode::Char('u'),
+            event::KeyModifiers::CONTROL,
+        ));
+        for c in ['x', '\u{1b}', '\t', 'y'] {
+            hit(&mut tabs, event::KeyCode::Char(c));
+        }
+        assert_eq!(tabs.rename.as_deref(), Some("xy"));
     }
 
     #[test]

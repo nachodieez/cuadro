@@ -864,3 +864,250 @@ fn a_key_column_whose_key_has_no_row_in_the_view_is_still_a_key_line() {
     let s = screen(&mut app, 150, 30);
     assert!(s.contains("│   · coupon "), "{s}");
 }
+
+fn mouse(app: &mut App, kind: crossterm::event::MouseEventKind, x: u16, y: u16) -> bool {
+    let event = crossterm::event::MouseEvent {
+        kind,
+        column: x,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    };
+    crate::events::dispatch_viewer_mouse(app, &event)
+}
+
+/// A press and a release of the left button, as a terminal sends a click. Returns
+/// whether the press changed anything.
+fn click(app: &mut App, x: u16, y: u16) -> bool {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let changed = mouse(app, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
+    changed
+}
+
+/// A cell inside the first `text` on a `w`×`h` screen, drawn now.
+fn cell_of(app: &mut App, text: &str, w: u16, h: u16) -> (u16, u16) {
+    let s = screen(app, w, h);
+    for (y, line) in s.lines().enumerate() {
+        if let Some(i) = line.find(text) {
+            return (line[..i].chars().count() as u16 + 1, y as u16);
+        }
+    }
+    panic!("{text} is not on screen:\n{s}")
+}
+
+/// The shop with a list of tags: a column of each kind the list draws.
+fn tagged_shop() -> App {
+    let mut df = shop();
+    let tags = Column::new(
+        "tags".into(),
+        [r#"["gift","sale"]"#, r#"["sale"]"#, "[]", r#"["new"]"#],
+    );
+    df.with_column(tags).unwrap();
+    app_of(df)
+}
+
+#[test]
+fn a_click_puts_the_cursor_on_a_line_and_a_second_goes_to_its_column() {
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let mut app = tagged_shop();
+        press(&mut app, KeyCode::Char('i'));
+        let (x, y) = cell_of(&mut app, "│ city ", w, h);
+        assert!(click(&mut app, x + 2, y));
+        assert_eq!(app.list_line(), Some(ListLine::Column(3)), "{w}×{h}");
+        assert_eq!(app.mode, Mode::ColumnsView);
+        // The second click on the same line does what Enter does.
+        assert!(click(&mut app, x + 2, y));
+        assert_eq!(app.mode, Mode::Normal, "{w}×{h}");
+        assert_eq!(app.state.selected_column(), Some(3));
+        // A list's line is a line like the others.
+        press(&mut app, KeyCode::Char('i'));
+        let s = screen(&mut app, w, h);
+        let tags = s.lines().find(|l| l.contains("│ tags ")).unwrap();
+        assert!(tags.contains(" list "), "{s}");
+        let (x, y) = cell_of(&mut app, "│ tags ", w, h);
+        click(&mut app, x + 2, y);
+        click(&mut app, x + 2, y);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.state.selected_column(), Some(4));
+    }
+}
+
+#[test]
+fn clicks_on_two_lines_or_far_apart_are_not_a_double_click() {
+    let mut app = tagged_shop();
+    press(&mut app, KeyCode::Char('i'));
+    let (x, status) = cell_of(&mut app, "│ status ", 100, 25);
+    let (_, city) = cell_of(&mut app, "│ city ", 100, 25);
+    click(&mut app, x + 2, status);
+    click(&mut app, x + 2, city);
+    assert_eq!(app.mode, Mode::ColumnsView);
+    assert_eq!(app.list_line(), Some(ListLine::Column(3)));
+    // Two clicks on the line further apart than a double click.
+    let cv = &mut app.columns_view;
+    let now = Instant::now();
+    let late = now + Duration::from_millis(crate::config::DOUBLE_CLICK_MS as u64 + 100);
+    cv.last_click = None;
+    assert!(!cv.clicked(1, now));
+    assert!(!cv.clicked(1, late));
+    assert!(cv.clicked(1, late + Duration::from_millis(50)));
+    // A third click starts again.
+    assert!(!cv.clicked(1, late + Duration::from_millis(100)));
+}
+
+#[test]
+fn a_click_outside_the_list_closes_it_as_esc_does_and_the_heading_is_no_line() {
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let mut app = tagged_shop();
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Char('j'));
+        // The heading, the top and the bottom border are no line: nothing happens.
+        let (x, head) = cell_of(&mut app, "column ", w, h);
+        assert!(!click(&mut app, x, head), "{w}×{h}");
+        assert!(!click(&mut app, x, head - 1), "{w}×{h}");
+        let bottom = app.columns_view.popup.bottom() - 1;
+        assert!(!click(&mut app, x, bottom), "{w}×{h}");
+        assert_eq!(app.columns_view.state.selected(), Some(1));
+        assert_eq!(app.mode, Mode::ColumnsView);
+        // Outside: closed, the table's cursor where it was.
+        assert!(click(&mut app, 0, h - 1));
+        assert_eq!(app.mode, Mode::Normal, "{w}×{h}");
+        assert_eq!(app.state.selected_column(), Some(0));
+    }
+}
+
+#[test]
+fn a_double_click_outside_the_list_leaves_the_table_behind_alone() {
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let mut app = tagged_shop();
+        // The header of tags, and a cell of city on the last row: both outside the list.
+        let (head_x, head_y) = cell_of(&mut app, " tags", w, h);
+        let (cell_x, cell_y) = cell_of(&mut app, "Rome", w, h);
+        for (x, y) in [(head_x + 1, head_y), (cell_x, cell_y)] {
+            press(&mut app, KeyCode::Char('i'));
+            screen(&mut app, w, h);
+            let at = ratatui::layout::Position::new(x, y);
+            assert!(!app.columns_view.popup.contains(at), "{w}×{h}");
+            // The first press closes the list; the second, at once, is dropped.
+            assert!(click(&mut app, x, y));
+            assert_eq!(app.mode, Mode::Normal, "{w}×{h}");
+            screen(&mut app, w, h);
+            assert!(!click(&mut app, x, y), "{w}×{h}");
+            assert_eq!(app.mode, Mode::Normal, "{w}×{h}");
+            assert_eq!(app.state.selected(), Some(0), "{w}×{h}");
+            assert_eq!(app.state.selected_column(), Some(0), "{w}×{h}");
+        }
+        // The press after it is a click of its own: the header opens its values.
+        assert!(click(&mut app, head_x + 1, head_y));
+        assert_eq!(app.mode, Mode::UniqueValues, "{w}×{h}");
+    }
+}
+
+#[test]
+fn the_wheel_moves_the_cursor_in_the_list() {
+    use crossterm::event::MouseEventKind;
+    let mut app = tagged_shop();
+    press(&mut app, KeyCode::Char('i'));
+    screen(&mut app, 100, 25);
+    assert!(mouse(&mut app, MouseEventKind::ScrollDown, 50, 10));
+    assert!(mouse(&mut app, MouseEventKind::ScrollDown, 50, 10));
+    assert_eq!(app.list_line(), Some(ListLine::Column(2)));
+    assert!(mouse(&mut app, MouseEventKind::ScrollUp, 50, 10));
+    assert_eq!(app.list_line(), Some(ListLine::Column(1)));
+    assert_eq!(app.mode, Mode::ColumnsView);
+}
+
+#[test]
+fn a_click_lands_on_the_line_drawn_in_a_scrolled_list() {
+    let columns: Vec<Column> = (0..40)
+        .map(|i| Column::new(format!("label_{i:02}").into(), [i as i64, 2, 3]))
+        .collect();
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let mut app = app_of(DataFrame::new(columns.clone()).unwrap());
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Char('G'));
+        let s = screen(&mut app, w, h);
+        assert!(s.contains(" of 40 "), "{s}");
+        assert!(!s.contains("│ label_00 "), "{s}");
+        let (x, y) = cell_of(&mut app, "│ label_30 ", w, h);
+        click(&mut app, x + 2, y);
+        assert_eq!(app.list_line(), Some(ListLine::Column(30)), "{w}×{h}");
+        click(&mut app, x + 2, y);
+        assert_eq!(app.state.selected_column(), Some(30));
+    }
+}
+
+#[test]
+fn a_click_while_a_name_is_typed_moves_the_cursor_and_outside_closes() {
+    let mut app = tagged_shop();
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Char('t'));
+    // order_id, status, amount, tags hold a t; the list keeps its height.
+    assert_eq!(app.columns_view.lines.len(), 4);
+    let (x, y) = cell_of(&mut app, "│ tags ", 100, 25);
+    assert!(click(&mut app, x + 2, y));
+    assert_eq!(app.list_line(), Some(ListLine::Column(4)));
+    // Still typing, as in the value list.
+    assert!(app.columns_view.searching);
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.columns_view.query, "ta");
+    assert_eq!(app.columns_view.lines.len(), 2);
+    let (_, y) = cell_of(&mut app, "│ status ", 100, 25);
+    assert!(click(&mut app, x + 2, y));
+    assert_eq!(app.list_line(), Some(ListLine::Column(1)));
+    // The room under the narrowed lines is no line.
+    let (_, tags) = cell_of(&mut app, "│ tags ", 100, 25);
+    assert!(!click(&mut app, x + 2, tags + 1));
+    assert!(!click(&mut app, x + 2, tags + 2));
+    assert_eq!(app.list_line(), Some(ListLine::Column(1)));
+    // A double click goes to the column, as Enter does while typing; a click between
+    // on no line breaks it.
+    click(&mut app, x + 2, y);
+    assert_eq!(app.mode, Mode::ColumnsView);
+    click(&mut app, x + 2, y);
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.state.selected_column(), Some(1));
+    // Outside while typing: closed, as the value list is.
+    press(&mut app, KeyCode::Char('i'));
+    press(&mut app, KeyCode::Char('/'));
+    screen(&mut app, 100, 25);
+    assert!(click(&mut app, 0, 24));
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(!app.columns_view.searching);
+}
+
+#[test]
+fn a_double_click_on_a_key_line_makes_its_column_and_on_a_map_line_goes_to_the_map() {
+    for (w, h) in [(150, 30), (100, 25), (80, 24)] {
+        let mut app = map_shop();
+        press(&mut app, KeyCode::Char('i'));
+        to_line(&mut app, "details");
+        press(&mut app, KeyCode::Char('('));
+        // A click on a key line puts the cursor there and makes nothing.
+        let (x, y) = cell_of(&mut app, "│   · coupon ", w, h);
+        assert!(click(&mut app, x + 4, y));
+        assert_eq!(
+            app.list_line(),
+            Some(ListLine::Key {
+                map: 1,
+                key: "coupon".to_string()
+            })
+        );
+        assert_eq!(app.headers.len(), 3, "{w}×{h}");
+        // The second makes the key's column beside its map and goes to it, as Enter.
+        click(&mut app, x + 4, y);
+        assert_eq!(app.mode, Mode::Normal, "{w}×{h}");
+        let coupon = app.headers.iter().position(|h| h == "details.coupon");
+        assert!(coupon.is_some(), "{w}×{h}");
+        assert_eq!(app.state.selected_column(), coupon);
+        assert_eq!(app.layout.position(coupon.unwrap()), Some(2));
+        // The map's line goes to the map.
+        press(&mut app, KeyCode::Char('i'));
+        let (x, y) = cell_of(&mut app, "│ details ", w, h);
+        click(&mut app, x + 2, y);
+        click(&mut app, x + 2, y);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.state.selected_column(), Some(1));
+    }
+}

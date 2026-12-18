@@ -85,7 +85,8 @@ values are spread: one bar per range of values (a bin), as tall as the rows in i
   values have (none from 100 up on whole numbers).
 - In a narrow pane the status line leaves out whole parts, never a number cut: first
   why the scale is a log scale, then p10 and p90, the mean, the word `Filter` and the
-  count of bins. The filters and `first N rows only` stay.
+  count of bins. The filters and `first N rows only` stay. The tab's name at the right
+  of the line, when it is there ([Tabs](tabs.md)), goes before any of them.
 - The bottom line of the chart reads the bin under the cursor: its range, its rows
   and their share, where it sits among the rows (`from p86 to p90`), and the rows at or
   above it with the share of the sum they hold. In a narrow pane, `at or above` becomes

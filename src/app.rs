@@ -202,7 +202,7 @@ pub struct UniqueValuesState {
     /// The column is a list: the values are its elements, counted by the rows that
     /// hold them, and `Enter` keeps the rows holding any ticked one (`holds`).
     pub list: Option<crate::maps::list::ListForm>,
-    /// Where the popup was drawn, recorded by [`crate::ui::ui`] for the mouse.
+    /// Where the popup was drawn, recorded by [`crate::ui::ui_named`] for the mouse.
     pub layout: UniqueValuesLayout,
 }
 
@@ -420,7 +420,7 @@ impl ColumnLayout {
     }
 }
 
-/// Where the table was drawn, recorded by [`crate::ui::ui`] for the mouse.
+/// Where the table was drawn, recorded by [`crate::ui::ui_named`] for the mouse.
 #[derive(Default)]
 pub struct TableLayout {
     pub area: Rect,
@@ -469,13 +469,20 @@ pub struct ColumnsViewState {
     /// The lines of keys read: (map column, key) → the view version, the kind chosen
     /// with `t` then, and what the line shows.
     pub key_read: HashMap<(usize, String), (u64, Option<crate::kind::Kind>, crate::glance::Glance)>,
+    /// Where the list was drawn at the last frame, recorded by [`crate::glance::render`]
+    /// for the mouse: the popup, and the room of its lines (the first one shows
+    /// `on_screen.0`).
+    pub popup: Rect,
+    pub list: Rect,
+    /// When and on which line the left button last went down, to tell a double click.
+    pub last_click: Option<(std::time::Instant, crate::glance::ListLine)>,
 }
 
 #[derive(Default)]
 pub struct ViewportState {
     pub row: usize,
     pub col: usize,
-    /// Width of the table pane in cells, recorded by [`crate::ui::ui`] each frame.
+    /// Width of the table pane in cells, recorded by [`crate::ui::ui_named`] each frame.
     /// Zero until the first render.
     pub width: u16,
 }
@@ -840,6 +847,10 @@ pub struct App {
     /// The button went down a second time on the same cell: letting it go there opens
     /// the value, and dragging away from it selects, as after any press.
     pub double_click_pending: bool,
+    /// When a press closed a popup (a click outside it, or on its button). The next
+    /// press within a double click's time is that click's second half, aimed at the
+    /// popup and not at the table it uncovered, so it is dropped.
+    pub popup_closed_at: Option<std::time::Instant>,
     /// Columns made from a key of a map: name → (map column, key). The filters on them
     /// are written as the map's element when copied as SQL. The map may itself be a key
     /// column, for a nested key.
@@ -1329,6 +1340,7 @@ impl App {
             map_keys: None,
             last_click: None,
             double_click_pending: false,
+            popup_closed_at: None,
             key_columns: HashMap::new(),
             maps: crate::maps::MapsState::default(),
             carried: HashMap::new(),
@@ -3779,6 +3791,7 @@ impl App {
         self.columns_view.version = self.view_version;
         self.columns_view.wide = false;
         self.columns_view.on_screen = (0, 0);
+        self.columns_view.last_click = None;
         self.columns_view.query.clear();
         self.columns_view.searching = false;
         self.list_lines();

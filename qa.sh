@@ -1243,7 +1243,8 @@ send "lllllllll"          # total_amount (col 9)
 send "p" 0.30
 assert_contains "J/title"         "total_amount · 100 rows"
 assert_contains "J/state"         "Histogram · [0-9]* bins"
-assert_contains "J/middle"        "| median 160 (p10 35 · p90 950) · mean 350.5 *$"
+# The mean is the last part; the tab's name sits at the right, as no strip shows it.
+assert_contains "J/middle"        "| median 160 (p10 35 · p90 950) · mean 350.5  *orders.csv *$"
 # The strip under the axis: the median inside the bands, and the mean.
 assert_contains "J/strip-median"  "[█▒░·]│[█▒░·◆]"
 assert_contains "J/strip-mean"    "◆"
@@ -2313,7 +2314,7 @@ fi
 
 # O4: both keys are discoverable in the help popup ("Other" section, a few pages down).
 send "?" 0.30
-for _ in 1 2 3 4 5 6 7 8; do
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   cap | grep -qF "Copy cell to clipboard" && cap | grep -qF "Copy row to clipboard" && break
   pgdn
 done
@@ -3266,6 +3267,115 @@ assert_contains "CLOSED/list-short"     '\["gift"\]'
 assert_contains "CLOSED/list-in-map"    "lines: \[2 items\]"
 quit
 
+# CLOSED11: the mouse in the column list, at 150x30, 100x25 and 80x24. A click puts the
+# cursor on a line (a map's, a key's: `e` then opens that line's box), a double click
+# does what Enter does there, the heading and the border are no line, the wheel moves
+# the cursor, a click outside closes the list.
+# text_xy TEXT: the cell of the second character of the first screen line holding TEXT.
+text_xy() {
+  cap | python3 -c 'import sys
+t = sys.argv[1]
+for y, line in enumerate(sys.stdin.read().split("\n")):
+    i = line.find(t)
+    if i >= 0:
+        print(i + 3, y + 1)
+        break' "$1"
+}
+# click_at LABEL TEXT: click on the line holding TEXT; dclick_at: twice, as fast as a
+# double click.
+click_at() {
+  local xy; xy="$(text_xy "$2")"
+  [ -n "$xy" ] || { bad "$1" "'$2' not on screen"; return; }
+  set -- $xy
+  mouse 0 "$1" "$2"
+}
+dclick_at() {
+  local xy; xy="$(text_xy "$2")"
+  [ -n "$xy" ] || { bad "$1" "'$2' not on screen"; return; }
+  set -- $xy
+  rx send -s "$QA_SESSION" -- "$(printf '\033[<0;%s;%sM\033[<0;%s;%sm\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2" "$1" "$2" "$1" "$2")"
+  sleep 0.30
+}
+for size in "150 30" "100 25" "80 24"; do
+  set -- $size
+  W=$1; H=$2
+  start_app "$QA_TMP/shop_maps.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$W,\"rows\":$H}" >/dev/null
+  sleep 0.3
+  send "i" 0.60
+  click_at "LCLICK/map-$W" "│ details "
+  send "e" 0.40
+  assert_contains "LCLICK/map-line-$W"  "╭ details · map"
+  esc
+  send "(" 0.50
+  click_at "LCLICK/key-$W" "· coupon "
+  send "e" 0.40
+  assert_contains "LCLICK/key-line-$W"  "╭ details.coupon · category"
+  esc
+  assert_contains     "LCLICK/key-back-$W" "╭ Columns · 2,000 rows"
+  assert_not_contains "LCLICK/key-no-column-$W" "details.coupon"
+  # The heading and the bottom border are no line: the list stays, its cursor too.
+  click_at "LCLICK/heading-$W" "│ column  "
+  click_at "LCLICK/border-$W" "╰──"
+  assert_contains "LCLICK/no-line-$W" "╭ Columns · 2,000 rows"
+  # Two notches from the coupon: past the gift note to the next map.
+  mouse 65 $((W / 2)) 10
+  mouse 65 $((W / 2)) 10
+  send "e" 0.40
+  assert_contains "LCLICK/wheel-$W" "╭ qty_by_product · map"
+  esc
+  # Outside the list (the key bar): closed as Esc closes it, the table as it was.
+  mouse 0 3 "$H"
+  assert_not_contains "LCLICK/outside-$W" "╭ Columns"
+  assert_contains     "LCLICK/outside-table-$W" "Row 1/2,000 | Col 1/10"
+  send "i" 0.60
+  dclick_at "LCLICK/key-double-$W" "· coupon "
+  assert_not_contains "LCLICK/double-closes-$W" "╭ Columns"
+  assert_contains     "LCLICK/double-goes-$W"  "details  *details.coupon"
+  quit
+done
+
+# A list longer than the pane, scrolled to its end; then narrowed with / while typing.
+start_app "tests/fixtures/wide.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":100,"rows":25}' >/dev/null
+sleep 0.3
+send "i" 0.60
+send "G" 0.30
+assert_contains "LCLICK/scrolled" "183–200 of 200"
+dclick_at "LCLICK/scrolled-double" "│ c193 "
+assert_contains "LCLICK/scrolled-goes" "Col 194/200"
+send "i" 0.60
+send "/c19" 0.40
+click_at "LCLICK/narrowed" "│ c196 "
+assert_contains "LCLICK/narrowed-typing" "/c19_"
+enter 0.30
+assert_contains "LCLICK/narrowed-goes" "Col 197/200"
+quit
+
+# A list's line takes a click as a column's does.
+start_app "$QA_TMP/shop_tags.csv"
+rx block call -s "$QA_SESSION" resize '{"columns":80,"rows":24}' >/dev/null
+sleep 0.3
+send "i" 0.60
+assert_contains "LCLICK/list-line" "│ tags  *list"
+dclick_at "LCLICK/list-double" "│ tags "
+assert_contains "LCLICK/list-goes" "Row 1/40 | Col 3/4"
+# A double click outside, on the header of customer above the list: the first click
+# closes the list, the second does not reach the table (no value list, the cursor stays).
+send "i" 0.60
+dclick_at "LCLICK/outside-double" " customer"
+assert_contains     "LCLICK/outside-double-table" "Row 1/40 | Col 3/4"
+assert_not_contains "LCLICK/outside-double-shut" "╭ Columns"
+assert_not_contains "LCLICK/outside-double-values" "Values of customer"
+# The value list the same way.
+send "u" 0.60
+assert_contains     "LCLICK/values-open" "Elements of tags"
+dclick_at "LCLICK/values-double" " customer"
+assert_contains     "LCLICK/values-double-table" "Row 1/40 | Col 3/4"
+assert_not_contains "LCLICK/values-double-shut" "Elements of tags"
+assert_not_contains "LCLICK/values-double-values" "Values of customer"
+quit
+
 # ── Suite ROWS: a map or a list as rows, maps keyed by data, lists ───────────
 echo ""
 echo "=== Suite ROWS: rows view, maps keyed by data, lists ==="
@@ -3883,6 +3993,64 @@ send "Q" 0.20
 assert_exited "TAB9/Q-quits"
 ls "$SOCKET_DIR/$TAB_NAME.sock" >/dev/null 2>&1 \
   && bad "TAB9/socket-removed" "$TAB_NAME.sock left behind" || ok "TAB9/socket-removed"
+
+# TAB10: one tab says its name: the table's frame does, and the two bottom lines do not
+# repeat it; a chart covers the frame, so its status line says it at the right, a new
+# name at once. With two tabs the strip names them, and the chart's line does not.
+for size in "150 30" "80 24"; do
+  set -- $size
+  SZ="$1x$2"
+  start_app "--socket-name $TAB_NAME --title 'r7 · buyers' tests/fixtures/orders.csv"
+  rx block call -s "$QA_SESSION" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
+  sleep 0.3
+  cap | head -1 | grep -q "^╭ r7 · buyers ─" && ok "TAB10/$SZ-frame" || bad "TAB10/$SZ-frame" "the frame does not name the tab"
+  cap | tail -2 | grep -q "r7" && bad "TAB10/$SZ-bottom" "the bottom lines repeat the name" || ok "TAB10/$SZ-bottom"
+  send "llll" 0.15   # region
+  send "p" 0.40
+  assert_contains "TAB10/$SZ-chart" "^ Bars · sorted by rows  *r7 · buyers *$"
+  assert_tab "TAB10/$SZ-ctl-rename" '"title":"r8 · sellers"' rename '{"title":"r8 · sellers"}'
+  assert_contains "TAB10/$SZ-renamed" "^ Bars · sorted by rows  *r8 · sellers *$"
+  # Control characters are taken out of a title: the name still ends one cell from the edge.
+  assert_tab "TAB10/$SZ-ctl-control" '"title":"abcdef[31mred"' rename '{"title":"ab\ncd\tef\u001b[31mred"}'
+  assert_contains "TAB10/$SZ-control" "^ Bars · sorted by rows  *abcdef\[31mred *$"
+  cap | grep "^ Bars · sorted by rows" | python3 -c 'import sys
+line = sys.stdin.read().split("\n")[0].rstrip()
+sys.exit(0 if line.endswith("abcdef[31mred") and len(line) == int(sys.argv[1]) - 1 else 1)' "$1" \
+    && ok "TAB10/$SZ-control-edge" || bad "TAB10/$SZ-control-edge" "the name does not end one cell from the edge"
+  assert_tab "TAB10/$SZ-ctl-back" '"title":"r8 · sellers"' rename '{"title":"r8 · sellers"}'
+  esc
+  # R: the frame says the new name at once.
+  send "R" 0.20
+  key BSpace; key BSpace; key BSpace; key BSpace; key BSpace; key BSpace; key BSpace
+  send "buyers" 0.10
+  enter
+  assert_contains "TAB10/$SZ-R-frame" "^╭ r8 · buyers ─"
+  # Two tabs: P pins this one, and the next result opens beside it.
+  send "P" 0.20
+  assert_tab "TAB10/$SZ-second" '"active":1' open "{\"path\":\"$SMALL\",\"title\":\"second\"}"
+  send "p" 0.40
+  assert_contains "TAB10/$SZ-strip" "● r8 · buyers   second"
+  # Its first column has a value per row: the chart opens on the values by rows.
+  assert_contains "TAB10/$SZ-2-chart" "^ Values by rows *$"
+  cap | tail -2 | grep -qE "second|r8" && bad "TAB10/$SZ-2-no-name" "the chart's line repeats a name the strip shows" || ok "TAB10/$SZ-2-no-name"
+  esc
+  send "Q" 0.20
+  assert_exited "TAB10/$SZ-quits"
+done
+
+# TAB11: a cut name ends on a letter or a digit, never on a blank or a separator before
+# the `…`, and below six characters (the `…` not counted) it is left out.
+start_app "--title 'r8 · the buyers' tests/fixtures/orders.csv"
+send "lllllllll"          # total_amount
+send "p" 0.40
+rx block call -s "$QA_SESSION" resize '{"columns":79,"rows":24}' >/dev/null
+sleep 0.3
+assert_contains     "TAB11/79-cut"      "· mean 350.5  *r8 · the… *$"
+rx block call -s "$QA_SESSION" resize '{"columns":75,"rows":24}' >/dev/null
+sleep 0.3
+assert_contains     "TAB11/75-out"      "· mean 350.5 *$"
+assert_not_contains "TAB11/75-no-sep"   "r8 · …"
+quit
 
 "$BINARY" --skill | grep -qx "name: cuadro" && ok "CTL15/skill" || bad "CTL15/skill" "--skill has no 'name: cuadro' frontmatter"
 

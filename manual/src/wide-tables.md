@@ -55,6 +55,14 @@ about the rows in view: filter the table and the list describes what is left.
 | <kbd>/</kbd> | Narrow the list by name; the cursor goes to the name as typed, else the first that starts with it. While you type, <kbd>Tab</kbd> hides or shows |
 | <kbd>Esc</kbd> / <kbd>i</kbd> | Close |
 
+With the mouse, a click on a line puts the cursor on it, and a double click does what
+<kbd>Enter</kbd> does there: it goes to the column, and on a key line of a map opened
+with <kbd>(</kbd> it makes the key's column first. The heading and the border are not
+lines. A click outside the list closes it, even while you type after <kbd>/</kbd>,
+where <kbd>Esc</kbd> only ends the typing; a double click outside only closes it, and
+does not act on the table behind. A click on a line while you type moves the cursor and
+the typing goes on. The wheel moves the cursor.
+
 On a result of many rows the list opens at once and fills in its lines while it is
 open; a line not read yet shows `…`.
 

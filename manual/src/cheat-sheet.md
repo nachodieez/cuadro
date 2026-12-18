@@ -121,6 +121,7 @@ Every key on one page. Press <kbd>?</kbd> inside cuadro for the same list.
 | Click a column's name | Unique values of that column |
 | Click a value, then **OK** | Tick it, then filter |
 | Right-click a column's name | Sort by it |
+| Click a line of the column inspector | Put the cursor on it. Double click: go to the column, like <kbd>Enter</kbd>. Outside: close |
 
 ## Charts
 

@@ -17,14 +17,15 @@
 //! the list of a wide table of many rows opens at once: a line not read yet says `…`,
 //! and the event loop reads the rest while no key is pressed ([`App::columns_tick`]).
 
-use crate::app::{group_digits, nearest_rank, App, ColumnLayout, Mode};
+use crate::app::{group_digits, nearest_rank, App, ColumnLayout, ColumnsViewState, Mode};
+use crate::config;
 use crate::info;
 use crate::kind::Kind;
 use crate::plot::ladder;
 use crate::plot::scale::{log_constant, symlog};
 use crate::theme::Theme;
 use polars::prelude::*;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
@@ -72,6 +73,50 @@ pub enum ListLine {
         map: usize,
         key: String,
     },
+}
+
+/// What a click in the list landed on, by the last frame.
+#[derive(Debug, PartialEq)]
+pub enum ListHit {
+    /// A line of the list: its place in `ColumnsViewState::lines`.
+    Line(usize),
+    /// Inside the list on no line: the heading, the border, the room under a narrowed
+    /// list.
+    Popup,
+    Outside,
+}
+
+impl ColumnsViewState {
+    /// What is at the cell `(x, y)` on the last frame.
+    pub fn hit(&self, x: u16, y: u16) -> ListHit {
+        let at = Position::new(x, y);
+        if !self.popup.contains(at) {
+            return ListHit::Outside;
+        }
+        if !self.list.contains(at) {
+            return ListHit::Popup;
+        }
+        let line = self.on_screen.0 + (y - self.list.y) as usize;
+        if line < self.lines.len() {
+            ListHit::Line(line)
+        } else {
+            ListHit::Popup
+        }
+    }
+
+    /// The left button went down on the line `at`: whether it is the second click of a
+    /// double click, on the same line within [`config::DOUBLE_CLICK_MS`].
+    pub fn clicked(&mut self, at: usize, now: Instant) -> bool {
+        let Some(line) = self.lines.get(at).cloned() else {
+            return false;
+        };
+        let double = self.last_click.as_ref().is_some_and(|(when, was)| {
+            *was == line && now.duration_since(*when).as_millis() <= config::DOUBLE_CLICK_MS
+        });
+        // A third click starts again, as in the table.
+        self.last_click = (!double).then_some((now, line));
+        double
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1188,6 +1233,14 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     }
     *cv.state.offset_mut() = offset;
     cv.on_screen = (offset, page);
+    // For the mouse: the lines start under the top border and the heading.
+    cv.popup = popup;
+    cv.list = Rect {
+        x: popup.x + 1,
+        y: popup.y + 2,
+        width: popup.width.saturating_sub(2),
+        height: (page as u16).min(ph.saturating_sub(3)),
+    };
 
     let inner_w = popup.width.saturating_sub(2) as usize;
     let dim = Style::default().fg(theme.fg_dim);

@@ -35,8 +35,13 @@ out the least used keys first. In a popup it lists the popup's keys.
 | Drag across cells | Select a block, to [copy it with the column names](copy-and-export.md#copy-a-block-of-cells) |
 | Click a column's name | Open its [unique values](finding-rows.md#unique-values-pick-from-a-list) to tick and filter |
 | Right-click a column's name | Sort by it, like <kbd>s</kbd> |
+| Click a line of the [column list](wide-tables.md#the-column-list) | Put the cursor on it; a double click does what <kbd>Enter</kbd> does there |
 
-The wheel also scrolls the help, the unique values list and the column inspector.
+The wheel also scrolls the help, the unique values list and the column inspector. A
+click outside the unique values list, the column list, the key list, the value viewer
+or the info box closes it, even while you type a search in it (where <kbd>Esc</kbd>
+first ends the typing). A double click there only closes it: its second click does
+not reach the table that was behind.
 
 While cuadro uses the mouse, dragging selects cells, not text the way it does in a
 shell. Most terminals still select when you hold <kbd>Shift</kbd> (<kbd>Option</kbd>

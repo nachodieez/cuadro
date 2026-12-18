@@ -1,6 +1,6 @@
 //! Terminal rendering for all modes and overlays.
 //!
-//! The top-level entry point is [`ui`], which routes to a full-screen renderer
+//! The top-level entry point is [`ui_named`], which routes to a full-screen renderer
 //! ([`render_chart`]) or builds the main table view with overlays (the column list,
 //! [`render_stats_popup`], [`render_help_popup`], [`render_unique_values_popup`]).
 //!
@@ -131,11 +131,20 @@ fn is_numeric(dtype: &DataType) -> bool {
     dtype.is_primitive_numeric() || matches!(dtype, DataType::Decimal(_, _))
 }
 
+/// The screen of a table with no tab name to say: the tests draw it this way.
+#[cfg(test)]
 pub fn ui(frame: &mut Frame, app: &mut App, area: Rect) {
+    ui_named(frame, app, area, None);
+}
+
+/// The screen of a table, `name` being its tab's name when no strip shows it (one tab,
+/// not pinned). The table's frame says that name; a chart takes the frame away, so it
+/// says it at the right of its status line.
+pub fn ui_named(frame: &mut Frame, app: &mut App, area: Rect, name: Option<&str>) {
     let theme = app.theme;
 
     if matches!(app.mode, Mode::Plot) {
-        render_chart(frame, app, theme, area);
+        render_chart(frame, app, theme, area, name);
         return;
     }
 
@@ -1071,8 +1080,9 @@ fn filters_text(app: &App) -> Option<String> {
 }
 
 /// A chart takes the table's place: the chart, then the status line (what is drawn,
-/// and the filters that shape the rows it is drawn from), then its keys.
-fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+/// and the filters that shape the rows it is drawn from, and at its right the tab's
+/// `name` when no strip shows it), then its keys.
+fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, name: Option<&str>) {
     let chunks = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(1),
@@ -1120,7 +1130,16 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let filters_at = filters
         .as_ref()
         .map(|_| parts.len() - 1 - if app.partial { 2 } else { 0 });
-    let spans = fit_status(parts, filters_at, chunks[1].width as usize);
+    let room = chunks[1].width as usize;
+    let used = parts.iter().map(|(s, _)| s.width()).sum::<usize>();
+    let mut spans = fit_status(parts, filters_at, room);
+    if let Some((pad, name)) = name.and_then(|n| name_at_right(used, n, room)) {
+        spans.push(Span::styled(" ".repeat(pad), base));
+        spans.push(Span::styled(
+            name,
+            base.fg(theme.accent).add_modifier(Modifier::BOLD),
+        ));
+    }
     // Styled like the table's status line, so it keeps its shape when the chart opens.
     frame.render_widget(Paragraph::new(Line::from(spans).style(base)), chunks[1]);
     app.plot.chart = Some(chart);
@@ -1128,6 +1147,41 @@ fn render_chart(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Paragraph::new(shortcut_bar(app, theme, chunks[2].width)),
         chunks[2],
     );
+}
+
+/// The fewest characters a tab's name is cut to at the right of a chart's status line,
+/// not counting the `…`; with less room it is left out.
+const MIN_NAME: usize = 6;
+
+/// The tab's name at the right of a chart's status line whose parts take `used` cells
+/// of `room`: the spaces before it and ` name `, one cell from the edge. It gives way
+/// before every part: it keeps two cells from them, is cut first (`r7 · buy…`), back to
+/// the last letter or digit so no blank or separator is left before the `…`, and is
+/// left out below [`MIN_NAME`] characters or when the parts do not all fit.
+fn name_at_right(used: usize, name: &str, room: usize) -> Option<(usize, String)> {
+    let cells = |text: &str| Span::raw(text).width();
+    // Two cells from the parts, and a space on each side of the name.
+    let free = room.checked_sub(used + 2 + 2)?;
+    let name = if cells(name) <= free {
+        name.to_string()
+    } else {
+        let mut cut = String::new();
+        for c in name.chars() {
+            if cells(&cut) + cells(&c.to_string()) + 1 > free {
+                break;
+            }
+            cut.push(c);
+        }
+        // `r8 · …` would end in a separator: the cut ends on a word's last character.
+        cut.truncate(cut.trim_end_matches(|c: char| !c.is_alphanumeric()).len());
+        if cut.chars().count() < MIN_NAME {
+            return None;
+        }
+        cut.push(ELLIPSIS);
+        cut
+    };
+    let text = format!(" {name} ");
+    Some((room - used - cells(&text), text))
 }
 
 /// The rank of the `Filter ` label in a chart's status line: it goes after the mean
@@ -1656,6 +1710,11 @@ fn help_text(theme: &Theme) -> Text<'static> {
         key("Click header", "Unique values of that column"),
         key("", "  click a value to tick it, then OK"),
         key("Right-click", "On a header: sort by that column"),
+        key(
+            "Click in i",
+            "Puts the cursor on the line; a double click goes",
+        ),
+        key("", "  there, as Enter; a click outside closes the list"),
         Line::raw(""),
         section("Other"),
         key("q", "Back one step: closes a popup, a chart, the value"),
@@ -2534,6 +2593,56 @@ mod chart_status_tests {
         );
         // Last of all, the filters lose their end.
         assert_eq!(at(50), " Histogram · log X | stat… | first 3,000 rows only");
+    }
+
+    /// The chart's status line with the tab's name at its right, as `render_chart`
+    /// puts them together.
+    fn named(left: &str, name: &str, room: usize) -> String {
+        let used = Span::raw(left).width();
+        match name_at_right(used, name, room) {
+            Some((pad, text)) => format!("{left}{}{text}", " ".repeat(pad)),
+            None => left.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_tab_name_sits_at_the_right_and_gives_way_before_every_part() {
+        let bars = " Bars · sorted by rows | first 100 rows only";
+        // Whole, ending one cell from the edge, at every pane size of the screen tests.
+        for room in [220, 150, 100, 80] {
+            let line = named(bars, "r7 · buyers", room);
+            assert_eq!(Span::raw(line.as_str()).width(), room, "{room}");
+            assert!(
+                line.starts_with(bars) && line.ends_with("  r7 · buyers "),
+                "{line:?}"
+            );
+        }
+        // Short of room, the name is cut first and keeps two cells from the parts.
+        let long = "r8 · the buyers of march by store";
+        assert_eq!(named(bars, long, 64), format!("{bars}   r8 · the buyers… "));
+        // The cut ends on a word's last character, never on a blank or a separator.
+        assert_eq!(
+            named(bars, long, 65),
+            format!("{bars}    r8 · the buyers… ")
+        );
+        assert_eq!(named(bars, long, 58), format!("{bars}    r8 · the… "));
+        // Below six characters, the `…` not counted, it is left out, and the parts are as
+        // they were: `r8 · ` is `r8`.
+        assert_eq!(named(bars, long, 54), bars);
+        assert_eq!(named(bars, "abcdefghij", 55), format!("{bars}   abcdef… "));
+        assert_eq!(named(bars, "abcdefghij", 54), bars);
+        assert_eq!(named(bars, long, 53), bars);
+        assert_eq!(named(bars, long, 44), bars);
+        // A short name that fits whole is shown however short the room for a cut one.
+        assert_eq!(named(bars, "r7", 50), format!("{bars}   r7 "));
+        assert_eq!(named(bars, "r7", 49), bars);
+        // Parts that do not all fit leave no room for it.
+        assert_eq!(name_at_right(90, "r7", 80), None);
+        // Wide characters take two cells each.
+        assert_eq!(
+            name_at_right(10, "東京の注文の一覧", 28),
+            Some((3, " 東京の注文の… ".to_string()))
+        );
     }
 }
 

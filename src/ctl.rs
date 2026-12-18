@@ -417,8 +417,11 @@ fn open(tabs: &mut Tabs, p: OpenParams) -> Result<(), Error> {
     // Every table opens fitted (a `fit` field from older callers is ignored).
     app.autofit_all_columns();
     app.partial = p.partial;
-    app.title = p.title.clone();
-    let title = p.title.unwrap_or_else(|| crate::tabs::title_of(&p.path));
+    app.title = crate::tabs::given_title(p.title.as_deref());
+    let title = app
+        .title
+        .clone()
+        .unwrap_or_else(|| crate::tabs::title_of(&p.path));
     tabs.open(app, title, p.at)
         .map(drop)
         .map_err(|message| err("failed", message))
@@ -1361,6 +1364,23 @@ mod tests {
         );
         assert_eq!(reply["result"]["rows"], 1);
         assert_eq!(tab_call(&mut tabs, "state", json!({}))["result"]["rows"], 1);
+    }
+
+    #[test]
+    fn open_and_rename_take_the_control_characters_out_of_a_title() {
+        let (_dir, path) = csv("orders.csv", "id,city\n1,Rome\n2,Oslo\n");
+        let mut tabs = make_tabs();
+        let title = "ab\ncd\tef\u{1b}[31mred";
+        let reply = tab_call(&mut tabs, "open", json!({"path": path, "title": title}));
+        assert_eq!(reply["result"]["tabs"][0]["title"], "abcdef[31mred");
+        assert_eq!(tabs.app().title.as_deref(), Some("abcdef[31mred"));
+        // Nothing but control characters: the file names the tab, as with no title.
+        let reply = tab_call(&mut tabs, "open", json!({"path": path, "title": "\n\t"}));
+        assert_eq!(reply["result"]["tabs"][0]["title"], "orders.csv");
+        assert_eq!(tabs.app().title, None);
+        let reply = tab_call(&mut tabs, "rename", json!({"title": "r7\t· buyers\n"}));
+        assert_eq!(reply["result"]["tabs"][0]["title"], "r7· buyers");
+        assert_eq!(tabs.app().title.as_deref(), Some("r7· buyers"));
     }
 
     #[test]
